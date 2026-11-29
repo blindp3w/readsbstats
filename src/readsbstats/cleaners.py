@@ -132,6 +132,33 @@ def valid_icao_hex(value: object) -> str | None:
     return s if len(s) == 6 and all(c in "0123456789abcdef" for c in s) else None
 
 
+_WATCH_VALUE_RES: dict[str, re.Pattern[str]] = {
+    "registration":    re.compile(r"[a-z0-9-]{1,12}"),
+    "callsign_prefix": re.compile(r"[a-z0-9]{1,8}"),
+}
+
+
+def valid_watch_value(match_type: object, value: object) -> str | None:
+    """A watchlist value that can actually match, per *match_type*. Returns the
+    normalised (stripped, lowercased) value, or None when it is invalid.
+
+    ``icao`` = :func:`valid_icao_hex`; ``registration`` = 1-12 of ``[a-z0-9-]``;
+    ``callsign_prefix`` = 1-8 of ``[a-z0-9]``; any other match_type is rejected.
+    Single source of truth for the web API (``api/watchlist.py``) and the
+    Telegram ``/watch`` command — values the collector can never match
+    (HTML metacharacters, spaces, over-length) are refused at both doors.
+    """
+    if not isinstance(value, str):
+        return None
+    if match_type == "icao":
+        return valid_icao_hex(value)
+    pat = _WATCH_VALUE_RES.get(match_type) if isinstance(match_type, str) else None
+    if pat is None:
+        return None
+    s = value.strip().lower()
+    return s if pat.fullmatch(s) else None
+
+
 def valid_icao_code(value: object, n: int = 4) -> str | None:
     """An ICAO (``n=4``) / IATA (``n=3``) airport code: exactly *n* uppercase
     ASCII alphanumerics. Else None.

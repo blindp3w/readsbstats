@@ -8,7 +8,7 @@ import time
 
 import pytest
 
-from readsbstats import config, enrichment
+from readsbstats import collector, config, enrichment
 
 
 # ---------------------------------------------------------------------------
@@ -794,7 +794,8 @@ class TestStartBackgroundEnricher:
 # ---------------------------------------------------------------------------
 
 class TestCollectorEnrichMerge:
-    """Verify that enrichment.lookup_adsbx data merges correctly with aircraft_db."""
+    """Verify that collector._enrich merges adsbx_overrides into aircraft_db data
+    (A2611-60: exercises the real function, not a re-implemented merge)."""
 
     @pytest.fixture(autouse=True)
     def setup(self):
@@ -818,25 +819,25 @@ class TestCollectorEnrichMerge:
         )
         self.conn.commit()
 
-        db_row = enrichment.lookup_aircraft(self.conn, "aaa111")
-        adsbx_row = enrichment.lookup_adsbx(self.conn, "aaa111")
-        merged_flags = (db_row.get("flags") or 0) | (adsbx_row.get("flags") or 0)
-        assert merged_flags == 3  # military(1) + interesting(2)
+        _reg, _typ, _desc, flags, found = collector._enrich(
+            self.conn, "aaa111", None, None)
+        assert flags == 3  # military(1) + interesting(2)
+        assert found is True
 
     def test_adsbx_fills_missing_registration(self):
-        """ADSBx registration used when tar1090-db has none."""
+        """ADSBx registration/type/desc used when tar1090-db has no row."""
         now = int(time.time())
         self.conn.execute(
             "INSERT INTO adsbx_overrides VALUES (?,?,?,?,?,?,?)",
-            ("unknown1", 1, "98+07", "EF2K", "Eurofighter", now, now),
+            ("aaa222", 1, "98+07", "EF2K", "Eurofighter", now, now),
         )
         self.conn.commit()
 
-        db_row = enrichment.lookup_aircraft(self.conn, "unknown1")
-        adsbx_row = enrichment.lookup_adsbx(self.conn, "unknown1")
-        assert db_row is None
-        assert adsbx_row is not None
-        assert adsbx_row["registration"] == "98+07"
+        reg, typ, desc, flags, found = collector._enrich(
+            self.conn, "aaa222", None, None)
+        assert (reg, typ, desc) == ("98+07", "EF2K", "Eurofighter")
+        assert flags & config.FLAG_MILITARY
+        assert found is True
 
     def test_tar1090_takes_priority_for_registration(self):
         """tar1090-db registration wins over ADSBx when both present."""
@@ -851,7 +852,7 @@ class TestCollectorEnrichMerge:
         )
         self.conn.commit()
 
-        db_row = enrichment.lookup_aircraft(self.conn, "aaa111")
-        adsbx_row = enrichment.lookup_adsbx(self.conn, "aaa111")
-        reg = db_row.get("registration") or adsbx_row.get("registration")
-        assert reg == "SP-LRA"  # tar1090-db wins
+        reg, typ, desc, _flags, _found = collector._enrich(
+            self.conn, "aaa111", None, None)
+        assert (reg, typ, desc) == ("SP-LRA", "B738", "Boeing 737-800")  # tar1090-db wins
+

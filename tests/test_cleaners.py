@@ -18,6 +18,7 @@ from readsbstats.cleaners import (
     valid_icao_hex,
     valid_lat,
     valid_lon,
+    valid_watch_value,
 )
 
 
@@ -82,7 +83,7 @@ class TestCleanShortText:
         # Control chars are removed before the length cap is applied.
         assert clean_short_text("A\x00B\x00C\x00D", 3) == "ABC"
 
-    def test_newline_only_input_is_not_stripped_to_none(self):
+    def test_newline_only_input_strips_to_none(self):
         # A leading/trailing newline is whitespace, so .strip() removes it
         # first; a pure-newline string strips to empty → None.
         assert clean_short_text("\n\n", 32) is None
@@ -269,6 +270,46 @@ class TestValidIcaoHex:
         assert valid_icao_hex(None) is None
         assert valid_icao_hex(0x4CA8D3) is None
         assert valid_icao_hex(["4ca8d3"]) is None
+
+
+# ---------------------------------------------------------------------------
+# valid_watch_value — per-match_type watchlist value shape (A2611-18)
+# ---------------------------------------------------------------------------
+
+class TestValidWatchValue:
+    def test_icao_accepts_six_hex_normalised(self):
+        assert valid_watch_value("icao", "  4CA8D3 ") == "4ca8d3"
+
+    def test_icao_rejects_bad_shape(self):
+        assert valid_watch_value("icao", "4ca8d") is None
+        assert valid_watch_value("icao", "4ca8d3x") is None
+        assert valid_watch_value("icao", "zzzzzz") is None
+
+    def test_registration_accepts_alnum_and_hyphen_normalised(self):
+        assert valid_watch_value("registration", "SP-LRA") == "sp-lra"
+        assert valid_watch_value("registration", "n12345") == "n12345"
+        assert valid_watch_value("registration", "a" * 12) == "a" * 12
+
+    def test_registration_rejects_metachars_and_overlength(self):
+        assert valid_watch_value("registration", "a<b&c") is None
+        assert valid_watch_value("registration", "ab cd") is None
+        assert valid_watch_value("registration", "a" * 13) is None
+        assert valid_watch_value("registration", "") is None
+        assert valid_watch_value("registration", " ab\n") == "ab"  # stripped
+        assert valid_watch_value("registration", "ąbc") is None
+
+    def test_callsign_prefix_accepts_alnum_up_to_8(self):
+        assert valid_watch_value("callsign_prefix", "LOT") == "lot"
+        assert valid_watch_value("callsign_prefix", "a" * 8) == "a" * 8
+
+    def test_callsign_prefix_rejects_hyphen_and_overlength(self):
+        assert valid_watch_value("callsign_prefix", "lo-t") is None
+        assert valid_watch_value("callsign_prefix", "a" * 9) is None
+
+    def test_unknown_match_type_and_non_string_rejected(self):
+        assert valid_watch_value("squawk", "7700") is None
+        assert valid_watch_value("icao", None) is None
+        assert valid_watch_value("icao", 0x4CA8D3) is None
 
 
 # ---------------------------------------------------------------------------

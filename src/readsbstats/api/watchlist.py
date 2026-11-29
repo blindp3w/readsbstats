@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import re
 import sqlite3
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -17,6 +16,12 @@ router = APIRouter()
 
 
 _VALID_MATCH_TYPES = {"icao", "registration", "callsign_prefix"}
+
+_INVALID_VALUE_MSG = {
+    "icao": "icao value must be 6 hex digits",
+    "registration": "registration must be 1-12 alphanumerics or hyphens",
+    "callsign_prefix": "callsign_prefix must be 1-8 alphanumerics",
+}
 
 
 class _WatchlistEntry(BaseModel):
@@ -52,15 +57,8 @@ def api_watchlist_add(body: _WatchlistEntry) -> dict:
     # F07: validate the value shape per match_type at the trust boundary.
     # The SPA validates too, but the API must reject malformed values
     # independently of any client.
-    if body.match_type == "icao":
-        if cleaners.valid_icao_hex(value) is None:
-            raise HTTPException(422, "icao value must be 6 hex digits")
-    elif body.match_type == "registration":
-        if not re.fullmatch(r"[a-z0-9-]{1,12}", value):
-            raise HTTPException(422, "registration must be 1-12 alphanumerics or hyphens")
-    elif body.match_type == "callsign_prefix":
-        if not re.fullmatch(r"[a-z0-9]{1,8}", value):
-            raise HTTPException(422, "callsign_prefix must be 1-8 alphanumerics")
+    if cleaners.valid_watch_value(body.match_type, value) is None:
+        raise HTTPException(422, _INVALID_VALUE_MSG[body.match_type])
     label = body.label.strip() if body.label else None
     try:
         with _deps.db():

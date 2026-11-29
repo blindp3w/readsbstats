@@ -1316,31 +1316,41 @@ class TestListenerLoop:
         conn.close()
 
     def test_handle_update_exception_is_swallowed(self, monkeypatch):
-        """An exception inside _handle_update must not crash the loop."""
+        """A2611-27: an exception in one update's handler must not skip the
+        rest of the batch nor trigger the 5 s getUpdates back-off — the inner
+        try around `_handle_update` handles it per update."""
         conn = make_db()
         call_count = [0]
+        handled = []
+        sleeps = []
 
         def fake_get_updates(offset, timeout=30):
             n = call_count[0]
             call_count[0] += 1
             if n == 0:
-                return [{"update_id": 5,
-                         "message": {"chat": {"id": "99"}, "text": "/help"}}]
+                return [
+                    {"update_id": 5, "message": {"chat": {"id": "99"}, "text": "/help"}},
+                    {"update_id": 6, "message": {"chat": {"id": "99"}, "text": "/help"}},
+                ]
             raise KeyboardInterrupt()
 
-        def bad_handle(upd, c):
-            raise RuntimeError("boom")
+        def handle(upd, c):
+            handled.append(upd["update_id"])
+            if upd["update_id"] == 5:
+                raise RuntimeError("boom")
 
         monkeypatch.setattr(config, "TELEGRAM_CHAT_ID", "99")
         monkeypatch.setattr(config, "TELEGRAM_TOKEN", "tok")
         monkeypatch.setattr(notifier, "_get_updates", fake_get_updates)
-        monkeypatch.setattr(notifier, "_handle_update", bad_handle)
-        monkeypatch.setattr(time, "sleep", lambda s: None)
+        monkeypatch.setattr(notifier, "_handle_update", handle)
+        monkeypatch.setattr(time, "sleep", lambda s: sleeps.append(s))
         monkeypatch.setattr(database, "connect", lambda path: conn)
 
         with pytest.raises(KeyboardInterrupt):
             notifier._listener_loop("/fake/db")
 
+        assert handled == [5, 6]   # second update handled in the same batch
+        assert sleeps == []        # no getUpdates back-off for a handler error
         conn.close()
 
 
@@ -1714,6 +1724,29 @@ class TestGetPhotoResult:
         assert recs[0].levelno == logging.DEBUG
         assert "abc123" in recs[0].getMessage()
 
+    def test_fresh_connection_path_logs_via_describe_exc(self, monkeypatch, caplog):
+        """A2611-42: the fresh-connection fallback must log through
+        `_describe_exc` too — a bare `%s` of an HTTPError-like exception could
+        carry a URL (bot token) into the log."""
+        import logging
+        secret = "SECRET-TOKEN-XYZ"
+
+        class _Leaky(RuntimeError):
+            def __str__(self):
+                return f"https://api.telegram.org/bot{secret}/x failed"
+
+        def boom(*a, **k):
+            raise _Leaky()
+
+        monkeypatch.setattr(config, "DB_PATH", ":memory:")
+        monkeypatch.setattr(database, "connect", lambda *a, **k: self.conn)
+        monkeypatch.setattr(photo_sources, "resolve_photo", boom)
+        with caplog.at_level(logging.DEBUG, logger=notifier.log.name):
+            assert notifier._get_photo_result("abc123", "B738") == (None, False)
+        joined = "\n".join(r.getMessage() for r in caplog.records)
+        assert "photo lookup failed" in joined
+        assert secret not in joined
+
     def test_photos_cache_hit_returns_url_and_false(self, monkeypatch):
         now = int(time.time())
         self.conn.execute(
@@ -2011,7 +2044,7 @@ class TestSendPhoto:
         upload_calls = []
         monkeypatch.setattr(notifier.http_safe, "safe_urlopen",
                             _make_safe_urlopen(b'{"ok":true}', calls=upload_calls))
-        assert notifier._send_photo("https://example.com/photo.jpg", "caption") is True
+        assert notifier._send_photo("https://airport-data.com/photo.jpg", "caption") is True
         assert len(upload_calls) == 1, "exactly one outbound upload (the Telegram POST)"
         assert "sendPhoto" in upload_calls[0]["url"]
         body = upload_calls[0]["data"]
@@ -2036,7 +2069,7 @@ class TestSendPhoto:
         # mirroring real captions; well over the 1024 limit.
         long_caption = "Line one\n" + ("A" * 2000)
         assert len(long_caption) > 1024
-        assert notifier._send_photo("https://example.com/photo.jpg", long_caption) is True
+        assert notifier._send_photo("https://airport-data.com/photo.jpg", long_caption) is True
         # Extract the value of the multipart `caption` form field that was sent.
         body = upload_calls[0]["data"]
         m = re.search(
@@ -2058,7 +2091,7 @@ class TestSendPhoto:
         monkeypatch.setattr(notifier.http_safe, "safe_urlopen",
                             _make_safe_urlopen(b'{"ok":true}', calls=upload_calls))
         caption = "Short and sweet"
-        notifier._send_photo("https://example.com/photo.jpg", caption)
+        notifier._send_photo("https://airport-data.com/photo.jpg", caption)
         body = upload_calls[0]["data"]
         m = re.search(rb'name="caption"\r\n\r\n(.*?)\r\n--', body, re.DOTALL)
         assert m.group(1).decode("utf-8") == caption
@@ -2068,7 +2101,7 @@ class TestSendPhoto:
         upload_calls = []
         monkeypatch.setattr(notifier.http_safe, "safe_urlopen",
                             _make_safe_urlopen(b'{"ok":true}', calls=upload_calls))
-        notifier._send_photo("https://example.com/photo.png", "caption")
+        notifier._send_photo("https://airport-data.com/photo.png", "caption")
         body = upload_calls[0]["data"]
         assert b'filename="photo.png"' in body
         assert b"Content-Type: image/png" in body
@@ -2080,7 +2113,7 @@ class TestSendPhoto:
         monkeypatch.setattr(notifier.http_safe, "safe_urlopen", raise_error)
         sent = []
         monkeypatch.setattr(notifier, "_send", lambda txt: sent.append(txt) or True)
-        assert notifier._send_photo("https://example.com/photo.jpg", "caption text") is True
+        assert notifier._send_photo("https://airport-data.com/photo.jpg", "caption text") is True
         assert sent == ["caption text"]
 
     def test_download_failure_falls_back_to_text(self, monkeypatch):
@@ -2091,7 +2124,7 @@ class TestSendPhoto:
                             _make_safe_urlopen(b'{"ok":true}', calls=upload_calls))
         sent = []
         monkeypatch.setattr(notifier, "_send", lambda txt: sent.append(txt) or True)
-        notifier._send_photo("https://example.com/photo.jpg", "cap")
+        notifier._send_photo("https://airport-data.com/photo.jpg", "cap")
         assert upload_calls == []  # never tries the URL-fetch path
         assert sent == ["cap"]
 
@@ -2103,6 +2136,22 @@ class TestSendPhoto:
         sent = []
         monkeypatch.setattr(notifier, "_send", lambda txt: sent.append(txt) or True)
         notifier._send_photo("http://example.com/photo.jpg", "caption")
+        assert upload_calls == []
+        assert sent == ["caption"]
+
+    def test_off_allowlist_https_url_falls_back_to_text(self, monkeypatch):
+        """A2611-14: an https URL on a host outside the photo-image allowlist
+        is never downloaded (SSRF-adjacent; the alert still goes out as text)."""
+        downloads = []
+        monkeypatch.setattr(notifier, "_download_photo",
+                            lambda url: downloads.append(url) or (b"x", "image/jpeg"))
+        upload_calls = []
+        monkeypatch.setattr(notifier.http_safe, "safe_urlopen",
+                            _make_safe_urlopen(b'{"ok":true}', calls=upload_calls))
+        sent = []
+        monkeypatch.setattr(notifier, "_send", lambda txt: sent.append(txt) or True)
+        assert notifier._send_photo("https://evil.example/photo.jpg", "caption") is True
+        assert downloads == []
         assert upload_calls == []
         assert sent == ["caption"]
 
@@ -2118,7 +2167,7 @@ class TestSendPhoto:
 
     def test_telegram_disabled_returns_false(self, monkeypatch):
         monkeypatch.setattr(config, "TELEGRAM_TOKEN", "")
-        result = notifier._send_photo("https://example.com/photo.jpg", "caption")
+        result = notifier._send_photo("https://airport-data.com/photo.jpg", "caption")
         assert result is False
 
 
@@ -2301,11 +2350,11 @@ class TestClampCaption:
         body = ("<b>x</b> " * 200)  # plenty of HTML, ≈ 1600 chars
         s = body + '\n<a href="https://example.com/x">View</a>'
         out = notifier._clamp_caption(s, limit=1024)
-        # _clamp_caption guarantees the ellipsis is the last char; we don't
-        # promise tag-balanced output in the final-fallback branch (Telegram
-        # tolerates dangling open tags on text), only that the link/note
-        # didn't get half-cut.  Confirm the trailing structures are gone.
+        # The body is one oversized line (no newline to cut on), so the
+        # single-line fallback strips complete tags (keeping their text) —
+        # the output is never malformed HTML. Link/note lines are gone too.
         assert "<a href" not in out
+        assert "<" not in out and ">" not in out
         assert out.endswith("…")
         assert len(out) <= 1024
 
