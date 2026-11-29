@@ -25,7 +25,7 @@ The web server exposes a JSON API at `http://YOUR_PI_IP/stats/api/`.
 
 | Method | Path | Description |
 |---|---|---|
-| GET | `/api/stats` | Aggregate stats: summaries, hourly/daily breakdowns, top routes/airports/types/airlines, furthest aircraft. Optional `from`/`to` (Unix epoch, half-open `[from, to)`) restrict it to a window; with neither it is the all-time payload. Cached 2 h (the all-time payload is prewarmed; each distinct `from`/`to` window is cached under its own key). |
+| GET | `/api/stats` | Aggregate stats: summaries, hourly/daily breakdowns (the hourly, weekday-heatmap and daily-unique buckets are in receiver local time), top routes/airports/types/airlines, furthest aircraft. Optional `from`/`to` (Unix epoch, half-open `[from, to)`) restrict it to a window; with neither it is the all-time payload. Cached 2 h (the all-time payload is prewarmed; each distinct `from`/`to` window is cached under its own key). |
 | GET | `/api/stats/records` | All-time personal records: furthest, fastest, highest, longest |
 | GET | `/api/stats/polar` | Max detection range per azimuth bucket (default 10°, 36 buckets) |
 | GET | `/api/dates` | Per-day flight counts (receiver local time) for the most recent 365 days with flights, newest first. Cached 600 s. |

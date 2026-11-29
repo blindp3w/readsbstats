@@ -22,3 +22,29 @@ def _close_shared_event_loop():
     yield
     from tests._helpers import close_async_loop
     close_async_loop()
+
+
+@pytest.fixture
+def tz(monkeypatch):
+    """Factory ``tz("Europe/Warsaw")``: switch the process time zone for one test.
+
+    Sets ``TZ`` and calls ``time.tzset()`` so ``datetime.timestamp()`` and
+    SQLite's ``'localtime'`` follow it. Teardown restores the previous ``TZ``
+    (or unsets it) and calls ``tzset()`` again.
+    """
+    import os
+    import time
+
+    previous = os.environ.get("TZ")
+
+    def _set(name: str) -> None:
+        monkeypatch.setenv("TZ", name)
+        time.tzset()
+
+    yield _set
+
+    if previous is None:
+        os.environ.pop("TZ", None)
+    else:
+        os.environ["TZ"] = previous
+    time.tzset()
