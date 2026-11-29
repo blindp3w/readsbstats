@@ -1,6 +1,9 @@
 [Unit]
+# Do NOT add `Requires=readsbstats-updater.service`. A `Requires=` on a timer's
+# [Unit] makes `systemctl start <timer>` (boot, `enable --now`) launch the
+# service immediately — and the updater stops the collector for ~3 min. The
+# timer triggers the service on schedule via its implicit Unit= (same basename).
 Description=Run readsbstats db_updater weekly
-Requires=readsbstats-updater.service
 
 [Timer]
 # Every Monday at 03:00; Persistent= catches up a missed run after boot. No

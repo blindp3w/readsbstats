@@ -225,7 +225,8 @@ def run_metrics_loop(db_path: str) -> None:
     Failure handling (audit-12 #142 + #148):
       * `sqlite3.OperationalError` — the DB handle is presumed bad (file
         moved, snapshot/restore, disk error). Close it and re-connect via
-        ``database.connect`` so the next iteration starts fresh.
+        ``database.connect`` (inside the loop, so a failing connect — initial
+        or reconnect — is logged and retried, never fatal).
       * Any other unexpected exception — back off (don't reset to interval
         and tight-loop the log).
       * `_TransientError` — file-read failure, back off (existing behaviour).
@@ -234,11 +235,22 @@ def run_metrics_loop(db_path: str) -> None:
         log.info("Metrics collector disabled")
         return
 
-    conn = database.connect(db_path)
+    conn: sqlite3.Connection | None = None
     sleep_time = config.METRICS_INTERVAL
 
     while True:
         try:
+            if conn is None:
+                # Initial connect and every reconnect live inside the try: a
+                # failure (disk gone, file moved) is logged and retried next
+                # cycle instead of killing the thread or leaving a closed handle.
+                try:
+                    conn = database.connect(db_path)
+                except Exception:
+                    log.exception("Metrics reconnect failed; will retry next cycle")
+                    sleep_time = min(max(sleep_time, config.METRICS_INTERVAL) * 2, 300)
+                    time.sleep(sleep_time)
+                    continue
             inserted = _poll_stats(conn, config.STATS_JSON)
             if inserted:
                 log.debug("Metrics row inserted")
@@ -248,14 +260,12 @@ def run_metrics_loop(db_path: str) -> None:
             sleep_time = min(sleep_time * 2, 300)
         except sqlite3.OperationalError:
             log.exception("Metrics collector DB error — reconnecting")
-            try:
-                conn.close()
-            except Exception:
-                pass
-            try:
-                conn = database.connect(db_path)
-            except Exception:
-                log.exception("Metrics reconnect failed; will retry next cycle")
+            if conn is not None:
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+            conn = None
             sleep_time = min(max(sleep_time, config.METRICS_INTERVAL) * 2, 300)
         except Exception:
             log.exception("Metrics collector error")

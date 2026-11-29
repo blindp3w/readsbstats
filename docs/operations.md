@@ -84,6 +84,8 @@ journalctl -u readsbstats-updater -n 30
 
 The updater also backfills existing flights that have missing registration or type data.
 
+The timer runs Mondays at 03:00 (`Persistent=true` catches up a run missed while the Pi was off). Starting or enabling the timer (boot, `systemctl enable --now`) does not start the updater itself: the timer deliberately has no `Requires=` on the service, because the run stops the collector for about 3 minutes.
+
 ## Useful commands
 
 ```bash

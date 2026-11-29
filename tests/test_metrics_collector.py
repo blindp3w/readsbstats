@@ -574,9 +574,96 @@ class TestRunMetricsLoop:
         self.monkeypatch.setattr(self.mc.database, "connect", flaky_connect)
         with caplog.at_level("ERROR"):
             self._run_until_done()
-        assert connects["n"] >= 2
+        # initial connect + a retry on every later cycle (not just one attempt)
+        assert connects["n"] >= 3
         assert any("Metrics reconnect failed" in r.getMessage()
                    for r in caplog.records)
+
+    def test_recovers_after_failed_reconnect_with_real_closed_conn(self):
+        """A failed reconnect must not leave the loop holding the closed
+        handle forever: the next cycle reconnects and polls on a live conn."""
+        real_connect = database.connect
+        connects = {"n": 0}
+
+        def flaky_connect(path):
+            connects["n"] += 1
+            if connects["n"] == 2:                 # first reconnect fails
+                raise RuntimeError("disk gone")
+            return real_connect(path)
+
+        polls = {"n": 0, "ok": 0}
+
+        def fake_poll(conn, path):
+            polls["n"] += 1
+            if polls["n"] == 1:
+                raise sqlite3.OperationalError("disk I/O error")
+            conn.execute("SELECT 1")               # ProgrammingError on a closed conn
+            polls["ok"] += 1
+            return True
+
+        self.monkeypatch.setattr(self.mc.database, "connect", flaky_connect)
+        self.monkeypatch.setattr(self.mc, "_poll_stats", fake_poll)
+        self._run_until_done()
+        assert polls["ok"] >= 1, "loop kept using the closed connection"
+        assert connects["n"] >= 3
+
+    def test_rows_inserted_after_failed_reconnect(self, tmp_path):
+        """End to end with the real poll: rows land after a failed reconnect."""
+        stats = tmp_path / "stats.json"
+        stats.write_text(json.dumps(SAMPLE_STATS))
+        self.monkeypatch.setattr(config, "STATS_JSON", str(stats))
+        real_connect = database.connect
+        real_poll = self.mc._poll_stats
+        connects = {"n": 0}
+        polls = {"n": 0}
+
+        def flaky_connect(path):
+            connects["n"] += 1
+            if connects["n"] == 2:
+                raise RuntimeError("disk gone")
+            return real_connect(path)
+
+        def poll(conn, path):
+            polls["n"] += 1
+            if polls["n"] == 1:
+                raise sqlite3.OperationalError("disk I/O error")
+            return real_poll(conn, path)
+
+        self.monkeypatch.setattr(self.mc.database, "connect", flaky_connect)
+        self.monkeypatch.setattr(self.mc, "_poll_stats", poll)
+        self._run_until_done()
+        c = real_connect(self.db_path)
+        try:
+            n = c.execute("SELECT COUNT(*) FROM receiver_stats").fetchone()[0]
+        finally:
+            c.close()
+        assert n >= 1
+
+    def test_failing_initial_connect_does_not_kill_loop(self, caplog):
+        """database.connect raising at thread start must be logged and retried,
+        not propagate and end the metrics thread."""
+        real_connect = database.connect
+        connects = {"n": 0}
+        polled = {"n": 0}
+
+        def flaky_connect(path):
+            connects["n"] += 1
+            if connects["n"] == 1:
+                raise sqlite3.OperationalError("unable to open database file")
+            return real_connect(path)
+
+        def fake_poll(conn, path):
+            conn.execute("SELECT 1")
+            polled["n"] += 1
+            return True
+
+        self.monkeypatch.setattr(self.mc.database, "connect", flaky_connect)
+        self.monkeypatch.setattr(self.mc, "_poll_stats", fake_poll)
+        with caplog.at_level("ERROR"):
+            self._run_until_done()
+        assert connects["n"] >= 2
+        assert polled["n"] >= 1
+        assert self.sleeps, "loop never reached its sleep"
 
 
 class TestStartMetricsCollector:
