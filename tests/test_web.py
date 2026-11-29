@@ -2782,23 +2782,31 @@ class TestApiStats:
         assert r_all["lifetime"]["oldest_flight"] == 1_000_000
         assert r_filt["lifetime"]["oldest_flight"] == 1_000_000
 
-    def test_daily_unique_aircraft_includes_today(self, client, db_conn, clear_web_cache):
-        # The unfiltered path used to be ORDER BY day DESC LIMIT 30; after the
-        # ASC flip we widened to LIMIT 31 so the 31-distinct-date window
-        # (partial start day + 30 full days through today) doesn't truncate
-        # today's bar. Insert a flight at boundary positions and assert both
-        # the oldest-included day AND today survive.
+    def test_daily_unique_aircraft_window_spans_31_days_including_today(
+            self, client, db_conn, clear_web_cache, monkeypatch, tz):
+        """cutoff_30d is an instant, not a day boundary, so the unfiltered
+        daily series straddles 31 local dates (partial start day + 30 days
+        through today). LIMIT 31 must return all of them, oldest first, with
+        today's bar last; LIMIT 30 would drop today."""
         import datetime as _dt
-        now = int(time.time())
-        # 29 days ago — should appear
-        insert_flight(db_conn, icao="aa0001", first_seen=now - 29 * 86400)
-        # "now-ish" — today's bar
-        insert_flight(db_conn, icao="aa0002", first_seen=now - 60)
+        import types
+        tz("UTC")
+        now = int((time.time() // 86400) * 86400 + 43200)  # 12:00 UTC today
+        monkeypatch.setattr(stats_mod, "time", types.SimpleNamespace(time=lambda: float(now)))
+        cutoff_30d = now - 30 * 86400
+        # One flight per day: today (k=0) back to 29 days ago ...
+        for k in range(30):
+            insert_flight(db_conn, icao=f"aa{k:04x}", first_seen=now - k * 86400)
+        # ... plus one just inside the cutoff, on the 31st (oldest) date.
+        insert_flight(db_conn, icao="aa00ff", first_seen=cutoff_30d + 60)
         r = client.get("/api/stats")
         days = [row["day"] for row in r.json()["daily_unique_aircraft"]]
-        # Buckets are receiver-local dates (A2611-05), so "today" is the local date.
-        today_str = _dt.datetime.fromtimestamp(now).strftime("%Y-%m-%d")
-        assert today_str in days, f"today's bar must be present, got {days}"
+        fmt = "%Y-%m-%d"
+        oldest = _dt.datetime.fromtimestamp(cutoff_30d + 60, tz=_dt.timezone.utc).strftime(fmt)
+        today = _dt.datetime.fromtimestamp(now, tz=_dt.timezone.utc).strftime(fmt)
+        assert len(days) == 31, days
+        assert days[0] == oldest
+        assert days[-1] == today
 
 
 # ---------------------------------------------------------------------------
