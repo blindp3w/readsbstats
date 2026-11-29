@@ -200,6 +200,29 @@ def _primary_source(adsb: int, mlat: int, total: int) -> str:
 # Database helpers
 # ---------------------------------------------------------------------------
 
+def _rebuild_rollup_hold(
+    conn: sqlite3.Connection, flight_id: int, total_positions: int | None,
+) -> tuple | None:
+    """Rollup hold of a restored flight: its stored fixes as rollup samples
+    while it is below MIN_POSITIONS_KEEP, else ``None`` (already released)."""
+    if total_positions is None or total_positions >= config.MIN_POSITIONS_KEEP:
+        return None
+    hold = []
+    for r in conn.execute(
+        "SELECT ts, lat / 100000.0 AS lat, lon / 100000.0 AS lon "
+        "FROM positions WHERE flight_id = ? AND lat IS NOT NULL "
+        "AND lon IS NOT NULL ORDER BY ts",
+        (flight_id,),
+    ):
+        lat, lon = r["lat"], r["lon"]
+        hold.append((
+            r["ts"], lat, lon,
+            haversine_nm(config.RECEIVER_LAT, config.RECEIVER_LON, lat, lon),
+            geo.bearing(config.RECEIVER_LAT, config.RECEIVER_LON, lat, lon),
+        ))
+    return tuple(hold)
+
+
 def _load_active(conn: sqlite3.Connection) -> None:
     """Reload the in-memory active-flights dict from the DB table.
 
@@ -214,14 +237,23 @@ def _load_active(conn: sqlite3.Connection) -> None:
     fix exists; if a tie ever reached the table, the reverse index scan
     returns the highest-rowid row — the same row the old ORDER BY id DESC
     picked.
+
+    A2611-10: flights still below ``MIN_POSITIONS_KEEP`` positions get their
+    ``rollup_hold`` rebuilt from the stored positions (at most MIN-1 rows via
+    ``idx_positions_flight_ts``), so a restart neither loses nor double-counts
+    their fixes. Accepted edge: raising ``RSBS_MIN_POSITIONS`` across a
+    restart can re-hold fixes the old run already released to the rollups
+    (at most MIN-1 extra counts per open flight).
     """
     _active.clear()
     rows = conn.execute(
         """
         SELECT af.icao_hex, af.flight_id, af.last_seen,
                p.lat / 100000.0 AS lat, p.lon / 100000.0 AS lon,
-               p.ts AS pos_ts, p.gs / 10.0 AS gs
+               p.ts AS pos_ts, p.gs / 10.0 AS gs,
+               f.total_positions AS total_positions
         FROM active_flights af
+        LEFT JOIN flights f ON f.id = af.flight_id
         LEFT JOIN positions p ON p.id = (
             SELECT id FROM positions
             WHERE flight_id = af.flight_id
@@ -244,6 +276,8 @@ def _load_active(conn: sqlite3.Connection) -> None:
             "last_lon": row["lon"] if has_pos else None,
             "last_gs": row["gs"] if has_pos else None,
             "last_gs_ts": row["pos_ts"] if has_pos else row["last_seen"],
+            "rollup_hold": _rebuild_rollup_hold(conn, row["flight_id"],
+                                                row["total_positions"]),
         }
     log.info("Loaded %d active flights from DB", len(_active))
 
@@ -339,12 +373,23 @@ def _open_flight(
         "last_lon": lon,
         "last_gs": gs,
         "last_gs_ts": pos_ts,
+        # A2611-10: rollup samples held back until the flight is sure to
+        # survive _close_flight (see _ingest_aircraft). An immutable tuple —
+        # rebuilt, never mutated — so the one-level `dict(v)` snapshots of
+        # `_active` stay valid restore points; None once released.
+        "rollup_hold": (),
     }
     return flight_id
 
 
-def _close_flight(conn: sqlite3.Connection, icao: str) -> None:
+def _close_flight(conn: sqlite3.Connection, icao: str) -> tuple:
     """Finalise a flight: compute primary_source, delete if too few positions.
+
+    Returns the rollup samples still held back for this flight (A2611-10):
+    ``()`` when the flight was deleted as an unflagged stub, or there was
+    nothing to close; otherwise the remaining ``rollup_hold`` (empty once
+    released), which the caller adds to the accumulator after the savepoint
+    is released. Flagged stubs are kept, so their held fixes count.
 
     Precondition (Audit 2026-06-01 W): the caller must ensure these writes
     commit or roll back atomically. The function issues 3-5 dependent writes
@@ -363,7 +408,7 @@ def _close_flight(conn: sqlite3.Connection, icao: str) -> None:
     """
     state = _active.pop(icao, None)
     if state is None:
-        return
+        return ()
     flight_id = state["flight_id"]
     conn.execute("DELETE FROM active_flights WHERE icao_hex = ?", (icao,))
     # Audit-12 #186 — keep _squawk_notified bounded by max-active-flights.
@@ -375,7 +420,7 @@ def _close_flight(conn: sqlite3.Connection, icao: str) -> None:
     ).fetchone()
 
     if row is None:
-        return
+        return ()
 
     total = row["total_positions"]
     if total < config.MIN_POSITIONS_KEEP:
@@ -385,7 +430,7 @@ def _close_flight(conn: sqlite3.Connection, icao: str) -> None:
         _, _, _, flags, _ = _enrich(conn, icao, None, None)
         if not (flags & (config.FLAG_MILITARY | config.FLAG_INTERESTING | config.FLAG_ANONYMOUS)):
             conn.execute("DELETE FROM flights WHERE id = ?", (flight_id,))
-            return
+            return ()
 
     # Statistical outlier filter: null MLAT GS values that are extreme outliers
     # vs. the flight's own distribution.  Catches isolated leading spikes that
@@ -429,6 +474,7 @@ def _close_flight(conn: sqlite3.Connection, icao: str) -> None:
         "UPDATE flights SET primary_source = ? WHERE id = ?",
         (primary, flight_id),
     )
+    return state.get("rollup_hold") or ()
 
 
 def _insert_position(
@@ -926,15 +972,22 @@ def _ingest_aircraft(
     tg: bool,
     pending: list[tuple],
     notified_added: list[str],
-) -> tuple | None:
+) -> list[tuple]:
     """Apply one parsed sample: flight open/gap-close, ghost/GS filters,
     position insert, aggregates, alert queueing.
 
     Runs inside the per-aircraft SAVEPOINT (`_ingest_isolated`). Returns the
-    rollup sample ``(pos_ts, lat, lon, distance_nm, bearing)`` for the caller
-    to add to the accumulator only after the savepoint is released, or None
-    when the sample is dropped. Every `_notified_icao` addition is also
-    appended to *notified_added* so a poll-level rollback can undo it."""
+    rollup samples ``(pos_ts, lat, lon, distance_nm, bearing)`` for the caller
+    to add to the accumulator only after the savepoint is released; ``[]``
+    when nothing is due. A2611-10: an accepted fix is held in
+    ``_active[icao]["rollup_hold"]`` until the flight has MIN_POSITIONS_KEEP
+    fixes (so `_close_flight` can no longer delete it as a stub); the whole
+    hold is then released at once and later fixes pass straight through. A
+    gap-close inside this call may also return the closed flight's remaining
+    hold (a kept flagged stub), listed first. Every `_notified_icao` addition
+    is also appended to *notified_added* so a poll-level rollback can undo
+    it."""
+    out: list[tuple] = []
     icao, pos_ts, lat, lon = s.icao, s.pos_ts, s.lat, s.lon
     source_type, callsign, squawk, category = (
         s.source_type, s.callsign, s.squawk, s.category)
@@ -948,7 +1001,7 @@ def _ingest_aircraft(
     # drops no-new-fix samples that readsb sometimes re-reports.
     # See _open_flight's last_pos_ts invariant.
     if state is not None and pos_ts < state["last_pos_ts"]:
-        return None
+        return out
 
     # Enrich with local aircraft_db (cached); always called to get flags
     registration, aircraft_type, type_desc, flags, found_in_db = _enrich(
@@ -979,7 +1032,7 @@ def _ingest_aircraft(
         config.RECEIVER_LAT, config.RECEIVER_LON, lat, lon
     )
     if distance_nm > config.RECEIVER_MAX_RANGE:
-        return None
+        return out
 
     # ----------------------------------------------------------------
     # Flight detection
@@ -995,7 +1048,7 @@ def _ingest_aircraft(
     else:
         gap = pos_ts - state["last_seen"]
         if gap > config.FLIGHT_GAP_SEC:
-            _close_flight(conn, icao)
+            out.extend(_close_flight(conn, icao))
             flight_id = _open_flight(
                 conn, icao, pos_ts, callsign, registration, aircraft_type,
                 squawk, category, lat, lon, alt_baro, gs, source_type,
@@ -1020,7 +1073,7 @@ def _ingest_aircraft(
         dt = pos_ts - state["last_pos_ts"]
         if prev_lat is not None and prev_lon is not None:
             if dt <= 0:
-                return None
+                return out
             jump_nm = haversine_nm(prev_lat, prev_lon, lat, lon)
             implied_kts = jump_nm / (dt / 3600.0)
             if implied_kts > config.MAX_SPEED_KTS:
@@ -1029,7 +1082,7 @@ def _ingest_aircraft(
                     "(%.1f nm in %ds)",
                     icao, implied_kts, jump_nm, dt,
                 )
-                return None
+                return out
 
             # Cross-validate reported GS against position-derived speed.
             # Only when dt is long enough (≥30s) to make the comparison
@@ -1147,7 +1200,19 @@ def _ingest_aircraft(
                      distance_nm, hit_label, flight_id)
                 )
 
-    return (pos_ts, lat, lon, distance_nm, distance_bearing)
+    sample = (pos_ts, lat, lon, distance_nm, distance_bearing)
+    hold = _active[icao]["rollup_hold"]
+    if hold is None:
+        out.append(sample)
+    else:
+        # Each inserted position yields exactly one sample, so len(hold) ==
+        # flights.total_positions. Rebuild the tuple, never mutate it.
+        hold = hold + (sample,)
+        if len(hold) >= config.MIN_POSITIONS_KEEP:
+            out.extend(hold)
+            hold = None
+        _active[icao]["rollup_hold"] = hold
+    return out
 
 
 def _restore_icao_state(icao: str, prev: dict | None, prev_in_sqk: bool) -> None:
@@ -1185,10 +1250,11 @@ def _ingest_isolated(
     tg: bool,
     pending: list[tuple],
     notified_added: list[str],
-) -> tuple[bool, tuple | None]:
-    """`_ingest_aircraft` inside a SAVEPOINT. Returns ``(ok, sample)``; on a
-    data/code error the aircraft's DB writes, `_active` entry, dedupe-set
-    changes and queued alerts are rolled back and ``(False, None)`` returned."""
+) -> tuple[bool, list[tuple]]:
+    """`_ingest_aircraft` inside a SAVEPOINT. Returns ``(ok, samples)``; on a
+    data/code error the aircraft's DB writes, `_active` entry (rollup hold
+    included), dedupe-set changes and queued alerts are rolled back and
+    ``(False, [])`` returned."""
     icao = s.icao
     prev = _active.get(icao)
     prev = dict(prev) if prev is not None else None
@@ -1197,9 +1263,9 @@ def _ingest_isolated(
     n_pending = len(pending)
     conn.execute(f"SAVEPOINT {_SAVEPOINT}")
     try:
-        sample = _ingest_aircraft(conn, s, watchlist, tg, pending, notified_added)
+        samples = _ingest_aircraft(conn, s, watchlist, tg, pending, notified_added)
         conn.execute(f"RELEASE {_SAVEPOINT}")
-        return True, sample
+        return True, samples
     except Exception as exc:
         _rollback_savepoint(conn, exc)
         _restore_icao_state(icao, prev, prev_in_sqk)
@@ -1207,25 +1273,27 @@ def _ingest_isolated(
             _notified_icao.discard(icao)
         del pending[n_pending:]
         _log_ingest_error(icao, "Ingest error")
-        return False, None
+        return False, []
 
 
-def _close_isolated(conn: sqlite3.Connection, icao: str) -> bool:
-    """Expiry close inside a SAVEPOINT. On a data/code error the flight stays
-    open (DB and `_active`) and is retried next poll; returns False."""
+def _close_isolated(conn: sqlite3.Connection, icao: str) -> tuple[bool, tuple]:
+    """Expiry close inside a SAVEPOINT. Returns ``(ok, samples)`` with the
+    rollup samples `_close_flight` released. On a data/code error the flight
+    stays open (DB, `_active` and its hold) and is retried next poll;
+    returns ``(False, ())``."""
     prev = _active.get(icao)
     prev = dict(prev) if prev is not None else None
     prev_in_sqk = prev is not None and prev["flight_id"] in _squawk_notified
     conn.execute(f"SAVEPOINT {_SAVEPOINT}")
     try:
-        _close_flight(conn, icao)
+        samples = _close_flight(conn, icao)
         conn.execute(f"RELEASE {_SAVEPOINT}")
-        return True
+        return True, samples
     except Exception as exc:
         _rollback_savepoint(conn, exc)
         _restore_icao_state(icao, prev, prev_in_sqk)
         _log_ingest_error(icao, "Close error")
-        return False
+        return False, ()
 
 
 def _poll(conn: sqlite3.Connection) -> None:
@@ -1270,7 +1338,8 @@ def _poll(conn: sqlite3.Connection) -> None:
     # otherwise `_active` keeps flight ids the rollback just removed, and
     # AUTOINCREMENT hands them out again (one aircraft's fixes land in
     # another's flight, or every poll fails on the FK until the gap passes).
-    # The inner dicts hold scalars only, so a one-level copy is a snapshot.
+    # The inner dicts hold scalars and immutable tuples (`rollup_hold`,
+    # rebuilt never mutated in place), so a one-level copy is a snapshot.
     snap_active = {k: dict(v) for k, v in _active.items()}
     snap_sqk = set(_squawk_notified)
     notified_added: list[str] = []
@@ -1298,12 +1367,13 @@ def _poll(conn: sqlite3.Connection) -> None:
                     continue
                 if s is None:
                     continue
-                ok, sample = _ingest_isolated(
+                ok, samples = _ingest_isolated(
                     conn, s, watchlist, tg, pending, notified_added)
                 if not ok:
                     skipped += 1
-                elif sample is not None:
-                    acc.add(*sample)
+                else:
+                    for sample in samples:
+                        acc.add(*sample)
 
             # Close flights that have gone silent
             expired = [
@@ -1312,8 +1382,11 @@ def _poll(conn: sqlite3.Connection) -> None:
             ]
             closed = 0
             for icao in expired:
-                if _close_isolated(conn, icao):
+                ok, samples = _close_isolated(conn, icao)
+                if ok:
                     closed += 1
+                    for sample in samples:
+                        acc.add(*sample)
                 else:
                     skipped += 1
             if closed:

@@ -1118,10 +1118,12 @@ class TestPoll:
         ).fetchone()
         assert row["gs"] == pytest.approx(800.0)
 
-    def test_poll_maintains_rollups(self):
+    def test_poll_maintains_rollups(self, monkeypatch):
         """Every inserted position must increment grid_daily (both scales)
-        and raise coverage_daily within the same transaction."""
+        and raise coverage_daily within the same transaction. (MIN=1: the
+        single-fix hold of A2611-10 is covered by TestRollupStubHold.)"""
         from readsbstats.collector import _poll
+        monkeypatch.setattr(config, "MIN_POSITIONS_KEEP", 1)
         self._write_json([
             {"hex": "aabbcc", "lat": 52.0, "lon": 21.0, "seen_pos": 0},
         ])
@@ -1580,6 +1582,7 @@ class TestPollAircraftIsolation(_PollHarness):
         assert self._count("SELECT COUNT(*) FROM flights WHERE icao_hex = 'bbbbbb'") == 0
 
     def test_failing_aircraft_adds_nothing_to_rollups(self, monkeypatch):
+        monkeypatch.setattr(config, "MIN_POSITIONS_KEEP", 1)   # no stub hold here
         self._fail_agg_for(monkeypatch, "bbbbbb")
         self._poll([self._A, self._B])
         assert self._count("SELECT SUM(w) FROM grid_daily WHERE scale = 10") == 1
@@ -1610,9 +1613,10 @@ class TestPollAircraftIsolation(_PollHarness):
         def flaky(conn, icao):
             # Fail *after* the real close ran (state popped, rows deleted),
             # so the rollback has something to undo.
-            orig(conn, icao)
+            result = orig(conn, icao)
             if icao == "aaaaaa":
                 raise ValueError("close failed")
+            return result
         monkeypatch.setattr(collector, "_close_flight", flaky)
 
         self._poll([])                              # both expire
@@ -1633,6 +1637,371 @@ class TestPollAircraftIsolation(_PollHarness):
         summaries = [r for r in caplog.records
                      if r.levelno == logging.WARNING and "skipped after errors" in r.getMessage()]
         assert len(summaries) == 1
+
+
+class TestRollupStubHold(_PollHarness):
+    """A2611-10: a fix is added to the rollups only once its flight is sure to
+    survive `_close_flight` (>= MIN_POSITIONS_KEEP fixes, or flagged). Until
+    then it is held in `_active[icao]["rollup_hold"]`; a deleted stub's fixes
+    are dropped, so grid_daily/coverage_daily never count positions that no
+    longer exist."""
+
+    _A = {"hex": "aaaaaa", "lat": 52.0, "lon": 21.0, "seen_pos": 0}
+
+    @staticmethod
+    def _fix(hex_, lat, lon):
+        return {"hex": hex_, "lat": lat, "lon": lon, "seen_pos": 0}
+
+    def _expire_all(self):
+        """Age every open flight past the gap and run an empty poll, so the
+        expiry loop closes them (it compares the wall clock to last_seen)."""
+        from readsbstats import collector
+        for st in collector._active.values():
+            st["last_seen"] = int(time.time()) - config.FLIGHT_GAP_SEC - 100
+        self._poll([])
+        assert collector._active == {}
+
+    def _grid_sum(self, scale):
+        return self._count(
+            "SELECT COALESCE(SUM(w), 0) FROM grid_daily WHERE scale = ?", scale)
+
+    def _assert_rollups_match_positions(self, tol_nm=0.05):
+        """grid sums per (scale, day) == positions per day; coverage max_nm per
+        (day, bearing bucket) == max over the decoded positions."""
+        from collections import Counter
+        from readsbstats import geo
+        rows = self.conn.execute(
+            "SELECT ts, lat / 100000.0 AS lat, lon / 100000.0 AS lon FROM positions"
+        ).fetchall()
+        per_day = Counter(r["ts"] // 86400 for r in rows)
+        for scale in (100, 10):
+            got = {d: w for d, w in self.conn.execute(
+                "SELECT day, SUM(w) FROM grid_daily WHERE scale = ? GROUP BY day",
+                (scale,))}
+            assert got == dict(per_day), f"scale {scale}"
+        want: dict = {}
+        for r in rows:
+            d = geo.haversine_nm(config.RECEIVER_LAT, config.RECEIVER_LON,
+                                 r["lat"], r["lon"])
+            b = geo.bearing(config.RECEIVER_LAT, config.RECEIVER_LON,
+                            r["lat"], r["lon"])
+            key = (r["ts"] // 86400, int(b) % 360)
+            want[key] = max(want.get(key, 0.0), d)
+        got_cov = {(d, b): nm for d, b, nm in self.conn.execute(
+            "SELECT day, bearing_b, max_nm FROM coverage_daily")}
+        assert set(got_cov) == set(want)
+        for key, nm in want.items():
+            assert got_cov[key] == pytest.approx(nm, abs=tol_nm), key
+
+    def test_unflagged_single_fix_never_counted(self):
+        from readsbstats import collector
+        self._poll([self._A])
+        assert self._count("SELECT COUNT(*) FROM positions") == 1
+        assert self._grid_sum(10) == 0 and self._grid_sum(100) == 0
+        assert collector._active["aaaaaa"]["rollup_hold"] is not None
+        self._expire_all()
+        assert self._count("SELECT COUNT(*) FROM flights") == 0
+        assert self._count("SELECT COUNT(*) FROM positions") == 0
+        assert self._count("SELECT COUNT(*) FROM grid_daily") == 0
+        assert self._count("SELECT COUNT(*) FROM coverage_daily") == 0
+
+    def test_two_fix_flight_counted_exactly_once(self):
+        from readsbstats import collector
+        now = time.time()
+        self._poll([self._fix("aaaaaa", 52.0, 21.0)], now=now)
+        assert self._grid_sum(10) == 0
+        self._poll([self._fix("aaaaaa", 52.001, 21.001)], now=now + 5)
+        assert self._grid_sum(10) == 2 and self._grid_sum(100) == 2
+        assert collector._active["aaaaaa"]["rollup_hold"] is None
+        self._poll([self._fix("aaaaaa", 52.002, 21.002)], now=now + 10)
+        assert self._grid_sum(10) == 3 and self._grid_sum(100) == 3
+        self._expire_all()
+        assert self._count("SELECT COUNT(*) FROM positions") == 3
+        assert self._grid_sum(10) == 3 and self._grid_sum(100) == 3
+        self._assert_rollups_match_positions()
+
+    def test_two_fix_flight_counted_once_after_expiry(self):
+        now = time.time()
+        self._poll([self._fix("aaaaaa", 52.0, 21.0)], now=now)
+        self._poll([self._fix("aaaaaa", 52.001, 21.001)], now=now + 5)
+        self._expire_all()
+        assert self._count("SELECT COUNT(*) FROM flights") == 1
+        assert self._grid_sum(10) == 2 and self._grid_sum(100) == 2
+        self._assert_rollups_match_positions()
+
+    @pytest.mark.parametrize("hex_,flags", [("ae0001", 1), ("dd85cb", None)],
+                             ids=["military", "anonymous"])
+    def test_flagged_single_fix_kept_and_counted_at_close(self, hex_, flags):
+        if flags is not None:
+            self.conn.execute(
+                "INSERT INTO aircraft_db (icao_hex, registration, type_code, flags)"
+                " VALUES (?, 'X-1', 'F16', ?)", (hex_, flags))
+            self.conn.commit()
+        self._poll([self._fix(hex_, 52.0, 21.0)])
+        assert self._grid_sum(10) == 0          # held while the flight is open
+        self._expire_all()
+        assert self._count("SELECT COUNT(*) FROM flights WHERE icao_hex = ?", hex_) == 1
+        assert self._count("SELECT COUNT(*) FROM positions") == 1
+        assert self._grid_sum(10) == 1 and self._grid_sum(100) == 1
+        assert self._count("SELECT COUNT(*) FROM coverage_daily") == 1
+        self._assert_rollups_match_positions()
+
+    def test_gap_close_drops_old_stub_and_counts_new_flight(self):
+        from readsbstats import collector
+        t0 = time.time() - 30          # see the gap-reopen note in TestPollRollbackState
+        self._poll([self._fix("aaaaaa", 52.0, 21.0)], now=t0)
+        old_fid = collector._active["aaaaaa"]["flight_id"]
+        t1 = t0 + config.FLIGHT_GAP_SEC + 60
+        self._poll([self._fix("aaaaaa", 52.5, 21.5)], now=t1)
+        # the old one-fix stub is gone and was never counted; the new fix is held
+        assert self._count("SELECT COUNT(*) FROM flights WHERE id = ?", old_fid) == 0
+        assert collector._active["aaaaaa"]["flight_id"] != old_fid
+        assert self._count("SELECT COUNT(*) FROM positions") == 1
+        assert self._grid_sum(10) == 0
+        self._poll([self._fix("aaaaaa", 52.501, 21.501)], now=t1 + 5)
+        assert self._count("SELECT COUNT(*) FROM positions") == 2
+        assert self._grid_sum(10) == 2 and self._grid_sum(100) == 2
+        self._assert_rollups_match_positions()
+
+    def test_gap_close_of_kept_flight_releases_remaining_hold_once(self):
+        """A flagged one-fix flight closed by a gap is kept, so its held fix
+        is counted at that close (and only once)."""
+        self.conn.execute(
+            "INSERT INTO aircraft_db (icao_hex, registration, type_code, flags)"
+            " VALUES ('ae0001', 'MIL-1', 'F16', 1)")
+        self.conn.commit()
+        t0 = time.time() - 30
+        self._poll([self._fix("ae0001", 52.0, 21.0)], now=t0)
+        t1 = t0 + config.FLIGHT_GAP_SEC + 60
+        self._poll([self._fix("ae0001", 52.5, 21.5)], now=t1)
+        assert self._count("SELECT COUNT(*) FROM flights") == 2
+        assert self._grid_sum(10) == 1          # old stub released, new one held
+        self._poll([self._fix("ae0001", 52.501, 21.501)], now=t1 + 5)
+        assert self._grid_sum(10) == 3
+        self._assert_rollups_match_positions()
+
+    def test_failure_after_hold_append_restores_hold(self, monkeypatch):
+        """The aircraft's 2nd fix fails after `_ingest_aircraft` extended the
+        hold (and would have released it): the savepoint rollback must restore
+        the hold, and the retry counts each fix exactly once."""
+        from readsbstats import collector
+        now = time.time()
+        self._poll([self._fix("aaaaaa", 52.0, 21.0)], now=now)
+        hold_before = collector._active["aaaaaa"]["rollup_hold"]
+        assert len(hold_before) == 1
+
+        orig = collector._ingest_aircraft
+
+        def late_fail(conn, s, *a):
+            result = orig(conn, s, *a)
+            raise ValueError("late failure")
+        monkeypatch.setattr(collector, "_ingest_aircraft", late_fail)
+        self._poll([self._fix("aaaaaa", 52.001, 21.001)], now=now + 5)
+        assert collector._active["aaaaaa"]["rollup_hold"] == hold_before
+        assert self._grid_sum(10) == 0 and self._count("SELECT COUNT(*) FROM positions") == 1
+
+        monkeypatch.setattr(collector, "_ingest_aircraft", orig)
+        self._poll([self._fix("aaaaaa", 52.001, 21.001)], now=now + 5)
+        assert self._count("SELECT COUNT(*) FROM positions") == 2
+        assert self._grid_sum(10) == 2 and self._grid_sum(100) == 2
+        self._assert_rollups_match_positions()
+
+    def test_agg_failure_on_second_fix_keeps_hold_and_counts_once(self, monkeypatch):
+        from readsbstats import collector
+        orig = collector._update_flight_agg
+        calls = {"n": 0}
+
+        def flaky(conn, flight_id, icao, *a, **k):
+            if icao == "aaaaaa":
+                calls["n"] += 1
+                if calls["n"] == 2:
+                    raise ValueError("agg failed")
+            return orig(conn, flight_id, icao, *a, **k)
+        monkeypatch.setattr(collector, "_update_flight_agg", flaky)
+        now = time.time()
+        self._poll([self._fix("aaaaaa", 52.0, 21.0)], now=now)
+        self._poll([self._fix("aaaaaa", 52.001, 21.001)], now=now + 5)   # fails
+        assert len(collector._active["aaaaaa"]["rollup_hold"]) == 1
+        assert self._grid_sum(10) == 0
+        self._poll([self._fix("aaaaaa", 52.001, 21.001)], now=now + 5)   # retry
+        assert self._grid_sum(10) == 2
+        self._poll([self._fix("aaaaaa", 52.002, 21.002)], now=now + 10)
+        assert self._grid_sum(10) == 3
+        self._assert_rollups_match_positions()
+
+    def test_poll_rollback_restores_hold(self, monkeypatch):
+        from readsbstats import collector, rollups
+        orig_flush = rollups.flush
+        now = time.time()
+        self._poll([self._fix("aaaaaa", 52.0, 21.0)], now=now)
+        self._boom_flush(monkeypatch)
+        with pytest.raises(RuntimeError, match="flush failed"):
+            self._poll([self._fix("aaaaaa", 52.001, 21.001)], now=now + 5)
+        assert len(collector._active["aaaaaa"]["rollup_hold"]) == 1
+        assert self._count("SELECT COUNT(*) FROM positions") == 1
+
+        monkeypatch.setattr(rollups, "flush", orig_flush)
+        self._poll([self._fix("aaaaaa", 52.001, 21.001)], now=now + 5)
+        assert self._grid_sum(10) == 2
+        self._assert_rollups_match_positions()
+
+    def test_poll_rollback_after_release_does_not_double_count(self, monkeypatch):
+        from readsbstats import collector, rollups
+        orig_flush = rollups.flush
+        now = time.time()
+        self._poll([self._fix("aaaaaa", 52.0, 21.0)], now=now)
+        self._poll([self._fix("aaaaaa", 52.001, 21.001)], now=now + 5)   # released
+        assert collector._active["aaaaaa"]["rollup_hold"] is None
+        self._boom_flush(monkeypatch)
+        with pytest.raises(RuntimeError):
+            self._poll([self._fix("aaaaaa", 52.002, 21.002)], now=now + 10)
+        assert collector._active["aaaaaa"]["rollup_hold"] is None
+        monkeypatch.setattr(rollups, "flush", orig_flush)
+        self._poll([self._fix("aaaaaa", 52.002, 21.002)], now=now + 10)
+        assert self._grid_sum(10) == 3
+        self._assert_rollups_match_positions()
+
+    def test_failing_expiry_close_keeps_hold_for_retry(self, monkeypatch):
+        """A flagged stub whose expiry close fails stays open with its hold;
+        the retry then counts the fix exactly once."""
+        from readsbstats import collector
+        self.conn.execute(
+            "INSERT INTO aircraft_db (icao_hex, registration, type_code, flags)"
+            " VALUES ('ae0001', 'MIL-1', 'F16', 1)")
+        self.conn.commit()
+        self._poll([self._fix("ae0001", 52.0, 21.0)])
+        orig = collector._close_flight
+
+        def flaky(conn, icao):
+            res = orig(conn, icao)
+            raise ValueError("close failed")
+        monkeypatch.setattr(collector, "_close_flight", flaky)
+        for st in collector._active.values():
+            st["last_seen"] = int(time.time()) - config.FLIGHT_GAP_SEC - 100
+        self._poll([])
+        assert len(collector._active["ae0001"]["rollup_hold"]) == 1
+        assert self._grid_sum(10) == 0
+
+        monkeypatch.setattr(collector, "_close_flight", orig)
+        self._poll([])
+        assert collector._active == {}
+        assert self._grid_sum(10) == 1
+        self._assert_rollups_match_positions()
+
+    def test_load_active_rebuilds_hold_for_open_stub(self):
+        from readsbstats import collector, geo
+        now = time.time()
+        self._poll([self._fix("aaaaaa", 52.0, 21.0)], now=now)
+        collector._active.clear()               # simulate a restart
+        collector._load_active(self.conn)
+        hold = collector._active["aaaaaa"]["rollup_hold"]
+        assert isinstance(hold, tuple) and len(hold) == 1
+        ts, lat, lon, dist, bearing = hold[0]
+        assert ts == int(now)
+        assert (lat, lon) == (pytest.approx(52.0), pytest.approx(21.0))
+        assert dist == pytest.approx(geo.haversine_nm(
+            config.RECEIVER_LAT, config.RECEIVER_LON, 52.0, 21.0))
+        assert bearing == pytest.approx(geo.bearing(
+            config.RECEIVER_LAT, config.RECEIVER_LON, 52.0, 21.0))
+
+        self._poll([self._fix("aaaaaa", 52.001, 21.001)], now=now + 5)
+        assert self._grid_sum(10) == 2 and self._grid_sum(100) == 2
+        self._assert_rollups_match_positions()
+
+    def test_load_active_stub_expiring_after_restart_is_not_counted(self):
+        from readsbstats import collector
+        self._poll([self._A])
+        collector._active.clear()
+        collector._load_active(self.conn)
+        self._expire_all()
+        assert self._count("SELECT COUNT(*) FROM flights") == 0
+        assert self._count("SELECT COUNT(*) FROM grid_daily") == 0
+
+    def test_load_active_released_flight_has_no_hold(self):
+        from readsbstats import collector
+        now = time.time()
+        self._poll([self._fix("aaaaaa", 52.0, 21.0)], now=now)
+        self._poll([self._fix("aaaaaa", 52.001, 21.001)], now=now + 5)
+        collector._active.clear()
+        collector._load_active(self.conn)
+        assert collector._active["aaaaaa"]["rollup_hold"] is None
+        self._poll([self._fix("aaaaaa", 52.002, 21.002)], now=now + 10)
+        assert self._grid_sum(10) == 3
+        self._assert_rollups_match_positions()
+
+    def test_min_positions_keep_one_counts_immediately(self, monkeypatch):
+        monkeypatch.setattr(config, "MIN_POSITIONS_KEEP", 1)
+        self._poll([self._A])
+        assert self._grid_sum(10) == 1
+        self._expire_all()
+        assert self._grid_sum(10) == 1
+        self._assert_rollups_match_positions()
+
+    def test_min_positions_keep_three_holds_two_fixes(self, monkeypatch):
+        monkeypatch.setattr(config, "MIN_POSITIONS_KEEP", 3)
+        now = time.time()
+        for i in range(2):
+            self._poll([self._fix("aaaaaa", 52.0 + i * 0.001, 21.0)], now=now + 5 * i)
+        assert self._grid_sum(10) == 0
+        self._poll([self._fix("aaaaaa", 52.002, 21.0)], now=now + 10)
+        assert self._grid_sum(10) == 3
+        self._assert_rollups_match_positions()
+
+    def test_invariant_rollups_equal_positions(self, monkeypatch):
+        """Seeded simulation: stubs, normal flights, ghost jumps (accepted as
+        a flight's first fix, rejected mid-flight, or out of range), gaps that
+        close flights both on re-sighting and by expiry, flagged hexes, and a
+        UTC-midnight crossing. After everything is closed, the rollups must
+        equal what the surviving positions imply."""
+        import random
+        import types
+        from readsbstats import collector
+
+        clock = [20_000 * 86400 - 20_000.0]       # ~5.5 h before a UTC midnight
+        monkeypatch.setattr(collector, "time", types.SimpleNamespace(
+            time=lambda: clock[0], sleep=time.sleep, monotonic=time.monotonic))
+        for hx, fl in (("ae0001", 1), ("ae0002", 1)):
+            self.conn.execute(
+                "INSERT INTO aircraft_db (icao_hex, registration, type_code, flags)"
+                " VALUES (?, 'M', 'F16', ?)", (hx, fl))
+        self.conn.commit()
+
+        rng = random.Random(1234)
+        hexes = [f"{0x400000 + i * 7:06x}" for i in range(30)] + \
+                ["ae0001", "ae0002", "dd85cb", "dd85cc"]
+        st = {h: {"lat": 52.0 + rng.uniform(-1, 1), "lon": 21.0 + rng.uniform(-1, 1),
+                  "left": 0, "sleep": rng.randint(0, 20)} for h in hexes}
+        days = set()
+        for _ in range(700):
+            clock[0] += 2000 if rng.random() < 0.03 else 10
+            ac = []
+            for h, s in st.items():
+                if s["left"] == 0:
+                    if s["sleep"] > 0:
+                        s["sleep"] -= 1
+                        continue
+                    s["left"] = rng.choice([1, 1, 1, 2, 3, 10, 25])
+                s["left"] -= 1
+                if s["left"] == 0:
+                    s["sleep"] = rng.choice([2, 40, 400])
+                s["lat"] += rng.uniform(-0.003, 0.003)
+                s["lon"] += rng.uniform(-0.003, 0.003)
+                lat, lon = s["lat"], s["lon"]
+                if rng.random() < 0.05:          # ghost jump, not kept by the hex
+                    lat += rng.choice([-1, 1]) * rng.uniform(0.5, 9.0)
+                ac.append({"hex": h, "lat": lat, "lon": lon,
+                           "seen_pos": rng.choice([0, 0, 1, 2])})
+            self._poll(ac, now=clock[0])
+            days.add(int(clock[0]) // 86400)
+
+        clock[0] += 3 * config.FLIGHT_GAP_SEC
+        self._poll([], now=clock[0])
+        assert collector._active == {}
+        assert self._count("SELECT COUNT(*) FROM active_flights") == 0
+        assert len(days) >= 2
+        assert self._count("SELECT COUNT(*) FROM positions") > 300
+        assert self._count("SELECT COUNT(*) FROM flights") > 20
+        self._assert_rollups_match_positions()
 
 
 class TestGsCrossValidation:
