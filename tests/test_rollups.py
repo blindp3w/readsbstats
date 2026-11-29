@@ -316,3 +316,122 @@ class TestPruneFine:
                 "SELECT SUM(w) FROM grid_daily WHERE scale = 100").fetchone()[0] == 1
         finally:
             conn.close()
+
+
+RLAT, RLON = 52.0, 21.0
+
+
+def _seed_flight(conn) -> int:
+    conn.execute(
+        "INSERT INTO flights (icao_hex, first_seen, last_seen) VALUES ('abc123', 0, 0)")
+    return conn.execute("SELECT id FROM flights").fetchone()[0]
+
+
+def _seed_day(conn, fid, day, pts):
+    """pts: iterable of (offset_s, lat, lon); one position row each."""
+    for off, lat, lon in pts:
+        insert_position(conn, fid, day * 86400 + off, lat=lat, lon=lon)
+    conn.commit()
+
+
+def _rollup_state(conn, day):
+    grid = {(r[0], r[1], r[2]): r[3] for r in conn.execute(
+        "SELECT scale, lat_b, lon_b, w FROM grid_daily WHERE day = ?", (day,))}
+    cov = {r[0]: r[1] for r in conn.execute(
+        "SELECT bearing_b, max_nm FROM coverage_daily WHERE day = ?", (day,))}
+    return grid, cov
+
+
+class TestRebuildDay:
+    DAY = 20000
+
+    @pytest.fixture(autouse=True)
+    def setup(self):
+        self.conn = make_db()
+        self.fid = _seed_flight(self.conn)
+        _seed_day(self.conn, self.fid, self.DAY, [
+            (10, 52.20, 21.00), (20, 52.20, 21.00), (30, 52.21, 21.30),
+            (40, 51.50, 20.50),
+        ])
+        yield
+        self.conn.close()
+
+    def _inflate(self):
+        """What the pre-fix live accumulator left behind: extra fixes + a
+        coverage bin/peak that no committed position backs."""
+        for scale, lb, lob in ((rollups.COARSE_SCALE, 522, 210),
+                               (rollups.FINE_SCALE, 5220, 2100)):
+            self.conn.execute(
+                "INSERT INTO grid_daily(scale, day, lat_b, lon_b, w) VALUES (?,?,?,?,?) "
+                "ON CONFLICT(scale, day, lat_b, lon_b) DO UPDATE SET w = w + excluded.w",
+                (scale, self.DAY, lb, lob, 7))
+        self.conn.execute(
+            "INSERT OR REPLACE INTO coverage_daily(day, bearing_b, max_nm) VALUES (?,?,?)",
+            (self.DAY, 200, 250.0))
+        self.conn.commit()
+
+    def test_replace_false_on_empty_equals_day_stats(self):
+        with self.conn:
+            rollups.rebuild_day(self.conn, self.DAY, RLAT, RLON, replace=False)
+        st = rollups.day_stats(self.conn, self.DAY, RLAT, RLON)
+        grid, cov = _rollup_state(self.conn, self.DAY)
+        assert sum(w for (s, _, _), w in grid.items() if s == rollups.COARSE_SCALE) == 4
+        assert st["coarse_sum"] == 4 and st["fine_sum"] == 4
+        assert sum(w for (s, _, _), w in grid.items() if s == rollups.FINE_SCALE) == 4
+        assert cov == pytest.approx(st["coverage"])
+        assert grid[(rollups.FINE_SCALE, 5220, 2100)] == 2
+
+    def test_replace_false_merges_into_existing(self):
+        """Backfill behaviour: upsert adds, never deletes."""
+        self._inflate()
+        with self.conn:
+            rollups.rebuild_day(self.conn, self.DAY, RLAT, RLON, replace=False)
+        grid, cov = _rollup_state(self.conn, self.DAY)
+        assert grid[(rollups.COARSE_SCALE, 522, 210)] == 7 + 2
+        assert cov[200] == 250.0   # MAX() keeps the stale peak
+
+    def test_replace_true_makes_rollups_equal_positions(self):
+        self._inflate()
+        with self.conn:
+            rollups.rebuild_day(self.conn, self.DAY, RLAT, RLON, replace=True)
+        st = rollups.day_stats(self.conn, self.DAY, RLAT, RLON)
+        grid, cov = _rollup_state(self.conn, self.DAY)
+        for scale, key in ((rollups.COARSE_SCALE, "coarse_sum"),
+                           (rollups.FINE_SCALE, "fine_sum")):
+            assert sum(w for (s, _, _), w in grid.items() if s == scale) == st[key] == 4
+        assert 200 not in cov
+        assert cov == pytest.approx(st["coverage"])
+
+    def test_replace_true_fine_false_leaves_fine_rows(self):
+        self._inflate()
+        fine_before = {k: v for k, v in _rollup_state(self.conn, self.DAY)[0].items()
+                       if k[0] == rollups.FINE_SCALE}
+        with self.conn:
+            rollups.rebuild_day(self.conn, self.DAY, RLAT, RLON,
+                                replace=True, fine=False)
+        grid, _ = _rollup_state(self.conn, self.DAY)
+        assert {k: v for k, v in grid.items() if k[0] == rollups.FINE_SCALE} == fine_before
+        assert sum(w for (s, _, _), w in grid.items() if s == rollups.COARSE_SCALE) == 4
+
+    def test_replace_does_not_touch_other_days(self):
+        self.conn.execute(
+            "INSERT INTO grid_daily(scale, day, lat_b, lon_b, w) VALUES (10, ?, 1, 1, 9)",
+            (self.DAY + 1,))
+        self.conn.execute(
+            "INSERT INTO coverage_daily(day, bearing_b, max_nm) VALUES (?, 5, 1.5)",
+            (self.DAY + 1,))
+        self.conn.commit()
+        with self.conn:
+            rollups.rebuild_day(self.conn, self.DAY, RLAT, RLON, replace=True)
+        grid, cov = _rollup_state(self.conn, self.DAY + 1)
+        assert grid == {(10, 1, 1): 9} and cov == {5: 1.5}
+
+    def test_day_stats_ignores_null_coords_and_other_days(self):
+        insert_position(self.conn, self.fid, self.DAY * 86400 + 50, source_type="mlat")
+        _seed_day(self.conn, self.fid, self.DAY + 1, [(5, 52.0, 21.5)])
+        st = rollups.day_stats(self.conn, self.DAY, RLAT, RLON)
+        assert st["coarse_sum"] == 4 and st["fine_sum"] == 4
+
+    def test_day_stats_empty_day(self):
+        assert rollups.day_stats(self.conn, self.DAY + 5, RLAT, RLON) == {
+            "coarse_sum": 0, "fine_sum": 0, "coverage": {}}
