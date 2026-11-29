@@ -1,10 +1,12 @@
 """Tests for the VDL2 read-only API + the optional-router gating in web.py."""
 from __future__ import annotations
 
+import calendar
 import re
 import sqlite3
 import threading
 import time
+from types import SimpleNamespace
 
 import pytest
 from fastapi import FastAPI
@@ -104,6 +106,24 @@ class TestMessagesFeed:
     def test_raw_excluded_from_list(self, client):
         data = client.get("/api/vdl2/messages?limit=1").json()
         assert "raw" not in data["messages"][0]
+
+    def test_one_char_query_matches_fts_token_exactly(self, client):
+        # An empty result can't tell MATCH from the guaranteed-false "0" branch used
+        # when FTS is unavailable; seed two rows that differ only by a 1-char token
+        # and require the matching one (and only it) back.
+        conn = vdl2_db._conn
+        if not vdl2_db.has_fts(conn):
+            pytest.skip("SQLite build without FTS5")
+        base = int(time.time())
+        vdl2_db.insert_messages(conn, [
+            {"ts": base - 5, "icao_hex": "48f001", "label": "H1", "body": "gate x 12"},
+            {"ts": base - 4, "icao_hex": "48f002", "label": "H1", "body": "gate y 13"},
+        ])
+        conn.commit()
+        got = client.get("/api/vdl2/messages?q=x").json()["messages"]
+        assert [m["body"] for m in got] == ["gate x 12"]
+        got = client.get("/api/vdl2/messages?q=y").json()["messages"]
+        assert [m["body"] for m in got] == ["gate y 13"]
 
     def test_short_query_fts_path_still_honored(self, client):
         # On an FTS build a 1-char `q` IS honored via MATCH (single-letter tokens
@@ -621,6 +641,9 @@ class TestMapOverlay:
         tss = [p["ts"] for p in data["points"]]
         assert tss == sorted(tss, reverse=True)
         assert "id" not in data["points"][0]   # internal id not leaked
+        # the merge key is `_id` (ApiModel is extra="allow": a missing `del` leaks it)
+        assert len(data["points"]) == 3
+        assert all("_id" not in p and "id" not in p for p in data["points"])
 
     def test_overlay_empty(self, monkeypatch):
         vconn, app = self._make(monkeypatch, [])
@@ -1568,10 +1591,13 @@ class TestEdgeBranches:
     def test_oooi_scan_breaks_early_when_complete(self, client):
         # Newest-first scan: once dep + arr + dsta are all found, the loop
         # must break instead of scanning the rest of the airframe's history.
+        # The OLDEST row (lowest id, scanned last) is a valid route source: without
+        # the break it would add a `route`; with the break it is never read.
         base = int(time.time())
         conn = vdl2_db._conn
         vdl2_db.insert_messages(conn, [
-            {"ts": base - 30, "icao_hex": "48aaaa", "body": "old noise"},
+            {"ts": base - 30, "icao_hex": "48aaaa", "label": "15",
+             "body": TestOooiH1Routes.FST},
             {"ts": base - 20, "icao_hex": "48aaaa",
              "body": "DEP / FI LO1/AN SP-ABC/DA EPWA/DS EGLL/OT 0030/OFF 0042"},
             {"ts": base - 10, "icao_hex": "48aaaa", "dsta": "EPWA",
@@ -1583,6 +1609,13 @@ class TestEdgeBranches:
         assert data["arr"] is not None
         assert data["dsta"] == "EPWA"
         assert data["has_oooi"] is True
+        assert "route" not in data       # the old FST row was never scanned
+        # Control: with no dsta the scan is incomplete, runs to the end, and the
+        # same FST row does parse into a route (so its absence above is the break).
+        conn.execute("UPDATE vdl2_messages SET dsta = NULL WHERE icao_hex = '48aaaa'")
+        conn.commit()
+        data = client.get("/api/vdl2/oooi/48aaaa").json()
+        assert data["route"]["source"] == "fst01"
 
     def test_flights_overlap_pct_none_when_no_flights(self, tmp_path, monkeypatch):
         # Attach available but zero flights in the 24h window → None (the SPA
@@ -1998,6 +2031,35 @@ class TestSupersededFragments:
                if p["icao_hex"] == "48ae21"]
         assert len(pts) == 2     # control: without the mark both rows yield a point
 
+    @pytest.mark.parametrize("source,row", [
+        ("label", {"label": "16", "body": "WA921  ,N 52.166,E 020.772,4406, 251,2054, 72"}),
+        ("59g", {"label": "36",
+                 "body": "59,G,0542,1,1,EPWA,52.15,20.59,52.15,20.61,10,269013,0,32.1,10586"}),
+        ("adsc", {"label": "B6", "body": "x", "raw": TestPreciseLabelPositions._b6_raw()}),
+        ("xid", {"label": "H1", "body": "x", "lat": 52.3, "lon": 20.5}),
+    ], ids=["label", "59g", "adsc", "coarse"])
+    def test_positions_ignore_superseded_row_per_source(self, frag_client, source, row):
+        # Each /positions candidate query carries its own `superseded IS NOT 1`; the
+        # row's only defect is the mark, so clearing it must bring the point back.
+        from readsbstats import cache
+        c = frag_client.conn
+        hexv = "48ae30"
+        vdl2_db.insert_messages(c, [
+            {"ts": int(time.time()) - 20, "icao_hex": hexv, "superseded": 1, **row}])
+        c.commit()
+
+        def mine():
+            cache._cache.clear()
+            r = frag_client.get("/api/vdl2/positions?minutes=60")
+            assert r.status_code == 200
+            return [p for p in r.json()["points"] if p["icao_hex"] == hexv]
+
+        assert mine() == []
+        c.execute("UPDATE vdl2_messages SET superseded = NULL WHERE icao_hex = ?", (hexv,))
+        c.commit()
+        (p,) = mine()
+        assert p["source"] == source
+
     def test_oooi_ignores_superseded_rows(self, frag_client):
         c = frag_client.conn
         now = int(time.time())
@@ -2107,6 +2169,28 @@ class TestBatch5Positions:
         # fix_epoch rolls a "future" HHMM back a day only for HHMM-only formats; DDHHMM stays
         # in the future and must be filtered out by the handler.
         assert len(pts) == 1
+
+    def test_future_fix_within_slack_kept_beyond_dropped(self, monkeypatch):
+        # Pinned mid-day, mid-month clock. Fixes 3 min ahead of `now` (inside
+        # _POSITIONS_FUTURE_SLACK = 600 s) are kept; 14 min ahead (beyond it) dropped.
+        T = calendar.timegm((2026, 11, 23, 10, 0, 0))
+        monkeypatch.setattr(vdl2_api, "time",
+                            SimpleNamespace(time=lambda: T, perf_counter=time.perf_counter))
+        assert vdl2_api._POSITIONS_FUTURE_SLACK == 600
+        recv = T - 30
+        near_body, near_ts = self._csv_body(recv, back=(-4,))     # 10:03:30 -> 10:03:00
+        far_body, _ = self._csv_body(recv, back=(-15,))           # 10:14:30 -> 10:14:00
+        conn, client = self._client(monkeypatch, [
+            {"ts": recv, "icao_hex": "489020", "label": "H1", "sublabel": "DF", "body": near_body},
+            {"ts": recv, "icao_hex": "489021", "label": "H1", "sublabel": "DF", "body": far_body},
+        ])
+        with client as c:
+            pts = self._pts(c)
+        conn.close()
+        assert 0 < near_ts[0] - T < vdl2_api._POSITIONS_FUTURE_SLACK
+        near = [p for p in pts if p["icao_hex"] == "489020"]
+        assert [p["ts"] for p in near] == near_ts       # control: the fix parsed and is kept
+        assert [p for p in pts if p["icao_hex"] == "489021"] == []
 
     def test_superseded_h1_row_ignored(self, monkeypatch):
         recv = int(time.time()) - 30
@@ -2345,6 +2429,12 @@ class TestFlightPositions:
         l80 = next(p for p in pts if p["label"] == "80")
         assert l80["alt"] == 5475 and l80["precise"] is True
 
+    def test_internal_merge_key_not_leaked(self, fp):
+        # ApiModel is extra="allow": a missing `del p["_id"]` would leak the merge key.
+        pts = self._pts(fp, since=fp.recv - 3600, until=fp.recv + 3600)
+        assert len(pts) == 6
+        assert all("_id" not in p and "id" not in p for p in pts)
+
     def test_other_icao_excluded(self, fp):
         pts = self._pts(fp, since=fp.recv - 3600, until=fp.recv + 3600)
         assert not [p for p in pts if p["icao_hex"] != self.HEX]
@@ -2423,6 +2513,53 @@ class TestFlightPositions:
         for sql in vdl2_api._SQL_MAP.values():
             assert "icao_hex = ?" not in sql
         assert vdl2_api._H1_POSITIONS_SQL == vdl2_api._SQL_MAP["h1"]
+
+
+class TestFlightPositionsWindow:
+    """Per-flight receive-time window: the SQL scope is padded
+    (`since - _FLIGHT_SCAN_PAD_BEFORE`, `until + _FLIGHT_SCAN_PAD_AFTER`), then every
+    non-H1 source is filtered by its receive ts, H1 by each fix's own ts. Clock-free:
+    everything hangs off an explicit `T`."""
+
+    HEX = "489300"
+    T = calendar.timegm((2026, 11, 23, 10, 0, 0))
+    SINCE = T - 3600
+    UNTIL = T + 3600
+
+    _SOURCES = {
+        "m1bpos": {"label": "H1", "body": "#M1BPOSN52081E020017,N51491E019372,191139,370,BOKSU,M51,19155"},
+        "59g": {"label": "36",
+                "body": "59,G,0542,1,1,EPWA,52.15,20.59,52.15,20.61,10,269013,0,32.1,10586"},
+        "adsc": {"label": "B6", "body": "x", "raw": TestPreciseLabelPositions._b6_raw()},
+        "xid": {"label": "H1", "body": "x", "lat": 52.3, "lon": 20.5},
+    }
+
+    def _points(self, monkeypatch, rows):
+        conn, client = TestBatch5Positions._client(monkeypatch, rows)
+        with client as c:
+            pts = TestFlightPositions._pts(c, hexv=self.HEX, since=self.SINCE, until=self.UNTIL)
+        conn.close()
+        return pts
+
+    @pytest.mark.parametrize("source", list(_SOURCES))
+    def test_receive_ts_outside_window_dropped(self, monkeypatch, source):
+        row = self._SOURCES[source]
+        rows = [{"ts": ts, "icao_hex": self.HEX, **row}
+                for ts in (self.SINCE - 300,    # inside the SQL pad, before the window
+                           self.T,              # control: inside the window
+                           self.UNTIL + 900)]   # inside the SQL pad, after the window
+        pts = self._points(monkeypatch, rows)
+        assert [(p["source"], p["ts"]) for p in pts] == [(source, self.T)]
+
+    def test_h1_fix_inside_window_kept_when_message_received_before_since(self, monkeypatch):
+        # Received 5 min before `since` (within _FLIGHT_SCAN_PAD_BEFORE) but the embedded fix
+        # is 2 min after it: the message must still be scanned and its fix returned.
+        recv = self.SINCE - 300
+        body, fix_ts = TestBatch5Positions._csv_body(recv, back=(-7,))
+        assert fix_ts == [self.SINCE + 120]
+        pts = self._points(monkeypatch, [
+            {"ts": recv, "icao_hex": self.HEX, "label": "H1", "sublabel": "DF", "body": body}])
+        assert [(p["source"], p["ts"]) for p in pts] == [("h1-abs", self.SINCE + 120)]
 
 
 class TestOooiH1Routes:

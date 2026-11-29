@@ -198,6 +198,9 @@ def purge_stale_overrides(conn: sqlite3.Connection, max_age_days: int) -> int:
     if deleted:
         log.info("Purged %d stale adsbx_overrides row(s) (last_seen < %d days ago)",
                  deleted, max_age_days)
+        # Clears the calling process's caches only. The caller is db_updater
+        # (its own process); the collector's adsbx cache is rebuilt because
+        # readsbstats-updater.service restarts the collector (A2611-51).
         enrichment.clear_cache()
     return deleted
 

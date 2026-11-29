@@ -264,6 +264,9 @@ class TestMainStartupCheckFlow:
         monkeypatch.setattr(collector, "_sd_notify", lambda m: self.sd_msgs.append(m))
         for name in ("_load_active", "_load_notified", "_load_last_summary_date"):
             monkeypatch.setattr(collector, name, lambda *a, n=name: self.called.append(n))
+        # Startup DB step added for A2611-38; the fake connection has no execute().
+        monkeypatch.setattr(collector.rollups, "mark_live_start",
+                            lambda *a: self.called.append("mark_live_start"))
         monkeypatch.setattr(
             collector.adsbx_enricher, "start_background_enricher",
             lambda *a, **k: self.called.append("adsbx"))

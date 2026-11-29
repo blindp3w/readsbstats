@@ -345,6 +345,109 @@ class TestBackfill:
         finally:
             conn.close()
 
+    def test_backfill_stops_before_first_live_day(self, tmp_path, monkeypatch):
+        """A2611-38: the live accumulator flushes every poll from the first
+        collector start on this version (``rollups_live_since_day``). If the
+        backfill is (re)started on a later UTC day, ``today - 1`` is past that
+        day, so it must stop before it instead of merging the day's positions
+        on top of the rows the live path already counted."""
+        monkeypatch.setattr(rollups.time, "sleep", lambda s: None)
+        path = str(tmp_path / "live.db")
+        conn = database.connect(path)
+        conn.executescript(database.DDL)
+        database._migrate(conn)
+        conn.execute(
+            "INSERT INTO flights (icao_hex, first_seen, last_seen) VALUES ('abc123', 0, 0)")
+        fid = conn.execute("SELECT id FROM flights").fetchone()[0]
+        today = int(time.time()) // 86400
+        counts = {today - 4: 3, today - 3: 4, today - 2: 5, today - 1: 6}
+        for day, n in counts.items():
+            for i in range(n):
+                insert_position(conn, fid, day * 86400 + 3600 + i * 60,
+                                lat=52.20, lon=21.00, source_type="adsb_icao")
+        # First live day = today-2; the live path flushed days today-2 and
+        # today-1 in full (weight == number of positions).
+        conn.execute(
+            "INSERT INTO meta(key, value) VALUES('rollups_live_since_day', ?)",
+            (str(today - 2),))
+        for day in (today - 2, today - 1):
+            conn.execute(
+                "INSERT INTO grid_daily(scale, day, lat_b, lon_b, w) VALUES (?, ?, ?, ?, ?)",
+                (rollups.FINE_SCALE, day, 5220, 2100, counts[day]))
+            conn.execute(
+                "INSERT INTO grid_daily(scale, day, lat_b, lon_b, w) VALUES (?, ?, ?, ?, ?)",
+                (rollups.COARSE_SCALE, day, 522, 210, counts[day]))
+        conn.commit()
+        conn.close()
+
+        rollups.backfill_and_finalize(path)
+
+        conn = database.connect(path)
+        try:
+            assert self._day_weight(conn, today - 4) == counts[today - 4]
+            assert self._day_weight(conn, today - 3) == counts[today - 3]
+            assert self._day_weight(conn, today - 2) == counts[today - 2], \
+                "first live day was backfilled on top of the live rows"
+            assert self._day_weight(conn, today - 1) == counts[today - 1], \
+                "day after the first live day was backfilled on top of the live rows"
+            assert self._watermark(conn) == today - 3
+            assert rollups.ready(conn)
+        finally:
+            conn.close()
+
+
+class TestMarkLiveStart:
+    """A2611-38: ``mark_live_start`` records the first live-flush day once."""
+
+    @pytest.fixture(autouse=True)
+    def setup(self):
+        self.conn = make_db()
+        yield
+        self.conn.close()
+
+    def _key(self):
+        row = self.conn.execute(
+            "SELECT value FROM meta WHERE key = 'rollups_live_since_day'"
+        ).fetchone()
+        return row[0] if row else None
+
+    def test_first_call_stores_the_day(self):
+        now = 20_400 * 86400 + 12_345
+        rollups.mark_live_start(self.conn, now)
+        assert self._key() == "20400"
+
+    def test_later_call_keeps_the_first_value(self):
+        rollups.mark_live_start(self.conn, 20_400 * 86400 + 5)
+        rollups.mark_live_start(self.conn, 20_403 * 86400 + 5)
+        assert self._key() == "20400"
+
+    def test_noop_when_ready(self):
+        self.conn.execute(
+            "INSERT INTO meta(key, value) VALUES('rollups_ready', '1')")
+        self.conn.commit()
+        rollups.mark_live_start(self.conn, 20_400 * 86400)
+        assert self._key() is None
+
+    def test_commits_without_context_manager(self):
+        """Plain execute + commit: the write is visible from a second
+        connection (and works on proxies that lack ``__enter__``)."""
+        # make_db() is in-memory, so use a tmp-file DB for the cross-connection check.
+        import tempfile, os
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "ls.db")
+            c1 = database.connect(path)
+            c1.executescript(database.DDL)
+            database._migrate(c1)
+            rollups.mark_live_start(c1, 20_400 * 86400)
+            c2 = database.connect(path)
+            try:
+                assert c2.execute(
+                    "SELECT value FROM meta WHERE key = 'rollups_live_since_day'"
+                ).fetchone()[0] == "20400"
+            finally:
+                c2.close()
+                c1.close()
+
 
 class TestPruneFine:
     @pytest.fixture(autouse=True)

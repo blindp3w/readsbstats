@@ -4437,6 +4437,37 @@ class TestMain:
                    for r in caplog.records)
         conn.close()
 
+    def test_main_records_rollups_live_start(self, monkeypatch):
+        """A2611-38: main() marks the first live-flush day in meta, so the
+        rollup backfill stops before it. Runs through a ``__getattr__`` proxy
+        (no ``__enter__``), like the real teardown-safe connection wrapper."""
+        from readsbstats import collector, notifier
+
+        class _KeepOpen:
+            def __init__(self, c):
+                self._c = c
+            def __getattr__(self, name):
+                return getattr(self._c, name)
+            def close(self):
+                pass
+
+        conn = make_db()
+        monkeypatch.setattr(database, "init_db", lambda: None)
+        monkeypatch.setattr(database, "connect", lambda p=None: _KeepOpen(conn))
+        monkeypatch.setattr(notifier, "start_command_listener", lambda p: None)
+        monkeypatch.setattr(collector, "_poll", lambda c: None)
+        monkeypatch.setattr(collector, "_check_daily_summary", lambda c: None)
+        monkeypatch.setattr(time, "sleep", self._sleep_exit())
+        now = int(time.time())
+
+        collector.main()
+
+        row = conn.execute(
+            "SELECT value FROM meta WHERE key = 'rollups_live_since_day'").fetchone()
+        assert row is not None
+        assert int(row[0]) in (now // 86400, now // 86400 + 1)
+        conn.close()
+
     def test_consumer_stop_error_is_logged(self, monkeypatch, caplog):
         """A raising consumer stop during shutdown must be logged and must not
         prevent the rest of the teardown."""

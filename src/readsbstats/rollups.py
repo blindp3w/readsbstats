@@ -119,6 +119,25 @@ def ready(conn: sqlite3.Connection) -> bool:
     return bool(row and row[0] == "1")
 
 
+def mark_live_start(conn: sqlite3.Connection, now: int) -> None:
+    """Record, once, the UTC day the live accumulator first ran on this DB
+    (meta key ``rollups_live_since_day``). No-op once rollups are ready.
+
+    ``backfill_and_finalize`` stops before that day: from the first start the
+    live path flushes every poll, so backfilling that day (or later ones, if the
+    backfill restarts after midnight) would add the same positions again
+    (A2611-38). ``INSERT OR IGNORE`` keeps the first value across restarts.
+    Plain execute + commit (no ``with conn:``): called from ``collector.main()``.
+    """
+    if ready(conn):
+        return
+    conn.execute(
+        "INSERT OR IGNORE INTO meta(key, value) VALUES('rollups_live_since_day', ?)",
+        (str(now // 86400),),
+    )
+    conn.commit()
+
+
 def _bearing_dist_exprs() -> tuple[str, str]:
     # v6 positions: lat/lon are scaled INTEGERs (×1e5) — decode in SQL.
     # (Safe to assume the v6 layout: the backfill thread only starts after
@@ -230,9 +249,12 @@ def backfill_and_finalize(path: str = config.DB_PATH) -> None:
     Runs in the collector's background-migrations thread. Day-batched: one
     transaction per UTC day so the writer lock is released between days and
     the poll loop interleaves. Only FULL past days are backfilled — today's
-    counts come from the live accumulator. Deploy-day positions recorded before
-    the collector restart are not backfilled; the loss is bounded to part of
-    one day and only affects ≥7d window counts marginally.
+    counts come from the live accumulator. The backfill also stops before the
+    first live-flush day recorded by the collector (``rollups_live_since_day``,
+    see :func:`mark_live_start`), so a restart on a later day never re-adds days
+    the live path already counted (A2611-38). Positions of that first live day
+    recorded before the collector's first start are not backfilled; the loss is
+    bounded to part of one day and only affects ≥7d window counts marginally.
 
     Re-runnable: a watermark stored in ``meta`` (key ``rollups_backfill_done_through``)
     tracks the last completed day so the loop resumes correctly after a restart.
@@ -261,6 +283,11 @@ def backfill_and_finalize(path: str = config.DB_PATH) -> None:
             ).fetchone()
             first_day = row[0] // 86400
             last_day = min(row[1] // 86400, today - 1)
+            live_row = conn.execute(
+                "SELECT value FROM meta WHERE key = 'rollups_live_since_day'"
+            ).fetchone()
+            if live_row:
+                last_day = min(last_day, int(live_row[0]) - 1)
             done_through = int(wm_row[0]) if wm_row else first_day - 1
             done = 0
             for day in range(max(first_day, done_through + 1), last_day + 1):

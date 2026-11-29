@@ -239,9 +239,13 @@ def update_aircraft_db(conn: sqlite3.Connection) -> int:
             pass
         raise
 
-    # Audit-13 A13-018: clear cache immediately after the write so
-    # readers don't serve pre-refresh data between the commit here and
-    # the run-end clear in main().
+    # A2611-51: this clears only THIS process's enrichment caches. db_updater
+    # runs as its own process. The collector's aircraft/adsbx caches are still
+    # fresh afterwards because readsbstats-updater.service stops the collector
+    # for the run (ExecStartPre) and starts it again (ExecStopPost). The web's
+    # airline cache is not reset: it keeps entries it already cached until
+    # readsbstats-web restarts. Kept so an in-process caller (tests) never
+    # reads stale rows.
     enrichment.clear_cache()
 
     log.info("aircraft_db updated (%d rows)", new_count)
@@ -346,7 +350,7 @@ def update_airlines_db(conn: sqlite3.Connection) -> int:
             pass
         raise
 
-    # Audit-13 A13-018: per-step cache invalidation.
+    # Per-step clear of this process's caches only (see update_aircraft_db).
     enrichment.clear_cache()
 
     log.info("airlines updated (%d rows)", len(rows))
@@ -411,10 +415,11 @@ def main() -> None:
         # confirmed values across transient gaps — this is the
         # complementary long-tail cleanup.
         adsbx_enricher.purge_stale_overrides(conn, config.ADSBX_OVERRIDES_TTL_DAYS)
-        # `clear_cache()` is already called inside `update_aircraft_db`,
-        # `update_airlines_db`, and `purge_stale_overrides` when it
-        # actually deleted anything (audit-13 A13-018); this final call
-        # is belt-and-suspenders for the no-purge case.
+        # Final clear of THIS process's caches (the per-step ones run inside
+        # `update_aircraft_db`, `update_airlines_db` and `purge_stale_overrides`).
+        # It does not reach other processes: the collector is restarted by
+        # readsbstats-updater.service around this run, and the web keeps its
+        # already-cached airline names until it restarts (A2611-51).
         enrichment.clear_cache()
         log.info("db_updater complete")
     except Exception:
