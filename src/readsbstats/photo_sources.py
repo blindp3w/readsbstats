@@ -289,7 +289,9 @@ def _fetch_wikipedia_type(type_desc: str) -> PhotoResult | None:
     Returns ``None`` on miss (no opensearch hit, no thumbnail, disambiguation
     page, malformed response, 400/404/410).  Other HTTP errors propagate to the
     caller so the broad ``except Exception`` in :func:`resolve_photo` logs
-    them at DEBUG and writes the standard negative ``type_photos`` row.
+    them at DEBUG and sets ``chain_errored``: no negative ``type_photos`` row
+    is written for a transient error (a stale positive row is served if one
+    exists).
 
     Photo and article URLs are constrained to known Wikimedia hosts
     (``upload.wikimedia.org`` for images, ``en.wikipedia.org`` for the article

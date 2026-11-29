@@ -60,16 +60,17 @@ if [[ -d "$FRONTEND_DIR/src" ]]; then
     echo "ERROR: $FRONTEND_DIR/dist not built — run 'cd frontend && npm run build' first" >&2
     exit 1
   fi
-  STALE_INPUT="$(
-    {
-      find "$FRONTEND_DIR/src" "$FRONTEND_DIR/public" \
-        -newer "$FRONTEND_DIR/dist/index.html" -print -quit 2>/dev/null
-      find "$FRONTEND_DIR" -maxdepth 1 -type f \
-        \( -name index.html -o -name vite.config.ts -o -name package.json \
-           -o -name 'tsconfig*.json' \) \
-        -newer "$FRONTEND_DIR/dist/index.html" -print -quit 2>/dev/null
-    } | head -n 1
-  )"
+  # Two finds in sequence, not `{ …; } | head -n 1`: under pipefail the second
+  # find dies with SIGPIPE once head exits, the assignment fails and set -e
+  # aborts (exit 141) before the "rebuild first" message below is printed.
+  STALE_INPUT="$(find "$FRONTEND_DIR/src" "$FRONTEND_DIR/public" \
+    -newer "$FRONTEND_DIR/dist/index.html" -print -quit 2>/dev/null || true)"
+  if [[ -z "$STALE_INPUT" ]]; then
+    STALE_INPUT="$(find "$FRONTEND_DIR" -maxdepth 1 -type f \
+      \( -name index.html -o -name vite.config.ts -o -name package.json \
+         -o -name 'tsconfig*.json' \) \
+      -newer "$FRONTEND_DIR/dist/index.html" -print -quit 2>/dev/null || true)"
+  fi
   if [[ -n "$STALE_INPUT" ]]; then
     echo "ERROR: ${STALE_INPUT#"$SRC_DIR"/} is newer than frontend/dist — rebuild first:" >&2
     echo "       cd frontend && npm run build" >&2

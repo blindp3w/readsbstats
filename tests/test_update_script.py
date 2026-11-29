@@ -108,9 +108,10 @@ def _freshness_guard() -> str:
     return UPDATE_SH[start:end]
 
 
-def _run_guard(tmp_path, touched: str | None) -> "subprocess.CompletedProcess":
+def _run_guard(tmp_path, touched: "str | tuple[str, ...] | None") -> "subprocess.CompletedProcess":
     """Run update.sh's freshness block against a fake source tree where every
-    input is older than dist/index.html, except `touched` (newer)."""
+    input is older than dist/index.html, except `touched` (newer; one path or
+    several)."""
     import os
     import subprocess
 
@@ -131,8 +132,8 @@ def _run_guard(tmp_path, touched: str | None) -> "subprocess.CompletedProcess":
     dist = fe / "dist" / "index.html"
     dist.write_text("")
     os.utime(dist, (2_000_000, 2_000_000))
-    if touched:
-        os.utime(fe / touched, (3_000_000, 3_000_000))
+    for rel in ((touched,) if isinstance(touched, str) else (touched or ())):
+        os.utime(fe / rel, (3_000_000, 3_000_000))
     script = f'set -euo pipefail\nSRC_DIR="{tmp_path}"\n' + _freshness_guard()
     return subprocess.run(["bash", "-c", script], capture_output=True, text=True)
 
@@ -153,4 +154,14 @@ import pytest  # noqa: E402
 def test_freshness_guard_refuses_stale_dist(tmp_path, rel):
     r = _run_guard(tmp_path, rel)
     assert r.returncode == 1, f"{rel} newer than dist must abort; stderr={r.stderr!r}"
+    assert "npm run build" in r.stderr
+
+
+def test_freshness_guard_reports_when_several_inputs_are_stale(tmp_path):
+    """A typical forgotten rebuild touches several inputs at once (src/ and
+    package.json). Under `set -euo pipefail` a `find … | head -n 1` pipeline
+    dies with SIGPIPE (exit 141) once head exits, so the guard must still
+    exit 1 WITH its 'rebuild first' message, not via the ERR trap."""
+    r = _run_guard(tmp_path, ("src/main.tsx", "package.json"))
+    assert r.returncode == 1, f"rc={r.returncode} stderr={r.stderr!r}"
     assert "npm run build" in r.stderr
