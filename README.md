@@ -51,7 +51,8 @@ readsb and tar1090 give you a great live view — readsbstats adds the other hal
 - Optional **LLM access over MCP** ([`readsbstats-mcp`](docs/mcp.md), off by default): search flights, read statistics, live aircraft and receiver health, and edit the watchlist from an LLM client, with per-client bearer tokens, scopes and rate limits ([ADR-0022](docs/decisions/0022-llm-access-mcp.md))
 - Receiver metrics dashboard with 10 time-series charts (Apache ECharts canvas, cross-panel hover sync, wheel/pinch zoom, LTTB downsampling) and 9 health checks
 - Statistics dashboard — receiver-wide aggregates (top aircraft/airlines/routes/airports, hourly & daily activity, DOW×hour heatmap, polar coverage range). Defaults to the **last 7 days** for fast loads; the all-time view is background-warmed so it stays snappy
-- Heatmap and coverage overlays served from collector-maintained daily rollup tables — millisecond responses at any history size, and the all-time heatmap and coverage views survive raw-position retention
+- Heatmap and coverage overlays served from collector-maintained daily rollup tables — millisecond responses at any history size, and the all-time heatmap and coverage views survive raw-position retention; the rollups count only flights that are kept
+- Flights continue across collector restarts and deploys: an in-view flight keeps its id instead of being split in two
 - Optional **VDL2 / ACARS** integration (frozen after a final round at 2.33.0, still supported as-is: [ADR-0021](docs/decisions/0021-vdl2-frozen.md), [ADR-0023](docs/decisions/0023-vdl2-final-round.md)) — ingest VHF Data Link Mode 2 traffic from a separate SDR via [dumpvdl2](https://github.com/szpajder/dumpvdl2) (recommended) or, with reduced functionality, [vdlm2dec](https://github.com/TLeconte/vdlm2dec): a Messages tab (live feed, filters, full-text search, human-readable label names) plus an ACARS panel on flight pages with OOOI block times (Out/Off/On/In from Q-series reports), route confirmation, and the route the aircraft reports in its ATN logon, a "has ACARS" badge/filter in history, and a Stats card. Fully pluggable (`RSBS_VDL2_ENABLED`), stored in its own database (see [Operations](docs/operations.md#vdl2--acars-ingest))
   - Human-readable decoded ACARS message bodies in the Messages log (client-side [`@airframes/acars-decoder`](https://github.com/airframes/acars-decoder), lazy-loaded; raw body always retained as fallback)
   - Extra local decoders for media advisories, D-ATIS and weather requests, Ryanair door events (marked "probable"), and Air France / KLM ETA and route reports; earlier blocks of multi-block messages are hidden by default (a "Show partial blocks" toggle reveals them)
@@ -221,10 +222,11 @@ readsbstats/
 │   ├── mcp_token.py            # MCP client tokens: add, new, list, revoke
 │   ├── import_rrd.py           # Import graphs1090 RRD history into receiver_stats
 │   ├── purge_ghosts.py         # One-shot: remove ghost positions
+│   ├── rebuild_rollups.py      # One-shot: rebuild daily rollups from positions (dry run by default)
 │   ├── purge_bad_gs.py         # One-shot: null implausible gs values
 │   └── purge_mlat_gs_spikes.py # One-shot: null MLAT gs spikes
 ├── frontend/                   # React 19 + Vite 8 SPA (801 Vitest tests)
-├── tests/                      # pytest (3730 tests) + Playwright UI (84 tests)
+├── tests/                      # pytest (3783 tests) + Playwright UI (84 tests)
 ├── static/airspace/            # Bundled airspace GeoJSON
 ├── systemd/                    # Service + timer unit files
 └── docs/                       # Public documentation

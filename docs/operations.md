@@ -25,6 +25,8 @@ a Pi 4 with a USB disk) and needs free space roughly equal to the DB size.
 After a restart the web server's cache prewarmer rebuilds the map caches, so the
 first heatmap/coverage request can take a while to render — that is not an error.
 
+Open flights continue across a restart. On a clean stop (deploy, `update.sh`, the weekly updater, reboot) the collector leaves in-view flights in `active_flights`, and the next start continues each one under the same flight id instead of splitting it in two. Watchlist and emergency-squawk alerts are not sent again for a continued flight. A flight whose aircraft was last seen more than `RSBS_FLIGHT_GAP` (default 1800 s) before the restart is closed by the first poll after the start, as after a crash. The deploy that upgrades to v2.35.0 still splits flights once, because the older version closes them on shutdown.
+
 ## Data directory
 
 `history.db` and `vdl2.db` live in one directory, set by `RSBS_DATA_DIR` (default `/var/lib/readsbstats`). `RSBS_DB_PATH` defaults to `$RSBS_DATA_DIR/history.db` and `RSBS_VDL2_DB_PATH` to `$RSBS_DATA_DIR/vdl2.db`; an explicit value for either still wins. Before v2.32.0 the path was hard-coded to a mount point on the reference Pi's USB disk.
@@ -357,7 +359,7 @@ out, the flight row itself is deleted (`RSBS_MIN_POSITIONS`, `last_seen`
 before the cutoff, no active session). The History, Statistics and Aircraft
 pages and the leaderboards therefore cover only the retention window. Only
 the coarse (0.1°) heatmap rollup and the coverage rollup are permanent, so
-the all-time heatmap and coverage overlays keep their full history.
+the all-time heatmap and coverage overlays keep their full history. The rollups count only flights that are kept, so stub flights never reach them.
 Flights that span the cutoff keep their surviving positions and have their
 aggregates recomputed. See [Configuration](configuration.md#retention--what-survives-the-horizon).
 

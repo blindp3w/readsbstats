@@ -1,11 +1,19 @@
 """Incremental daily rollups for heatmap and coverage.
 
 The collector accumulates per-poll counts in memory and flushes them inside
-the same transaction as the position inserts, so rollups can never drift
-from committed positions. Heatmap/coverage API windows ≥7d read these
-tables (thousands of rows) instead of scanning the multi-million-row
-positions table — and the rollups survive raw-position retention, so
-all-time analytics outlive any purge horizon.
+the same transaction as the position inserts. A new flight's samples are held
+back until the flight has ``MIN_POSITIONS_KEEP`` positions (or is kept at
+close), so the rollups match the committed positions of kept flights — stub
+flights that ``_close_flight`` deletes never reach them. The one known
+exception is the backfill/midnight-overlap case (see ``backfill_and_finalize``).
+Heatmap/coverage API windows ≥7d read these tables (thousands of rows)
+instead of scanning the multi-million-row positions table — and the rollups
+survive raw-position retention, so all-time analytics outlive any purge
+horizon.
+
+Repair: ``rebuild_day()`` recomputes one UTC day from ``positions``;
+``scripts/rebuild_rollups.py`` drives it over a range of days to correct rows
+inflated before the collector fix (dry run by default).
 """
 from __future__ import annotations
 
@@ -15,7 +23,7 @@ import sqlite3
 import time
 from collections import Counter
 
-from . import config
+from . import config, geo
 
 log = logging.getLogger(__name__)
 
@@ -111,6 +119,110 @@ def ready(conn: sqlite3.Connection) -> bool:
     return bool(row and row[0] == "1")
 
 
+def _bearing_dist_exprs() -> tuple[str, str]:
+    # v6 positions: lat/lon are scaled INTEGERs (×1e5) — decode in SQL.
+    # (Safe to assume the v6 layout: the backfill thread only starts after
+    # init_db()/_migrate() succeeded, and _migrate() fails closed on a legacy
+    # positions table, so this never sees v5 rows.)
+    return (geo.bearing_sql("lat / 100000.0", "lon / 100000.0", ":rlat", ":rlon"),
+            geo.haversine_sql("lat / 100000.0", "lon / 100000.0", ":rlat", ":rlon"))
+
+
+# Inner GROUP BY, outer NULL guard: the trig expressions can yield NULL on
+# float-domain edge cases (Audit 17 saw NULL coverage buckets), and
+# coverage_daily's PK/NOT NULL would reject such rows.
+def _coverage_select_sql() -> str:
+    bearing_expr, dist_expr = _bearing_dist_exprs()
+    return f"""
+        SELECT b, mx FROM (
+            SELECT CAST({bearing_expr} AS INTEGER) % 360 AS b,
+                   MAX({dist_expr}) AS mx
+            FROM positions
+            WHERE ts >= :lo AND ts < :hi
+              AND lat IS NOT NULL AND lon IS NOT NULL
+            GROUP BY b
+        )
+        WHERE b IS NOT NULL AND mx IS NOT NULL
+    """
+
+
+_GRID_SELECT_SQL = """
+    SELECT CAST(FLOOR(lat / 100000.0 * :scale + 0.5) AS INTEGER) AS lat_b,
+           CAST(FLOOR(lon / 100000.0 * :scale + 0.5) AS INTEGER) AS lon_b,
+           COUNT(*) AS w
+    FROM positions
+    WHERE ts >= :lo AND ts < :hi
+      AND lat IS NOT NULL AND lon IS NOT NULL
+    GROUP BY 1, 2
+"""
+
+
+def rebuild_day(conn: sqlite3.Connection, day: int, rlat: float, rlon: float,
+                *, replace: bool, fine: bool = True) -> None:
+    """(Re)build one UTC day of ``grid_daily`` / ``coverage_daily`` from ``positions``.
+
+    Caller owns the transaction.
+
+    ``replace=False`` is the backfill behaviour: upsert-merge into whatever the
+    live accumulator already flushed (``w = w + excluded.w``,
+    ``max_nm = MAX(...)``). ``replace=True`` is the repair behaviour: first
+    DELETE the day's rows for the scales being rebuilt (and the day's coverage
+    rows), so the result equals what ``day_stats()`` reports.
+
+    ``fine=False`` rebuilds the coarse scale only (fine rows may have been
+    pruned by ``prune_fine`` — never resurrect them).
+    """
+    lo, hi = day * 86400, (day + 1) * 86400
+    scales = SCALES if fine else (COARSE_SCALE,)
+    if replace:
+        for scale in scales:
+            conn.execute("DELETE FROM grid_daily WHERE day = ? AND scale = ?",
+                         (day, scale))
+        conn.execute("DELETE FROM coverage_daily WHERE day = ?", (day,))
+    for scale in scales:
+        conn.execute(
+            f"""
+            INSERT INTO grid_daily(scale, day, lat_b, lon_b, w)
+            SELECT :scale, :day, lat_b, lon_b, w FROM ({_GRID_SELECT_SQL})
+            WHERE true
+            ON CONFLICT(scale, day, lat_b, lon_b)
+            DO UPDATE SET w = w + excluded.w
+            """,
+            {"scale": scale, "day": day, "lo": lo, "hi": hi},
+        )
+    conn.execute(
+        f"""
+        INSERT INTO coverage_daily(day, bearing_b, max_nm)
+        SELECT :day, b, mx FROM ({_coverage_select_sql()})
+        WHERE true
+        ON CONFLICT(day, bearing_b)
+        DO UPDATE SET max_nm = MAX(max_nm, excluded.max_nm)
+        """,
+        {"day": day, "lo": lo, "hi": hi, "rlat": rlat, "rlon": rlon},
+    )
+
+
+def day_stats(conn: sqlite3.Connection, day: int, rlat: float, rlon: float) -> dict:
+    """Positions-derived rollup values for one UTC day, computed with the same
+    SQL as :func:`rebuild_day` so they agree exactly:
+    ``{"coarse_sum": int, "fine_sum": int, "coverage": {bearing_b: max_nm}}``."""
+    lo, hi = day * 86400, (day + 1) * 86400
+    # Every scale buckets the same rows, so SUM(w) per scale is the day's
+    # positioned-row count: one scan serves both keys.
+    n = conn.execute(
+        "SELECT COUNT(*) FROM positions WHERE ts >= ? AND ts < ? "
+        "AND lat IS NOT NULL AND lon IS NOT NULL",
+        (lo, hi),
+    ).fetchone()[0]
+    cov = {
+        r[0]: r[1] for r in conn.execute(
+            _coverage_select_sql(),
+            {"lo": lo, "hi": hi, "rlat": rlat, "rlon": rlon},
+        )
+    }
+    return {"coarse_sum": int(n), "fine_sum": int(n), "coverage": cov}
+
+
 def backfill_and_finalize(path: str = config.DB_PATH) -> None:
     """One-time build of grid_daily/coverage_daily from historical positions,
     then drop the legacy ts-composite indexes and set the rollups_ready flag.
@@ -134,7 +246,7 @@ def backfill_and_finalize(path: str = config.DB_PATH) -> None:
     at most that one fix. The watermark (not a ``have`` set) governs resume, so a
     live-flushed row can never cause an entire day's historical rows to be skipped.
     """
-    from . import database, geo  # lazy: database.run_background_migrations calls us
+    from . import database  # lazy: database.run_background_migrations calls us
 
     conn = database.connect(path)
     try:
@@ -147,66 +259,17 @@ def backfill_and_finalize(path: str = config.DB_PATH) -> None:
             wm_row = conn.execute(
                 "SELECT value FROM meta WHERE key = 'rollups_backfill_done_through'"
             ).fetchone()
-            # v6 positions: lat/lon are scaled INTEGERs (×1e5) — decode in SQL.
-            # (Safe to assume the v6 layout: this thread only starts after
-            # init_db()/_migrate() succeeded, and _migrate() fails closed on a
-            # legacy positions table — on any pre-v6 DB either the rebuild has
-            # already happened or the service refused to start, so this
-            # backfill never sees v5 rows.)
-            bearing_expr = geo.bearing_sql("lat / 100000.0", "lon / 100000.0", ":rlat", ":rlon")
-            dist_expr = geo.haversine_sql("lat / 100000.0", "lon / 100000.0", ":rlat", ":rlon")
             first_day = row[0] // 86400
             last_day = min(row[1] // 86400, today - 1)
             done_through = int(wm_row[0]) if wm_row else first_day - 1
             done = 0
             for day in range(max(first_day, done_through + 1), last_day + 1):
-                lo, hi = day * 86400, (day + 1) * 86400
                 with conn:
-                    for scale in SCALES:
-                        # Upsert (not plain INSERT): the watermark governs
-                        # resume; this upsert handles only the one-poll-overlap
-                        # case where the live accumulator already flushed a row
-                        # for this day (e.g. a midnight-straddle fix). The merge
-                        # double-counts at most that one poll's worth of fixes.
-                        conn.execute(
-                            """
-                            INSERT INTO grid_daily(scale, day, lat_b, lon_b, w)
-                            SELECT :scale, :day,
-                                   CAST(FLOOR(lat / 100000.0 * :scale + 0.5) AS INTEGER),
-                                   CAST(FLOOR(lon / 100000.0 * :scale + 0.5) AS INTEGER),
-                                   COUNT(*)
-                            FROM positions
-                            WHERE ts >= :lo AND ts < :hi
-                              AND lat IS NOT NULL AND lon IS NOT NULL
-                            GROUP BY 3, 4
-                            ON CONFLICT(scale, day, lat_b, lon_b)
-                            DO UPDATE SET w = w + excluded.w
-                            """,
-                            {"scale": scale, "day": day, "lo": lo, "hi": hi},
-                        )
-                    # Inner GROUP BY, outer NULL guard: the trig expressions
-                    # can yield NULL on float-domain edge cases (Audit 17 saw
-                    # NULL coverage buckets), and coverage_daily's PK/NOT NULL
-                    # would reject such rows. The outer WHERE also satisfies
-                    # SQLite's upsert-after-SELECT parsing rule.
-                    conn.execute(
-                        f"""
-                        INSERT INTO coverage_daily(day, bearing_b, max_nm)
-                        SELECT :day, b, mx FROM (
-                            SELECT CAST({bearing_expr} AS INTEGER) % 360 AS b,
-                                   MAX({dist_expr}) AS mx
-                            FROM positions
-                            WHERE ts >= :lo AND ts < :hi
-                              AND lat IS NOT NULL AND lon IS NOT NULL
-                            GROUP BY b
-                        )
-                        WHERE b IS NOT NULL AND mx IS NOT NULL
-                        ON CONFLICT(day, bearing_b)
-                        DO UPDATE SET max_nm = MAX(max_nm, excluded.max_nm)
-                        """,
-                        {"day": day, "lo": lo, "hi": hi,
-                         "rlat": config.RECEIVER_LAT, "rlon": config.RECEIVER_LON},
-                    )
+                    # replace=False: upsert merge — the watermark governs resume;
+                    # the merge only handles the one-poll-overlap case where the
+                    # live accumulator already flushed a row for this day.
+                    rebuild_day(conn, day, config.RECEIVER_LAT, config.RECEIVER_LON,
+                                replace=False)
                     # Watermark commits atomically with this day's data: if the
                     # process is killed mid-backfill, this day reruns on restart.
                     conn.execute(

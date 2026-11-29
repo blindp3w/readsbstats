@@ -2832,7 +2832,7 @@ class TestApiLive:
         assert r.json()["aircraft"] == []
 
     def test_active_flight_appears(self, client, db_conn):
-        fid = insert_flight(db_conn, icao="aabbcc")
+        fid = insert_flight(db_conn, icao="aabbcc", last_seen=int(time.time()))
         db_conn.execute(
             "INSERT INTO active_flights (icao_hex, flight_id, last_seen) VALUES (?,?,?)",
             ("aabbcc", fid, int(time.time())),
@@ -2842,6 +2842,44 @@ class TestApiLive:
         assert r.json()["count"] == 1
         assert r.json()["aircraft"][0]["icao_hex"] == "aabbcc"
         assert "seconds_ago" in r.json()["aircraft"][0]
+
+    def test_stale_active_row_excluded(self, client, db_conn):
+        """A2611-11: active_flights rows survive a clean collector stop; a row
+        whose flight was last seen longer than FLIGHT_GAP_SEC ago is not live."""
+        now = int(time.time())
+        stale = insert_flight(db_conn, icao="aaaaaa", first_seen=now - 9000,
+                              last_seen=now - config.FLIGHT_GAP_SEC - 60)
+        fresh = insert_flight(db_conn, icao="bbbbbb", first_seen=now - 9000,
+                              last_seen=now - 5)
+        for icao, fid in (("aaaaaa", stale), ("bbbbbb", fresh)):
+            # active_flights.last_seen is the open time (never updated)
+            db_conn.execute(
+                "INSERT INTO active_flights (icao_hex, flight_id, last_seen) VALUES (?,?,?)",
+                (icao, fid, now - 9000))
+        db_conn.commit()
+        r = client.get("/api/live")
+        assert [a["icao_hex"] for a in r.json()["aircraft"]] == ["bbbbbb"]
+        assert r.json()["count"] == 1
+
+    def test_last_seen_is_latest_fix_not_open_time(self, client, db_conn):
+        """active_flights.last_seen is written once when the flight opens;
+        last_seen/seconds_ago (MCP live_aircraft) and the order must follow the
+        latest fix (flights.last_seen)."""
+        now = int(time.time())
+        long_fid = insert_flight(db_conn, icao="aaaaaa", first_seen=now - 9000,
+                                 last_seen=now - 5)
+        new_fid = insert_flight(db_conn, icao="bbbbbb", first_seen=now - 600,
+                                last_seen=now - 300)
+        for icao, fid, opened in (("aaaaaa", long_fid, now - 9000),
+                                  ("bbbbbb", new_fid, now - 600)):
+            db_conn.execute(
+                "INSERT INTO active_flights (icao_hex, flight_id, last_seen) VALUES (?,?,?)",
+                (icao, fid, opened))
+        db_conn.commit()
+        ac = client.get("/api/live").json()["aircraft"]
+        assert [a["icao_hex"] for a in ac] == ["aaaaaa", "bbbbbb"]
+        assert ac[0]["last_seen"] == now - 5
+        assert ac[0]["seconds_ago"] <= 10
 
 
 # ---------------------------------------------------------------------------
@@ -3471,7 +3509,8 @@ class TestRouteEnrichmentFlightDetail:
 
 class TestRouteEnrichmentLiveBoard:
     def test_live_includes_route_when_resolved(self, client, db_conn):
-        fid = insert_flight(db_conn, icao="aabbcc", callsign="LOT123")
+        fid = insert_flight(db_conn, icao="aabbcc", callsign="LOT123",
+                            last_seen=int(time.time()))
         db_conn.execute(
             "INSERT INTO active_flights (icao_hex, flight_id, last_seen) VALUES (?,?,?)",
             ("aabbcc", fid, int(time.time())),
@@ -3485,7 +3524,8 @@ class TestRouteEnrichmentLiveBoard:
         assert ac["dest_icao"] == "LHR"
 
     def test_live_route_null_when_unknown(self, client, db_conn):
-        fid = insert_flight(db_conn, icao="aabbcc", callsign="UNKN99")
+        fid = insert_flight(db_conn, icao="aabbcc", callsign="UNKN99",
+                            last_seen=int(time.time()))
         db_conn.execute(
             "INSERT INTO active_flights (icao_hex, flight_id, last_seen) VALUES (?,?,?)",
             ("aabbcc", fid, int(time.time())),
@@ -3750,7 +3790,7 @@ class TestApiWatchlist:
 
     def test_list_airborne_flag_for_active_icao(self, client, db_conn):
         client.post("/api/watchlist", json={"match_type": "icao", "value": "aabbcc"})
-        fid = insert_flight(db_conn, icao="aabbcc")
+        fid = insert_flight(db_conn, icao="aabbcc", last_seen=int(time.time()))
         db_conn.execute(
             "INSERT INTO active_flights (icao_hex, flight_id, last_seen) VALUES (?,?,?)",
             ("aabbcc", fid, 1_000_000),
@@ -3758,6 +3798,25 @@ class TestApiWatchlist:
         db_conn.commit()
         r = client.get("/api/watchlist")
         assert r.json()["entries"][0]["airborne"] == 1
+
+    def test_list_airborne_false_for_stale_active_row(self, client, db_conn):
+        """A2611-11: a leftover active_flights row (collector stopped) older than
+        FLIGHT_GAP_SEC is not airborne; the entry is still listed."""
+        now = int(time.time())
+        client.post("/api/watchlist", json={"match_type": "icao", "value": "aabbcc"})
+        client.post("/api/watchlist", json={"match_type": "icao", "value": "ddeeff"})
+        stale = insert_flight(db_conn, icao="aabbcc", first_seen=now - 9000,
+                              last_seen=now - config.FLIGHT_GAP_SEC - 60)
+        fresh = insert_flight(db_conn, icao="ddeeff", first_seen=now - 9000,
+                              last_seen=now - 5)
+        for icao, fid in (("aabbcc", stale), ("ddeeff", fresh)):
+            db_conn.execute(
+                "INSERT INTO active_flights (icao_hex, flight_id, last_seen) VALUES (?,?,?)",
+                (icao, fid, now - 9000))
+        db_conn.commit()
+        entries = {e["value"]: e for e in client.get("/api/watchlist").json()["entries"]}
+        assert entries["aabbcc"]["airborne"] == 0
+        assert entries["ddeeff"]["airborne"] == 1
 
     def test_list_airborne_false_when_not_active(self, client):
         client.post("/api/watchlist", json={"match_type": "icao", "value": "aabbcc"})

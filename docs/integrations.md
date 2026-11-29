@@ -89,7 +89,31 @@ sudo -u readsbstats env RSBS_DATA_DIR=/var/lib/readsbstats \
 
 Options: `--db PATH`, `--max-speed N`. `--apply` writes the changes (after an automatic `VACUUM INTO` snapshot; `--i-have-a-backup` skips it).
 
-For every affected flight the script deletes the ghost positions and recomputes the flight's aggregates from the surviving positions: `max_distance_nm` / bearing, position counts, `primary_source`, the lat/lon bounding box, `max_alt_baro`, `max_gs`, RSSI range and `last_seen`. Two limits: flights still open (listed as active in the dry-run) are skipped, because the collector owns them, so re-run once they close; and the permanent `coverage_daily` rollup (and the `grid_daily` heatmap rollup) is not rewritten, so it keeps whatever the ghosts contributed.
+For every affected flight the script deletes the ghost positions and recomputes the flight's aggregates from the surviving positions: `max_distance_nm` / bearing, position counts, `primary_source`, the lat/lon bounding box, `max_alt_baro`, `max_gs`, RSSI range and `last_seen`. Two limits: flights still open (listed as active in the dry-run) are skipped, because the collector owns them, so re-run once they close; and the permanent `coverage_daily` rollup (and the `grid_daily` heatmap rollup) is not rewritten, so it keeps whatever the ghosts contributed until you run [`rebuild_rollups.py`](#rebuilding-the-rollups).
+
+---
+
+## Rebuilding the rollups
+
+`scripts/rebuild_rollups.py` recomputes the daily heatmap and coverage rollups (`grid_daily`, `coverage_daily`) from `positions`, one UTC day at a time, for every day whose stored rollups differ from the positions. Use it after `purge_ghosts.py --apply`, which does not rewrite the rollups, and to repair days that were built before stub flights were kept out of them (see [ADR-0014](decisions/0014-daily-rollups-replace-duckdb.md)).
+
+The receiver location is required: pass `--lat` and `--lon`, or set both `RSBS_LAT` and `RSBS_LON` in the environment.
+
+```bash
+# Dry run (read-only, the default)
+sudo -u readsbstats env RSBS_DATA_DIR=<data dir> \
+  /opt/readsbstats/venv/bin/python /opt/readsbstats/scripts/rebuild_rollups.py --lat <lat> --lon <lon>
+
+# Apply
+sudo -u readsbstats env RSBS_DATA_DIR=<data dir> \
+  /opt/readsbstats/venv/bin/python /opt/readsbstats/scripts/rebuild_rollups.py --lat <lat> --lon <lon> --apply
+```
+
+Options: `--db PATH`, `--since YYYY-MM-DD` and `--until YYYY-MM-DD` (clamped to the safe range below). The safety bounds come from the database, not from the environment: only days after the rollup backfill watermark and after the first day with positions, up to two days ago (UTC), and only days that still have positions. Fine 0.01° rows are rebuilt only where they have not been pruned. Only days that differ are rewritten, so a second run reports nothing.
+
+`--apply` first writes the rows it is about to replace to `rollups-backup-<UTC stamp>.csv.gz` next to the database, then rewrites each day in its own transaction. It is safe while the collector runs. On a copy of the maintainer's database, 141 days were rebuilt in about 75 seconds on a Mac. The run also fixed the first day the rollups were deployed, where positions recorded before that restart had been left out of the backfill.
+
+The web server caches heatmap and coverage results for up to 6 hours, so the old results stay visible until the cache expires. Restart `readsbstats-web` to see the repaired data at once.
 
 ---
 

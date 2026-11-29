@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import sqlite3
+import time
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
-from .. import cleaners, database, schemas
+from .. import cleaners, config, database, schemas
 from . import _deps
 
 
@@ -33,15 +34,24 @@ class _WatchlistEntry(BaseModel):
 @router.get("/api/watchlist", response_model=schemas.WatchlistListResponse,
             response_model_exclude_unset=True)
 def api_watchlist_list() -> dict:
+    # A2611-11: an active_flights row left by a stopped collector is not
+    # airborne once its flight was last seen over FLIGHT_GAP_SEC ago. The bound
+    # sits in the ON clause so every watchlist entry is still returned, and uses
+    # flights.last_seen (active_flights.last_seen is the never-updated open time).
     rows = _deps.db().execute(
         """
         SELECT w.id, w.match_type, w.value, w.label, w.created_at,
                CASE WHEN w.match_type = 'icao' AND af.icao_hex IS NOT NULL
                     THEN 1 ELSE 0 END AS airborne
         FROM watchlist w
-        LEFT JOIN active_flights af ON w.match_type = 'icao' AND af.icao_hex = w.value
+        LEFT JOIN (
+            SELECT a.icao_hex FROM active_flights a
+            JOIN flights f ON f.id = a.flight_id
+            WHERE f.last_seen >= ?
+        ) af ON w.match_type = 'icao' AND af.icao_hex = w.value
         ORDER BY w.created_at
-        """
+        """,
+        (int(time.time()) - config.FLIGHT_GAP_SEC,),
     ).fetchall()
     return {"entries": [dict(r) for r in rows]}
 

@@ -268,9 +268,15 @@ def api_live() -> dict:
     active IDs.
     """
     conn = _deps.db()
+    now = int(time.time())
+    # A2611-11: a clean collector stop leaves its open flights in
+    # active_flights, so rows whose flight was last seen over FLIGHT_GAP_SEC ago
+    # are not live. Staleness, last_seen/seconds_ago and the order all use
+    # flights.last_seen (latest fix): active_flights.last_seen is the open
+    # time and is never updated.
     rows = conn.execute(
         f"""
-        SELECT af.icao_hex, af.flight_id, af.last_seen,
+        SELECT af.icao_hex, af.flight_id, f.last_seen,
                f.callsign,
                COALESCE(f.registration, adb.registration, axo.registration) AS registration,
                COALESCE(f.aircraft_type, adb.type_code, axo.type_code)     AS aircraft_type,
@@ -293,10 +299,11 @@ def api_live() -> dict:
             ORDER BY ts DESC
             LIMIT 1
         )
-        ORDER BY af.last_seen DESC
-        """
+        WHERE f.last_seen >= ?
+        ORDER BY f.last_seen DESC
+        """,
+        (now - config.FLIGHT_GAP_SEC,),
     ).fetchall()
-    now = int(time.time())
     aircraft = []
     for r in rows:
         d = dict(r)

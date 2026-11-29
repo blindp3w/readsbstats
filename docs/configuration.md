@@ -32,8 +32,8 @@ Boolean vars accept `1`/`0`, `true`/`false`, `yes`/`no`, `on`/`off`
 | Variable | Default | Description |
 |---|---|---|
 | `RSBS_POLL_INTERVAL` | `5` | Seconds between polls (min `1`) |
-| `RSBS_FLIGHT_GAP` | `1800` | Silence gap (seconds) that separates two flights (min `1`) |
-| `RSBS_MIN_POSITIONS` | `2` | Discard flights with fewer positions (ghost tracks; min `1`) |
+| `RSBS_FLIGHT_GAP` | `1800` | Silence gap (seconds) that separates two flights (min `1`). Also closes flights left open by a stopped collector on the next start, when the aircraft was last seen more than this long ago |
+| `RSBS_MIN_POSITIONS` | `2` | Discard flights with fewer positions (ghost tracks; min `1`). Such stub flights also stay out of the heatmap and coverage rollups: their samples are held until the flight reaches this many positions |
 | `RSBS_MAX_SEEN_POS` | `60` | Skip positions older than this many seconds (min `1`) |
 | `RSBS_MAX_SPEED_KTS` | `2000` | Ghost-position filter: reject positions implying ground speed above this (kts; min `1`) |
 | `RSBS_MAX_GS_CIVIL` | `750` | Null the `gs` field for civil aircraft positions reporting ground speed above this (kts; min `1`) |
