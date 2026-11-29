@@ -35,21 +35,25 @@
       {
         "day": "2023-11-09",
         "flights": 1,
+        "positions": 80,
         "unique_aircraft": 1
       },
       {
         "day": "2023-11-11",
         "flights": 1,
+        "positions": 10,
         "unique_aircraft": 1
       },
       {
         "day": "2023-11-12",
         "flights": 1,
+        "positions": 30,
         "unique_aircraft": 1
       },
       {
         "day": "2023-11-14",
         "flights": 2,
+        "positions": 150,
         "unique_aircraft": 2
       }
     ],
@@ -475,26 +479,31 @@
       {
         "day": "2023-10-25",
         "flights": 1,
+        "positions": 200,
         "unique_aircraft": 1
       },
       {
         "day": "2023-11-09",
         "flights": 1,
+        "positions": 80,
         "unique_aircraft": 1
       },
       {
         "day": "2023-11-11",
         "flights": 1,
+        "positions": 10,
         "unique_aircraft": 1
       },
       {
         "day": "2023-11-12",
         "flights": 1,
+        "positions": 30,
         "unique_aircraft": 1
       },
       {
         "day": "2023-11-14",
         "flights": 2,
+        "positions": 150,
         "unique_aircraft": 2
       }
     ],

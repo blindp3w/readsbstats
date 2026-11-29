@@ -520,17 +520,19 @@ def _build_flight_filter(
         conditions.append("f.primary_source = ?")
         params.append(source.lower())
 
+    _mil, _int, _anon = config.FLAG_MILITARY, config.FLAG_INTERESTING, config.FLAG_ANONYMOUS
     if flags == "military":
-        conditions.append(f"({_FLAGS_EXPR_F} & 1) = 1")
+        conditions.append(f"({_FLAGS_EXPR_F} & {_mil}) = {_mil}")
     elif flags == "interesting":
         conditions.append(
-            f"({_FLAGS_EXPR_F} & 2) = 2 AND ({_FLAGS_EXPR_F} & 1) = 0"
+            f"({_FLAGS_EXPR_F} & {_int}) = {_int} AND ({_FLAGS_EXPR_F} & {_mil}) = 0"
         )
     elif flags == "anonymous":
         # Show "anonymous-only" contacts — military/interesting take precedence
         # and surface under their own filter (mirrors the interesting/military split).
         conditions.append(
-            f"({_FLAGS_EXPR_F} & 16) = 16 AND ({_FLAGS_EXPR_F} & 3) = 0"
+            f"({_FLAGS_EXPR_F} & {_anon}) = {_anon} "
+            f"AND ({_FLAGS_EXPR_F} & {_mil | _int}) = 0"
         )
 
     if squawk:
