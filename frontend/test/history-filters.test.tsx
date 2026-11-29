@@ -266,3 +266,113 @@ describe('History Advanced-form filters reset offset', () => {
     expect(getByTestId('probe-nav').textContent).toBe('REPLACE');
   });
 });
+
+describe('History exact epoch window from/to (A2611-47)', () => {
+  const WIN = '/history?squawk=7700&from=1700000000&to=1700604800';
+
+  async function lastParams() {
+    await waitFor(() => {
+      expect(flightsUrls().length).toBeGreaterThan(0);
+    });
+    return new URLSearchParams(flightsUrls().at(-1)!.split('?')[1]);
+  }
+
+  it('sends the URL from/to epochs to the API unchanged', async () => {
+    renderHistory(WIN);
+    const params = await lastParams();
+    expect(params.get('from')).toBe('1700000000');
+    expect(params.get('to')).toBe('1700604800');
+    expect(params.get('squawk')).toBe('7700');
+  });
+
+  it('epoch from/to take priority over date_from/date_to', async () => {
+    renderHistory(`${WIN}&date_from=2026-01-15&date_to=2026-01-16`);
+    const params = await lastParams();
+    expect(params.get('from')).toBe('1700000000');
+    expect(params.get('to')).toBe('1700604800');
+  });
+
+  it.each([
+    ['blank', '/history?from=&to='],
+    ['inverted', '/history?from=1700604800&to=1700000000'],
+    ['equal', '/history?from=1700000000&to=1700000000'],
+    ['non-numeric', '/history?from=abc&to=def'],
+    ['only from', '/history?from=1700000000'],
+  ])('ignores %s from/to', async (_name, route) => {
+    renderHistory(route);
+    const params = await lastParams();
+    expect(params.has('from')).toBe(false);
+    expect(params.has('to')).toBe(false);
+  });
+
+  it('falls back to date_from when from/to are invalid', async () => {
+    renderHistory('/history?from=1700604800&to=1700000000&date_from=2026-01-15');
+    const params = await lastParams();
+    expect(Number(params.get('from'))).toBeGreaterThan(1_700_000_000);
+    expect(params.has('to')).toBe(false);
+  });
+
+  it('shows a Date chip for a valid window and none for an invalid one', () => {
+    const { getByTestId, unmount } = renderHistory(WIN);
+    expect(getByTestId('history-chip-date')).toBeTruthy();
+    unmount();
+    const r = renderHistory('/history?from=1700604800&to=1700000000');
+    expect(r.queryByTestId('history-chip-date')).toBeNull();
+  });
+
+  it('removing the Date chip clears from/to (and offset) atomically', async () => {
+    const { getByTestId } = renderHistory(`${WIN}&offset=200`);
+    fireEvent.click(getByTestId('history-chip-date-remove'));
+    await waitFor(() => {
+      expect(getByTestId('probe-params').textContent).toBe('squawk=7700');
+    });
+  });
+
+  it('Clear all removes from/to', async () => {
+    const { getByTestId } = renderHistory(WIN);
+    fireEvent.click(getByTestId('history-reset'));
+    await waitFor(() => {
+      expect(getByTestId('probe-params').textContent).toBe('');
+    });
+  });
+
+  // Pick day "20" of the month shown in the open DatePicker popover.
+  function pickDay20() {
+    const popover = screen.getByTestId('date-picker-popover');
+    const day = within(popover)
+      .getAllByRole('button')
+      .find((b) => b.textContent?.trim() === '20');
+    expect(day).toBeDefined();
+    fireEvent.click(day!);
+  }
+
+  it('editing a date filter clears from/to', async () => {
+    const { getByTestId } = renderHistory(`${WIN}&date_from=2026-05-15`);
+    await openAdvanced(getByTestId);
+    fireEvent.click(getByTestId('history-filter-date-from'));
+    pickDay20();
+    await waitFor(() => {
+      const p = getByTestId('probe-params').textContent ?? '';
+      expect(p).toContain('date_from=2026-05-20');
+      expect(p).not.toMatch(/(^|&)from=/);
+      expect(p).not.toMatch(/(^|&)to=/);
+    });
+  });
+
+  it('adding a date through the + filter picker clears stale from/to', async () => {
+    // Inverted window -> ignored, so no Date chip and the picker offers Date.
+    const { getByTestId } = renderHistory('/history?from=1700604800&to=1700000000');
+    fireEvent.click(getByTestId('history-add-filter-trigger'));
+    fireEvent.click(await waitFor(() => getByTestId('history-add-filter-field-date')));
+    const content = await waitFor(() => getByTestId('history-add-filter-content'));
+    fireEvent.click(within(content).getByLabelText('From date'));
+    pickDay20();
+    fireEvent.click(within(getByTestId('history-add-filter-content')).getByText('Add'));
+    await waitFor(() => {
+      const p = getByTestId('probe-params').textContent ?? '';
+      expect(p).toMatch(/date_from=\d{4}-\d{2}-20/);
+      expect(p).not.toMatch(/(^|&)from=/);
+      expect(p).not.toMatch(/(^|&)to=/);
+    });
+  });
+});

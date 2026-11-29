@@ -16,6 +16,7 @@ Phase 1 scope:
 """
 import json
 import time
+import urllib.parse
 import urllib.request
 
 import pytest
@@ -244,7 +245,9 @@ def test_v2_flight_other_flights_section(request, v2_server):
 
 def test_v2_stats_emergency_squawks_link(request, v2_server):
     """Emergency squawk pills (FlagBadgeStrip; rendered only when the count
-    is > 0 — the seed flight squawks 7700) link to /history?squawk=XXXX."""
+    is > 0 — the seed flight squawks 7700) link to /history?squawk=XXXX plus
+    the Stats window (from/to epoch seconds; default range is 7d), so the
+    History count matches the pill count."""
     ctx = request.getfixturevalue("ctx_iphone_15")
     base_url, _ = v2_server
     page = ctx.new_page()
@@ -253,7 +256,14 @@ def test_v2_stats_emergency_squawks_link(request, v2_server):
         link = page.locator('[data-testid="flag-pill-squawk-7700"]')
         expect(link).to_be_visible()
         href = link.get_attribute("href")
-        assert href and href.endswith("/history?squawk=7700"), f"unexpected href: {href}"
+        assert href, "pill has no href"
+        parsed = urllib.parse.urlsplit(href)
+        assert parsed.path.endswith("/history"), f"unexpected href: {href}"
+        qs = urllib.parse.parse_qs(parsed.query)
+        assert qs["squawk"] == ["7700"], f"unexpected href: {href}"
+        assert "from" in qs and "to" in qs, f"window missing in href: {href}"
+        win_from, win_to = int(qs["from"][0]), int(qs["to"][0])
+        assert win_from < win_to, f"inverted window in href: {href}"
     finally:
         page.close()
 

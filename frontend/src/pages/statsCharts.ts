@@ -21,7 +21,12 @@ export interface StatsResponse {
   top_aircraft_types: { type: string; type_desc: string | null; flights: number }[];
   hourly_distribution: { hour: number; count: number }[];
   // SQL returns `unique_aircraft`, not `unique`. Ordered ASC by day.
-  daily_unique_aircraft: { day: string; unique_aircraft: number; flights: number }[];
+  daily_unique_aircraft: {
+    day: string;
+    unique_aircraft: number;
+    flights: number;
+    positions?: number;
+  }[];
   altitude_distribution: { band: string; count: number }[];
   military_flights: number;
   interesting_flights: number;
