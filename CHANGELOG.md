@@ -5,6 +5,65 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 2.34.4 — 2026-11-29
+
+Country and anonymous-aircraft detection, photo and Telegram fixes, and
+several maintenance-script fixes. No schema changes.
+
+### Fixed
+
+- **Country and anonymous detection cover all states.** The ICAO address
+  table was missing about 38 states and used 1024-address blocks, so real
+  aircraft from those states showed as "Unknown" and were flagged anonymous.
+  San Marino, Cambodia, Oman, Slovakia, Namibia and Mongolia were among them.
+  The table is now regenerated from ICAO Annex 10 Vol III, Table 9-1, with the
+  current 2048-address minimum block. Existing history reclassifies
+  automatically, because the anonymous flag is computed at query time. On the
+  maintainer's receiver, anonymous flights dropped from 562 to 377.
+- **No more false "anonymous aircraft" Telegram alerts.** The same table error
+  also triggered these alerts for aircraft from the missing states.
+- **The weekly database updater no longer starts at boot.** Its timer pulled
+  the service in whenever the timer started, including at boot and on install.
+  That could stop the collector for about three minutes. The timer no longer
+  does this.
+- **Receiver metrics recover from database errors.** After one failed
+  reconnect, the metrics thread kept a closed connection and stopped for good.
+  It now retries until it reconnects.
+- **Aircraft photos stay visible during the grace period.** When every photo
+  source reports no photo for an aircraft whose cached photo has expired, the
+  cached photo is now shown for its 7-day grace window instead of nothing.
+- **Temporary Wikipedia errors no longer hide type photos for 30 days.** A rate
+  limit or server error during a lookup is no longer cached as "no photo".
+- **Telegram alerts download photos only from known photo hosts.** Photos from
+  other hosts are sent as text. This is a security fix.
+- **Telegram `/watch` rejects values that can never match.** It now applies the
+  same rules as the web watchlist and replies with an error instead of
+  confirming the entry.
+- **`update.sh` catches all stale frontend builds.** It refuses to continue when
+  `index.html`, `public/`, `vite.config.ts`, `package.json` or the `tsconfig`
+  files are newer than the build, not only the source and lockfile.
+- **`import_rrd.py --dry-run` counts correctly.** Timestamps shared by
+  overlapping RRD tiers were counted once per tier. The dry-run now counts each
+  one once.
+- **The dev simulator produces realistic speeds.** Simulated aircraft could
+  reach roughly 3900 kt. Speeds now follow the reported ground speed.
+
+### Changed
+
+- **`purge_ghosts.py` needs the receiver location.** Pass `--lat` and `--lon`,
+  or set `RSBS_LAT` and `RSBS_LON` in the environment. A hand run does not read
+  `/etc/readsbstats/readsbstats.env`, so without this it would use the example
+  location from the code. The script also recomputes each cleaned flight's
+  counters, bounding box, maximum altitude and speed, signal range and last
+  seen time. Flights still open are skipped; re-run once they close. See the
+  command in `docs/integrations.md`.
+
+### Tests
+
+- Regression tests cover the ICAO table's structure (block sizes, alignment,
+  no overlaps, SQL and Python lookups agree), the timer unit rules, the
+  metrics reconnect loop and the photo grace window.
+
 ## 2.34.3 — 2026-11-29
 
 Time-handling, web UI and MCP fixes, plus a smaller first page load. No
