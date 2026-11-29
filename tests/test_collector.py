@@ -2907,7 +2907,8 @@ class TestBatchedPositionsPurge:
 
     def test_purge_deletes_in_batches_with_commit_each(self, monkeypatch):
         from readsbstats import collector
-        monkeypatch.setattr(collector.time, "sleep", lambda s: None)
+        sleeps = []
+        monkeypatch.setattr(collector.time, "sleep", sleeps.append)
         conn = self.conn
         wrapped = CountingConn(conn)
         monkeypatch.setattr(collector.config, "RETENTION_DAYS", 1)
@@ -2920,8 +2921,21 @@ class TestBatchedPositionsPurge:
             insert_position(conn, fid, ts)
         conn.commit()
         commits_before = wrapped.commits
-        collector._purge(wrapped)
+        deletes = []
+        # Trace on the raw connection (the wrapper forwards execute() to it).
+        conn.set_trace_callback(
+            lambda stmt: deletes.append(stmt)
+            if stmt.lstrip().startswith("DELETE FROM positions") else None)
+        try:
+            collector._purge(wrapped)
+        finally:
+            conn.set_trace_callback(None)
         assert conn.execute("SELECT COUNT(*) FROM positions").fetchone()[0] == 0
+        # Exactly three batched DELETEs (2+2+1): a single unbatched DELETE
+        # would be followed by one empty one (2 statements), not three.
+        assert len(deletes) == 3
+        # One pause between full batches; none after the short final batch.
+        assert sleeps == [0.2, 0.2]
         # ≥3 `with conn:` commits for the position batches alone (2+2+1)
         assert wrapped.commits - commits_before >= 3
 
