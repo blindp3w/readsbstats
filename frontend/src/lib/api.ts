@@ -7,7 +7,7 @@
 // The Vite `base` is the same prefix where the API lives, so apiUrl is just
 // BASE_URL + 'api/' + path.
 //
-// CSRF: web.py _csrf_check requires X-Requested-With on every mutating
+// CSRF: api/_deps.py _csrf_check requires X-Requested-With on every mutating
 // (POST/DELETE) /api/* request. apiFetch attaches it to all of them — over-
 // attachment is safe and stops the test matrix from drifting per endpoint.
 

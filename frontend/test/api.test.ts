@@ -3,7 +3,7 @@ import { apiUrl, apiFetch, ApiError } from '@/lib/api';
 
 // import.meta.env.BASE_URL is set by Vite. In Vitest under jsdom the default
 // is '/'. We assert the URL-math against that default — when Vite builds for
-// production with base='/stats/v2/', the same logic must yield '/stats/api/'.
+// production with base='/stats/', the same logic must yield '/stats/api/'.
 describe('apiUrl', () => {
   it('builds /api/<path> in dev', () => {
     expect(apiUrl('flights')).toBe('/api/flights');

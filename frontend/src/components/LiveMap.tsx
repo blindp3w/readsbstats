@@ -187,7 +187,7 @@ export default function LiveMap({
   }, [coveragePolygon]);
 
   // ─── Defensive dedup by icao_hex ───────────────────────────────────────
-  // The snapshot endpoint groups by flight_id (web.py::api_map_snapshot),
+  // The snapshot endpoint groups by flight_id (api/map.py::api_map_snapshot),
   // which is correct for ordinary live polling. But during Rewind / HIST
   // an aircraft can legitimately have multiple flight_id rows visible
   // within the 600s snapshot window — if the collector closed one flight
