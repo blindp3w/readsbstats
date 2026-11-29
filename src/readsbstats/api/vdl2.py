@@ -1,8 +1,9 @@
 """VDL2 / ACARS read-only API (opt-in; included only when RSBS_VDL2_ENABLED).
 
 Message data is read from the SEPARATE ``vdl2.db`` via ``vdl2.db.web_conn()``;
-the only core ``history.db`` read is `_airline_names` resolving airline names for
-the stats card. All handlers are ``def`` (FastAPI runs them in the threadpool;
+core ``history.db`` is read only for `_airline_names` (airline names for the
+stats card) and, with vdl2.db ATTACHed read-only, for the flights `has_acars`
+filter/badge and the stats flights-overlap % (`_flights_overlap_pct`). All handlers are ``def`` (FastAPI runs them in the threadpool;
 they only SELECT). Full-text search uses FTS5 when available and falls back to
 ``LIKE`` otherwise (Pi SQLite-version skew).
 """
@@ -519,10 +520,11 @@ def api_vdl2_oooi(
     """OOOI block-time summary for one airframe over a flight window. The latest
     slash-TEI DEP/ARR bodies win; where those are absent (the norm on air-side
     feeds) events are synthesized from Q-series QP/QQ/QR/QS compact reports. A
-    `route` (the aircraft's own ATN CM logon, else an Air France label-26 report,
-    else a KLM label-20 `RST` report, else an airline-defined label-49 movement
-    report) fills route gaps on events plus the `dsta` destination
-    fallback. The SPA hides the card when `has_oooi` is false and there is no
+    `route` fills route gaps on events plus the `dsta` destination fallback; the
+    first available source wins, in this order: the aircraft's own ATN CM logon,
+    an Air France label-26 report, a KLM label-20 `RST` report, an
+    airline-defined label-49 movement report, then the H1/label-15 reports
+    `r64`, `abs`, `b44`, `fst01` (see `vdl2/h1route.py`). The SPA hides the card when `has_oooi` is false and there is no
     `dsta` or `route`."""
     hexv = _deps._parse_icao_path(icao_hex)
     _check_window(since, until)
@@ -613,8 +615,9 @@ def _compute_oooi(icao_hex: str, since: int | None, until: int | None) -> dict:
         if arr is None:
             arr = _synth_q_event("ARR", phases.get("on"), phases.get("in"))
 
-    # Precedence: the aircraft's own CM logon > Air France label 26 > KLM label-20
-    # RST > airline-defined label 49 > H1/15 reports r64 > abs > b44 > fst01. Each carries a dep+arr pair: fill route gaps
+    # Precedence (_ROUTE_ORDER): the aircraft's own CM logon > Air France label 26
+    # > KLM label-20 RST > airline-defined label 49 > H1/15 reports r64 > abs >
+    # b44 > fst01. Each carries a dep+arr pair: fill route gaps
     # on events, and serve as the `dsta` fallback when nothing else parsed. Only
     # the four contract keys are copied (no eta/runway — ApiModel is extra="allow").
     route: dict | None = None

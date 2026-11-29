@@ -1,4 +1,4 @@
-"""Tests for readsbstats.health — Phase 1 rule-based checks."""
+"""Tests for readsbstats.health — hard-rule, baseline-aware and gain-hint checks."""
 
 import pytest
 
@@ -294,7 +294,7 @@ class TestBaselineAvg:
         assert avg == 200.0
 
     def test_query_uses_indexed_ts_range_not_strftime(self, conn):
-        # improvements.md A13-057 regression guard: the query must filter on
+        # Audit-13 A13-057 regression guard: the query must filter on
         # narrow `ts BETWEEN ? AND ?` windows (sargable: uses the implicit
         # rowid index on `ts`, its PRIMARY KEY) rather than a `strftime(...)`
         # predicate that forces a full-range scan.  We intercept by wrapping

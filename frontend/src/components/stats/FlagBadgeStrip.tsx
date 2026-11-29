@@ -29,6 +29,11 @@ export interface FlagCounts {
 
 interface Props {
   counts: FlagCounts;
+  // The Stats window the counts were computed for (epoch seconds, half-open
+  // [from, to)). When both bounds are set every pill links to History with the
+  // exact same window, so the History total matches the pill count. Absent
+  // (e.g. the all-time preset) the links carry no window.
+  window?: { from?: number; to?: number };
 }
 
 interface PillProps {
@@ -72,7 +77,11 @@ function Pill({ to, label, count, variant, testid, ariaTemplate }: PillProps) {
   );
 }
 
-export function FlagBadgeStrip({ counts }: Props) {
+export function FlagBadgeStrip({ counts, window }: Props) {
+  const win =
+    window && window.from != null && window.to != null
+      ? `&from=${window.from}&to=${window.to}`
+      : '';
   return (
     // Equal-width grid (6 cells at xl, 3 at md, 2 at base). The whole strip
     // spans the same width as the KPI row above so the visual rhythm is
@@ -83,7 +92,7 @@ export function FlagBadgeStrip({ counts }: Props) {
       aria-label="Notable activity"
     >
       <Pill
-        to="/history?flags=military"
+        to={`/history?flags=military${win}`}
         label="Military"
         count={counts.military}
         variant="success"
@@ -91,7 +100,7 @@ export function FlagBadgeStrip({ counts }: Props) {
         ariaTemplate={(n) => `View ${n} military flights in history`}
       />
       <Pill
-        to="/history?flags=interesting"
+        to={`/history?flags=interesting${win}`}
         label="Interesting"
         count={counts.interesting}
         variant="warn"
@@ -99,7 +108,7 @@ export function FlagBadgeStrip({ counts }: Props) {
         ariaTemplate={(n) => `View ${n} interesting flights in history`}
       />
       <Pill
-        to="/history?flags=anonymous"
+        to={`/history?flags=anonymous${win}`}
         label="Anonymous"
         count={counts.anonymous}
         variant="danger"
@@ -113,7 +122,7 @@ export function FlagBadgeStrip({ counts }: Props) {
           return (
             <Pill
               key={code}
-              to={`/history?squawk=${code}`}
+              to={`/history?squawk=${code}${win}`}
               label={`Sq ${code} · ${SQUAWK_LABELS[code]}`}
               count={n}
               variant="danger"

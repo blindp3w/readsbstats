@@ -616,7 +616,7 @@ def resolve_photo(
             chain_errored = True
             # Stale-grace: return any previously-resolved positive row rather
             # than evicting it. Mirrors the per-spot grace in
-            # `web._fetch_photo` so the shared resolver behaves the same way.
+            # `api/_photos._fetch_photo` so the shared resolver behaves the same way.
             stale = conn.execute(
                 "SELECT thumbnail_url, large_url, link_url, photographer "
                 "FROM photos WHERE icao_hex = ? AND thumbnail_url IS NOT NULL",

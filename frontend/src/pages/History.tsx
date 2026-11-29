@@ -21,6 +21,7 @@ import { Button, buttonClass } from '@/components/ui/Button';
 import { Popover, PopoverTrigger, PopoverContent } from '@/components/ui/Popover';
 import { FlightsTable, type Flight, type SortKey, type SortDir } from '@/components/FlightsTable';
 import { Pagination } from '@/components/Pagination';
+import { useFormat } from '@/hooks/useFormat';
 
 interface FlightsResponse {
   total: number;
@@ -130,6 +131,16 @@ export default function HistoryPage() {
   // URL-state — all filters / sort / page survive refresh + back button.
   const [dateFrom] = useSearchParam('date_from', '');
   const [dateTo] = useSearchParam('date_to', '');
+  // Exact epoch window (`from`/`to`, seconds) — set by the Stats flag pills so
+  // History counts the same half-open [from, to) window Stats counted. Takes
+  // priority over date_from/date_to. Same guard as useRange: both present,
+  // non-blank, finite, from < to; anything else is ignored.
+  const [winFromRaw] = useSearchParam('from', '');
+  const [winToRaw] = useSearchParam('to', '');
+  const winFrom = winFromRaw.trim() !== '' ? Number(winFromRaw) : NaN;
+  const winTo = winToRaw.trim() !== '' ? Number(winToRaw) : NaN;
+  const hasWindow = Number.isFinite(winFrom) && Number.isFinite(winTo) && winFrom < winTo;
+  const { fmtTs } = useFormat();
   const [icao] = useSearchParam('icao', '');
   const [callsign] = useSearchParam('callsign', '');
   const [registration] = useSearchParam('registration', '');
@@ -162,8 +173,13 @@ export default function HistoryPage() {
   const fromEpoch = dateFrom ? localMidnightEpoch(String(dateFrom)) : null;
   // Half-open upper bound = next local midnight (DST-correct), not toEpoch + 86400.
   const toEpoch = dateTo ? nextLocalMidnightEpoch(String(dateTo)) : null;
-  if (fromEpoch != null) queryParams.set('from', String(fromEpoch));
-  if (toEpoch != null) queryParams.set('to', String(toEpoch));
+  if (hasWindow) {
+    queryParams.set('from', String(winFrom));
+    queryParams.set('to', String(winTo));
+  } else {
+    if (fromEpoch != null) queryParams.set('from', String(fromEpoch));
+    if (toEpoch != null) queryParams.set('to', String(toEpoch));
+  }
   if (icao) queryParams.set('icao', String(icao));
   if (callsign) queryParams.set('callsign', String(callsign));
   if (registration) queryParams.set('registration', String(registration));
@@ -201,6 +217,8 @@ export default function HistoryPage() {
     update({
       date_from: null,
       date_to: null,
+      from: null,
+      to: null,
       icao: null,
       callsign: null,
       registration: null,
@@ -248,7 +266,13 @@ export default function HistoryPage() {
   const dateToStr = String(dateTo);
   const activeChips = useMemo(() => {
     const out: { field: FieldKey; label: string; value: string }[] = [];
-    if (dateFromStr || dateToStr) {
+    if (hasWindow) {
+      out.push({
+        field: 'date',
+        label: 'Date',
+        value: `${fmtTs(winFrom)} – ${fmtTs(winTo)}`,
+      });
+    } else if (dateFromStr || dateToStr) {
       out.push({
         field: 'date',
         label: 'Date',
@@ -289,6 +313,10 @@ export default function HistoryPage() {
     }
     return out;
   }, [
+    hasWindow,
+    winFrom,
+    winTo,
+    fmtTs,
     dateFromStr,
     dateToStr,
     icao,
@@ -307,7 +335,7 @@ export default function HistoryPage() {
 
   const removeChip = (field: FieldKey) => {
     if (field === 'date') {
-      update({ date_from: null, date_to: null, offset: null });
+      update({ date_from: null, date_to: null, from: null, to: null, offset: null });
     } else {
       update({ [field]: null, offset: null });
     }
@@ -318,13 +346,23 @@ export default function HistoryPage() {
   // history entry (A13-010) rather than push one each; the batch helper pushes
   // by default, hence the explicit opt-in.
   const setFilter = (key: string, value: string) =>
-    update({ [key]: value || null, offset: null }, { replace: true });
+    update(
+      {
+        [key]: value || null,
+        // A date edit supersedes any exact epoch window carried in the URL.
+        ...(key === 'date_from' || key === 'date_to' ? { from: null, to: null } : {}),
+        offset: null,
+      },
+      { replace: true },
+    );
 
   const addFilter = (field: FieldKey, value: string | { from: string; to: string }) => {
     if (field === 'date' && typeof value === 'object') {
       update({
         date_from: value.from || null,
         date_to: value.to || null,
+        from: null,
+        to: null,
         offset: null,
       });
     } else if (typeof value === 'string') {

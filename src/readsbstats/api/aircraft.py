@@ -10,6 +10,38 @@ from . import _deps, _photos
 
 router = APIRouter()
 
+# Query-time anonymous bit for the single-hex identity lookup (never stored).
+_ANON_SQL_BASE = icao_ranges.anonymous_flag_sql("base.h", config.FLAG_ANONYMOUS)
+
+# A2611-16: one aircraft's identity follows the same precedence as the flight
+# list (_deps._ENRICH_REG / _ENRICH_TYPE / _FLAGS_EXPR_F): the latest flight row
+# carrying a value, then aircraft_db, then adsbx_overrides; flags OR-merge both
+# tables plus the query-time anonymous bit.
+_IDENTITY_SQL = f"""
+    SELECT
+        COALESCE(
+            (SELECT registration FROM flights
+              WHERE icao_hex = base.h AND registration IS NOT NULL
+              ORDER BY first_seen DESC LIMIT 1),
+            adb.registration, axo.registration)                 AS registration,
+        COALESCE(
+            (SELECT aircraft_type FROM flights
+              WHERE icao_hex = base.h AND aircraft_type IS NOT NULL
+              ORDER BY first_seen DESC LIMIT 1),
+            adb.type_code, axo.type_code)                       AS type_code,
+        COALESCE(adb.type_desc, axo.type_desc)                  AS type_desc,
+        (COALESCE(adb.flags, 0) | COALESCE(axo.flags, 0) | {_ANON_SQL_BASE}) AS flags
+    FROM (SELECT ? AS h) base
+    LEFT JOIN aircraft_db     adb ON adb.icao_hex = base.h
+    LEFT JOIN adsbx_overrides axo ON axo.icao_hex = base.h
+"""
+
+
+def _aircraft_identity(conn, icao: str) -> dict:
+    """registration / type_code / type_desc / flags for one ICAO hex."""
+    row = conn.execute(_IDENTITY_SQL, (icao,)).fetchone()
+    return dict(row) if row else {}
+
 
 @router.get("/api/aircraft/{icao_hex}/flights")
 def api_aircraft_flights(
@@ -56,11 +88,7 @@ def api_aircraft_flights(
         (icao, limit, offset),
     ).fetchall()
 
-    adb_row = conn.execute(
-        "SELECT registration, type_code, type_desc, flags FROM aircraft_db WHERE icao_hex = ?",
-        (icao,),
-    ).fetchone()
-    aircraft_info = {**(dict(adb_row) if adb_row else {}), **(dict(aggs_row) if aggs_row else {})}
+    aircraft_info = {**_aircraft_identity(conn, icao), **(dict(aggs_row) if aggs_row else {})}
     aircraft_info["country"] = icao_ranges.icao_to_country(icao)
 
     return {"total": total, "icao_hex": icao, "aircraft_info": aircraft_info,
@@ -87,13 +115,14 @@ def api_aircraft_flagged(
     conn = _deps.db()
 
     flag_expr = _deps._FLAGS_EXPR_F
+    _MIL, _INT, _ANON = config.FLAG_MILITARY, config.FLAG_INTERESTING, config.FLAG_ANONYMOUS
     if flags == "military":
-        flag_filter = f"({flag_expr} & 1) = 1"
+        flag_filter = f"({flag_expr} & {_MIL}) = {_MIL}"
     elif flags == "interesting":
-        flag_filter = f"({flag_expr} & 2) = 2 AND ({flag_expr} & 1) = 0"
+        flag_filter = f"({flag_expr} & {_INT}) = {_INT} AND ({flag_expr} & {_MIL}) = 0"
     elif flags == "anonymous":
         # Same precedence rule as the history filter — surface anon-only here.
-        flag_filter = f"({flag_expr} & 16) = 16 AND ({flag_expr} & 3) = 0"
+        flag_filter = f"({flag_expr} & {_ANON}) = {_ANON} AND ({flag_expr} & {_MIL | _INT}) = 0"
     else:
         # Default "all" tab: military | interesting | anonymous
         flag_filter = (
@@ -227,18 +256,9 @@ def api_aircraft_flagged(
             response_model_exclude_unset=True)
 async def api_aircraft_photo(icao_hex: str) -> dict | None:
     icao = _deps._parse_icao_path(icao_hex)
-    row = _deps.db().execute(
-        """
-        SELECT COALESCE(adb.type_code, axo.type_code) AS type_code,
-               COALESCE(adb.type_desc, axo.type_desc) AS type_desc
-        FROM (SELECT ? AS h) base
-        LEFT JOIN aircraft_db     adb ON adb.icao_hex = base.h
-        LEFT JOIN adsbx_overrides axo ON axo.icao_hex = base.h
-        """,
-        (icao,),
-    ).fetchone()
-    type_code = row["type_code"] if row else None
-    type_desc = row["type_desc"] if row else None
+    identity = _aircraft_identity(_deps.db(), icao)
+    type_code = identity.get("type_code")
+    type_desc = identity.get("type_desc")
     specific = await _photos._fetch_photo(icao)
     if specific:
         return _photos._annotate_photo(specific, is_type=False)

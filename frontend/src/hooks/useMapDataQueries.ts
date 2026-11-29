@@ -96,7 +96,7 @@ export function useMapDataQueries(playback: MapDataPlayback): MapDataQueries {
   const vdl2Available = useVdl2Available();
   // 24h is the safe default: fast, small result set, server-side cache TTL
   // 5 min. Larger windows (7d/30d/all) scan millions of positions and can
-  // cost > 384 MB peak on a Pi 4 — see CLAUDE.md "heatmap memory" note.
+  // cost > 384 MB peak on a Pi 4 (heatmap memory).
   const [mapWindow, setMapWindow] = useState<MapWindow>('24h');
 
   // In HIST mode with no date picked, don't fire a snapshot fetch — `at == null`

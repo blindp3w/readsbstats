@@ -6,8 +6,8 @@ and tiny migration via ``PRAGMA user_version`` so the two databases can never
 collide or drift. The core schema is never touched by this feature.
 
 Full-text search uses an FTS5 external-content table over the message body.
-FTS5 ships in standard Debian/Ubuntu SQLite, but the Pi runs 3.45 and the dev
-box 3.50 (see memory/project_sqlite_version_skew.md), so ``fts5_available()``
+FTS5 ships in standard Debian/Ubuntu SQLite, but the Pi's SQLite build (3.45)
+is older than a typical dev machine's and may lack FTS5, so ``fts5_available()``
 probes at schema-build time and the schema/API degrade to ``LIKE`` if absent.
 """
 from __future__ import annotations
@@ -78,9 +78,10 @@ CREATE INDEX IF NOT EXISTS idx_vdl2_icao     ON vdl2_messages(icao_hex, ts DESC)
 CREATE INDEX IF NOT EXISTS idx_vdl2_label_id ON vdl2_messages(label, id DESC);
 CREATE INDEX IF NOT EXISTS idx_vdl2_icao_id  ON vdl2_messages(icao_hex, id DESC);
 CREATE INDEX IF NOT EXISTS idx_vdl2_reg_id   ON vdl2_messages(registration COLLATE NOCASE, id DESC);
--- Map positions overlay (/api/vdl2/positions) runs five candidate queries; the
--- label (`IN`), ADS-C (`label = 'B6'`) and coarse lat/lon ones are index-served
--- (the `#M1BPOS` / `59,G` ones are time-bounded `body LIKE` scans), each ordered
+-- Map positions overlay (/api/vdl2/positions) runs six candidate queries; the
+-- label (`IN`), H1 (`label = 'H1'`), ADS-C (`label = 'B6'`) and coarse lat/lon
+-- ones are index-served (the `#M1BPOS` / `59,G` ones are time-bounded
+-- `body LIKE` scans), each ordered
 -- by (ts DESC, id DESC). These cover them; a single OR query would full-scan.
 CREATE INDEX IF NOT EXISTS idx_vdl2_label_ts_id ON vdl2_messages(label, ts DESC, id DESC);
 CREATE INDEX IF NOT EXISTS idx_vdl2_pos_ts_id   ON vdl2_messages(ts DESC, id DESC) WHERE lat IS NOT NULL AND lon IS NOT NULL;

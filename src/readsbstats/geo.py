@@ -50,14 +50,21 @@ def bearing_sql(lat_col: str, lon_col: str,
     """Return a SQL expression for the initial bearing in degrees (0=N).
 
     Audit-13 A13-076: shared with `haversine_sql`.
+
+    A2611-37: normalised with ``mod(x + 360.0, 360.0)``, not ``%``. SQLite's
+    ``%`` casts both operands to INTEGER, which floored the bearing; ``mod()``
+    keeps the fraction and matches :func:`bearing`. The inner expression
+    appears once, so the placeholder count/order of the ``ref_*`` params is
+    unchanged (``backfill_bearing`` binds them positionally). ``mod()`` needs
+    SQLite math functions (>= 3.35), same as ``degrees``/``atan2``/``radians``.
     """
     return (
-        f"((degrees(atan2("
+        f"(mod(degrees(atan2("
         f"  sin(radians({lon_col} - {ref_lon_param})) * cos(radians({lat_col})),"
         f"  cos(radians({ref_lat_param})) * sin(radians({lat_col}))"
         f"  - sin(radians({ref_lat_param})) * cos(radians({lat_col}))"
         f"    * cos(radians({lon_col} - {ref_lon_param}))"
-        f")) + 360) % 360)"
+        f")) + 360.0, 360.0))"
     )
 
 

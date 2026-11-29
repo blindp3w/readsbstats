@@ -1,5 +1,7 @@
 """Tests for geo.py helpers."""
 
+import sqlite3
+
 import pytest
 
 from readsbstats import geo
@@ -170,3 +172,52 @@ class TestBearing:
             assert measured == pytest.approx(expected, abs=1.0), (
                 f"bearing={expected} → measured={measured}"
             )
+
+
+class TestBearingSql:
+    """A2611-37: bearing_sql must keep the fraction (SQLite ``%`` is integer)."""
+
+    REC_LAT = 52.24199
+    REC_LON = 21.02872
+    # All four quadrants; (52.3, 23.0) gives a fractional bearing ~89.6 deg.
+    POINTS = [(53.5, 22.0), (51.0, 23.5), (50.0, 18.0), (54.0, 19.0),
+              (52.3, 23.0), (52.24199, 21.5)]
+
+    @staticmethod
+    def _conn():
+        c = sqlite3.connect(":memory:")
+        return c
+
+    def test_named_params_match_python_bearing(self):
+        c = self._conn()
+        expr = geo.bearing_sql(":lat", ":lon")
+        for lat, lon in self.POINTS:
+            got = c.execute(
+                f"SELECT {expr}",
+                {"lat": lat, "lon": lon, "rlat": self.REC_LAT, "rlon": self.REC_LON},
+            ).fetchone()[0]
+            want = geo.bearing(self.REC_LAT, self.REC_LON, lat, lon)
+            assert 0.0 <= got < 360.0
+            assert abs(got - want) < 1e-9, (lat, lon, got, want)
+
+    def test_fractional_bearing_is_not_floored(self):
+        c = self._conn()
+        expr = geo.bearing_sql(":lat", ":lon")
+        got = c.execute(
+            f"SELECT {expr}",
+            {"lat": 52.3, "lon": 23.0, "rlat": self.REC_LAT, "rlon": self.REC_LON},
+        ).fetchone()[0]
+        assert got != int(got)
+
+    def test_positional_params_order_unchanged(self):
+        # backfill_bearing binds [rlon, rlat, rlat, rlon] positionally.
+        c = self._conn()
+        for lat, lon in self.POINTS:
+            expr = geo.bearing_sql(str(lat), str(lon), "?", "?")
+            assert expr.count("?") == 4
+            got = c.execute(
+                f"SELECT {expr}",
+                [self.REC_LON, self.REC_LAT, self.REC_LAT, self.REC_LON],
+            ).fetchone()[0]
+            want = geo.bearing(self.REC_LAT, self.REC_LON, lat, lon)
+            assert abs(got - want) < 1e-9, (lat, lon, got, want)

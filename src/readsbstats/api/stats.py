@@ -117,14 +117,15 @@ class _StatsCtx(NamedTuple):
 def _stats_flags(conn, ctx: _StatsCtx) -> dict:
     """Military / interesting / anonymous flight counts (one JOIN pass,
     OR-merging tar1090-db + ADSBx flags)."""
+    mil, intr, anon = config.FLAG_MILITARY, config.FLAG_INTERESTING, config.FLAG_ANONYMOUS
     row = conn.execute(
         f"""
         SELECT
-            SUM(CASE WHEN ({_deps._FLAGS_EXPR_F} & 1) = 1 THEN 1 ELSE 0 END) AS military,
-            SUM(CASE WHEN ({_deps._FLAGS_EXPR_F} & 2) = 2
-                      AND ({_deps._FLAGS_EXPR_F} & 1) = 0 THEN 1 ELSE 0 END) AS interesting,
-            SUM(CASE WHEN ({_deps._FLAGS_EXPR_F} & 16) = 16
-                      AND ({_deps._FLAGS_EXPR_F} & 3)  = 0 THEN 1 ELSE 0 END) AS anonymous
+            SUM(CASE WHEN ({_deps._FLAGS_EXPR_F} & {mil}) = {mil} THEN 1 ELSE 0 END) AS military,
+            SUM(CASE WHEN ({_deps._FLAGS_EXPR_F} & {intr}) = {intr}
+                      AND ({_deps._FLAGS_EXPR_F} & {mil}) = 0 THEN 1 ELSE 0 END) AS interesting,
+            SUM(CASE WHEN ({_deps._FLAGS_EXPR_F} & {anon}) = {anon}
+                      AND ({_deps._FLAGS_EXPR_F} & {mil | intr})  = 0 THEN 1 ELSE 0 END) AS anonymous
         FROM flights f
         LEFT JOIN aircraft_db     adb ON adb.icao_hex = f.icao_hex
         LEFT JOIN adsbx_overrides axo ON axo.icao_hex = f.icao_hex
@@ -254,7 +255,8 @@ def _stats_daily_unique(conn, ctx: _StatsCtx) -> list[dict]:
             """
             SELECT date(first_seen, 'unixepoch', 'localtime') AS day,
                    COUNT(DISTINCT icao_hex) AS unique_aircraft,
-                   COUNT(*) AS flights
+                   COUNT(*) AS flights,
+                   SUM(total_positions) AS positions
             FROM flights
             WHERE first_seen > ?
             GROUP BY day
@@ -272,7 +274,8 @@ def _stats_daily_unique(conn, ctx: _StatsCtx) -> list[dict]:
             f"""
             SELECT date(first_seen, 'unixepoch', 'localtime') AS day,
                    COUNT(DISTINCT icao_hex) AS unique_aircraft,
-                   COUNT(*) AS flights
+                   COUNT(*) AS flights,
+                   SUM(total_positions) AS positions
             FROM flights
             {ctx.fw}
             GROUP BY day
@@ -663,7 +666,8 @@ def api_stats_records() -> dict:
     # Audit-13 A13-050: parameterise MAX_GS_* numerics (previously f-stringed).
     fastest  = _top1(
         "max_gs",
-        "AND f.max_gs <= CASE WHEN (COALESCE(adb.flags, 0) | COALESCE(axo.flags, 0)) & 1 != 0"
+        "AND f.max_gs <= CASE WHEN (COALESCE(adb.flags, 0) | COALESCE(axo.flags, 0)) "
+        f"& {config.FLAG_MILITARY} != 0"
         " THEN ? ELSE ? END",
         (config.MAX_GS_MILITARY_KTS, config.MAX_GS_CIVIL_KTS),
     )

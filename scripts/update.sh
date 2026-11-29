@@ -211,9 +211,10 @@ if [[ "$MODE" == "code" || "$MODE" == "full" ]]; then
 fi
 
 # ---- Update aircraft/airline database (db + full mode) ----------------------
-# Stop the collector first — db_updater does a full DELETE + 620k-row re-insert
-# of aircraft_db inside a single transaction.  Running that concurrently with the
-# collector (which writes positions every 5 s) causes "database is locked" errors.
+# Stop the collector first — db_updater builds a ~620k-row aircraft_db staging
+# table and swaps it in inside a single write transaction, then backfills
+# flights.  Running that concurrently with the collector (which writes
+# positions every 5 s) causes "database is locked" errors.
 # The web server can stay up: it only reads and WAL mode allows concurrent reads.
 if [[ "$MODE" == "db" || "$MODE" == "full" ]]; then
   echo "==> Stopping collector for database update"

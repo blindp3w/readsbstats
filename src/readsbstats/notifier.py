@@ -597,13 +597,13 @@ def send_daily_summary(conn: sqlite3.Connection) -> None:
         f"""
         SELECT COUNT(*)                                                              AS flights,
                COUNT(DISTINCT f.icao_hex)                                            AS aircraft,
-               SUM(CASE WHEN ({merged_flags}) & 1 != 0
+               SUM(CASE WHEN ({merged_flags}) & {config.FLAG_MILITARY} != 0
                         THEN 1 ELSE 0 END)                                          AS military,
-               SUM(CASE WHEN ({merged_flags}) & 2 != 0
-                         AND ({merged_flags}) & 1 = 0
+               SUM(CASE WHEN ({merged_flags}) & {config.FLAG_INTERESTING} != 0
+                         AND ({merged_flags}) & {config.FLAG_MILITARY} = 0
                         THEN 1 ELSE 0 END)                                          AS interesting,
                SUM(CASE WHEN ({merged_flags}) & {config.FLAG_ANONYMOUS} != 0
-                         AND ({merged_flags}) & 3 = 0
+                         AND ({merged_flags}) & {config.FLAG_MILITARY | config.FLAG_INTERESTING} = 0
                         THEN 1 ELSE 0 END)                                          AS anonymous,
                SUM(CASE WHEN f.squawk IN ('7500','7600','7700') THEN 1 ELSE 0 END)  AS squawks
         FROM flights f

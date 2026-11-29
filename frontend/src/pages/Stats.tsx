@@ -85,7 +85,7 @@ export default function StatsPage() {
   // "Data flow" for the window→source mapping.
   const flightsSeries = pickFlightsSeries(range.value, stats);
   const uniqueSeries = pickUniqueSeries(range.value, stats);
-  const positionsSeries = stats?.hourly_distribution?.map((h) => h.count) ?? [];
+  const positionsSeries = pickPositionsSeries(range.value, stats);
 
   const flightsDelta = pickFlightsDelta(range.value, stats);
 
@@ -176,6 +176,7 @@ export default function StatsPage() {
               anonymous: stats.anonymous_flights,
               squawks: stats.squawk_counts ?? {},
             }}
+            window={{ from: range.from, to: range.to }}
           />
         ) : null}
       </section>
@@ -330,8 +331,16 @@ function EmptyChartNote() {
 
 function pickFlightsSeries(range: RangeValue, stats: StatsResponse | undefined): number[] {
   if (!stats) return [];
-  if (range === '24h') return stats.hourly_distribution?.map((h) => h.count) ?? [];
+  // hourly_distribution is flights per hour-of-day (0→23), not chronological:
+  // no honest 24h series exists, so hide the sparkline (as for unique aircraft).
+  if (range === '24h') return [];
   return stats.daily_unique_aircraft?.map((d) => d.flights) ?? [];
+}
+
+function pickPositionsSeries(range: RangeValue, stats: StatsResponse | undefined): number[] {
+  if (!stats) return [];
+  if (range === '24h') return []; // No per-hour position-fix series available.
+  return stats.daily_unique_aircraft?.map((d) => d.positions ?? 0) ?? [];
 }
 
 function pickUniqueSeries(range: RangeValue, stats: StatsResponse | undefined): number[] {

@@ -11,9 +11,10 @@ patterns when accepting values from external feeds (readsb's
 This module centralises the two non-trivial ones:
 
 * :func:`clean_short_text` — bounded-string coercion: returns ``None`` for
-  any non-string, empty-after-strip, or oversized value; otherwise the
-  stripped value, with C0/C1 control characters removed, truncated to
-  ``limit`` characters.
+  any non-string or empty-after-cleaning value; otherwise the value with
+  C0/C1 control characters removed, stripped, truncated to ``limit``
+  characters (an oversized value is truncated, not rejected) and
+  right-stripped again.
 * :func:`coerce_metric_scalar` — numeric coercion safe for SQLite binding:
   returns ``None`` for ``bool``, ``None``, dict/list/other containers,
   non-finite floats, or ints outside SQLite's signed 64-bit range.
@@ -42,25 +43,27 @@ _CONTROL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]")
 
 
 def clean_short_text(value: object, limit: int) -> str | None:
-    r"""Return *value* as a stripped, length-capped string, or ``None`` for
+    r"""Return *value* as a cleaned, length-capped string, or ``None`` for
     any non-string / empty / unusable input.
 
     A non-string value (dict, list, int, ``None``) becomes ``None`` so a
     malformed feed field never reaches a SQLite TEXT binding as a non-str
     type (which would raise and roll back the surrounding write).
 
-    Embedded C0/C1 control characters (NUL, ESC, DEL, …) are removed after
-    stripping so they never reach the DB/UI/logs (SEC-2). ``\t``/``\n``/``\r``
-    are preserved — this also normalises multi-line VDL2/ACARS bodies. If
-    removing control characters empties the string, the result is ``None``.
+    Order matters (A2611-43): C0/C1 control characters (NUL, ESC, DEL, …) are
+    removed FIRST so they never reach the DB/UI/logs (SEC-2) and cannot shield
+    whitespace from the strip (``"D-AIBF \x00"`` -> ``"D-AIBF"``); then the
+    value is stripped; an empty result is ``None``; then it is truncated to
+    *limit* and right-stripped so a cut never ends on a space. An oversized
+    value is truncated, not rejected. ``\t``/``\n``/``\r`` are preserved
+    inside the text — this also normalises multi-line VDL2/ACARS bodies.
     """
     if not isinstance(value, str):
         return None
-    value = value.strip()
-    value = _CONTROL_RE.sub("", value)
+    value = _CONTROL_RE.sub("", value).strip()
     if not value:
         return None
-    return value[:limit]
+    return value[:limit].rstrip()
 
 
 def coerce_metric_scalar(value: object) -> int | float | None:
