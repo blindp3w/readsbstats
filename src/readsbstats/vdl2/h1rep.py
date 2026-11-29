@@ -56,11 +56,12 @@ def fix_epoch(recv_ts: float, hh: int, mm: int, ss: int = 0, day: int | None = N
     """Resolve an embedded UTC time against the row's receive time ``recv_ts``.
 
     * ``day is None`` (``HHMM[SS]`` only): the latest such time not later than
-      ``recv_ts + 600`` s — i.e. today, or yesterday when today's would be in the future
-      (midnight rollover: ``2359`` received at ``00:03`` is yesterday 23:59).
-    * ``day`` given (``DDHHMM``): that day in the receive month, or in the previous month
-      when it would be more than 2 days in the future (month/year rollover; a day that does
-      not exist in the receive month, e.g. the 31st, also falls back to the previous one).
+      ``recv_ts + 600`` s — i.e. tomorrow (a fix just past midnight, aircraft clock ahead),
+      today, or yesterday (midnight rollover: ``2359`` received at ``00:03`` is yesterday
+      23:59; ``0003`` received at ``23:58`` is tomorrow 00:03).
+    * ``day`` given (``DDHHMM``): that day in the next, the receive or the previous month —
+      the latest one not more than 2 days in the future (month/year rollover; a day that does
+      not exist in a month, e.g. the 31st, is skipped).
 
     Returns ``None`` for an invalid hour/minute/second/day or an unusable ``recv_ts``."""
     if not (0 <= hh <= 23 and 0 <= mm <= 59 and 0 <= ss <= 59):
@@ -68,16 +69,20 @@ def fix_epoch(recv_ts: float, hh: int, mm: int, ss: int = 0, day: int | None = N
     try:
         base = dt.datetime.fromtimestamp(recv_ts, _UTC)
         if day is None:
-            cand = base.replace(hour=hh, minute=mm, second=ss, microsecond=0)
-            if cand.timestamp() > recv_ts + _FUTURE_SLACK_SEC:
+            cand = base.replace(hour=hh, minute=mm, second=ss, microsecond=0) + dt.timedelta(days=1)
+            for _ in range(3):   # tomorrow, today, yesterday
+                if cand.timestamp() <= recv_ts + _FUTURE_SLACK_SEC:
+                    return int(cand.timestamp())
                 cand -= dt.timedelta(days=1)
             return int(cand.timestamp())
     except (OverflowError, OSError, ValueError, TypeError):
         return None
     if not 1 <= day <= 31:
         return None
-    y, m = base.year, base.month
-    for _ in range(2):
+    y, m = base.year, base.month + 1   # newest first: next month, this month, previous month
+    if m == 13:
+        y, m = y + 1, 1
+    for _ in range(3):
         try:
             cand = dt.datetime(y, m, day, hh, mm, ss, tzinfo=_UTC)
         except ValueError:

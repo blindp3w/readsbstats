@@ -287,6 +287,11 @@ class TestLabel83:
         assert abs(rec["lat"] + (33 + 45 / 60)) < 1e-4
         assert abs(rec["lon"] + (70 + 12.6 / 60)) < 1e-4
 
+    def test_pr_just_past_midnight_rolls_forward(self):
+        # DD=01 HH:MM:SS=00:03:00 received 23:58 on the last day of the month: the next day
+        rec = positions.parse_label83("001PR01000300N5207.4E02041.4430426", _utc(2026, 11, 30, 23, 58))
+        assert rec["ts"] == _utc(2026, 12, 1, 0, 3)
+
     def test_pr_bad_time_none(self):
         assert positions.parse_label83("001PR21252746N5207.4E02041.4430426", _utc(2026, 11, 21, 16)) is None
 
@@ -353,3 +358,6 @@ class TestLabel80:
 
     def test_minutes_over_599_rejected(self):
         assert positions.parse_label80(L80.replace("N52141", "N52601")) is None
+
+    def test_negative_alt_keeps_sign(self):
+        assert positions.parse_label80(L80.replace("+05475", "-00150"))["alt"] == -150

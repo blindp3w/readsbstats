@@ -110,6 +110,38 @@ class TestFixEpoch:
         recv = utc(2026, 11, 23, 10)
         assert h1rep.fix_epoch(recv, 12, 0, day=24) == utc(2026, 11, 24, 12)
 
+    # --- A2611-33: roll forward across midnight / month end ----------------------------
+    def test_hhmm_just_past_midnight_rolls_forward(self):
+        recv = utc(2026, 11, 23, 23, 58)
+        assert h1rep.fix_epoch(recv, 0, 3) == utc(2026, 11, 24, 0, 3)
+
+    def test_hhmm_forward_slack_is_600s(self):
+        recv = utc(2026, 11, 23, 23, 50)
+        assert h1rep.fix_epoch(recv, 0, 5) == utc(2026, 11, 23, 0, 5)    # +15 min: too far ahead
+        assert h1rep.fix_epoch(recv, 0, 0) == utc(2026, 11, 24, 0, 0)    # +10 min: exactly the slack
+        assert h1rep.fix_epoch(recv, 0, 1) == utc(2026, 11, 23, 0, 1)    # +11 min: just past it
+
+    def test_day_month_end_rolls_forward_to_next_month(self):
+        recv = utc(2026, 11, 30, 23, 58)
+        assert h1rep.fix_epoch(recv, 0, 3, day=1) == utc(2026, 12, 1, 0, 3)
+
+    def test_day_year_end_rolls_forward_to_next_year(self):
+        recv = utc(2026, 12, 31, 23, 58)
+        assert h1rep.fix_epoch(recv, 0, 3, day=1) == utc(2027, 1, 1, 0, 3)
+
+    def test_day_nearer_reading_wins_over_far_past(self):
+        # recv Nov 30 10:00: day 2 is Dec 2 (+23 h), not Nov 2 (28 days back)
+        recv = utc(2026, 11, 30, 10)
+        assert h1rep.fix_epoch(recv, 9, 0, day=2) == utc(2026, 12, 2, 9)
+
+    def test_day_next_month_beyond_slack_not_used(self):
+        recv = utc(2026, 11, 30, 10)
+        assert h1rep.fix_epoch(recv, 9, 0, day=5) == utc(2026, 11, 5, 9)   # Dec 5 is 5 days ahead
+
+    def test_day_forward_skips_nonexistent_day_in_next_month(self):
+        recv = utc(2027, 1, 31, 23, 58)   # next month = Feb: no 31st; this month wins
+        assert h1rep.fix_epoch(recv, 0, 1, day=31) == utc(2027, 1, 31, 0, 1)
+
 
 class TestAbsCsv:
     def test_three_fixes_with_embedded_time_temp_wind(self):
@@ -161,6 +193,20 @@ class TestAbsCsv:
         (f,) = h1rep.parse_positions("DF", body, recv)
         assert f["ts"] == utc(2026, 11, 30, 23, 58)
 
+    def test_month_end_rolls_forward_for_day(self):
+        recv = utc(2026, 11, 30, 23, 58)
+        body = "ABS023BA_S      ,B7378MAX ,261123,LO513 ,EPWA,LUKK,0293,X\r\n" \
+               "N5211.0,E02052.4,010003,02421,-03.5,301,029,CL,00000,0,"
+        (f,) = h1rep.parse_positions("DF", body, recv)
+        assert f["ts"] == utc(2026, 12, 1, 0, 3)
+
+    # --- A2611-61(d): parser guards ----------------------------------------------------
+    def test_csv_minutes_60_or_more_dropped(self):
+        lat60 = CSV_BODY.replace("N5211.0", "N5260.5", 1)
+        assert len(h1rep.parse_positions("DF", lat60, CSV_RECV)) == 2
+        lon60 = CSV_BODY.replace("E02052.4", "E02060.5", 1)
+        assert len(h1rep.parse_positions("DF", lon60, CSV_RECV)) == 2
+
 
 class TestAbsFixedWidth:
     def test_three_fixes_truncated_tail_ignored(self):
@@ -203,6 +249,18 @@ class TestAbsFixedWidth:
 
     def test_bad_time_dropped(self):
         body = "ABS011DA_S       EPWALEMD4\r\n 52188  207841063004137-06-270019X1XIH"
+        assert h1rep.parse_positions("DF", body, FIXED_RECV) == []
+
+    def test_midnight_rolls_forward(self):
+        recv = utc(2026, 11, 23, 23, 58)
+        body = "ABS011DA_S       EPWALEMD4\r\n 52188  207840003004137-06-270019X1XIH"
+        (f,) = h1rep.parse_positions("DF", body, recv)
+        assert f["ts"] == utc(2026, 11, 24, 0, 3)
+
+    def test_alt_out_of_range_dropped(self):
+        body = FIXED_BODY.replace("004137", "099999", 1)
+        assert len(h1rep.parse_positions("DF", body, FIXED_RECV)) == 2
+        body = "ABS011DA_S       EPWALEMD4\r\n 52188  207841003099999-06-270019X1XIH"
         assert h1rep.parse_positions("DF", body, FIXED_RECV) == []
 
 
@@ -284,6 +342,12 @@ class TestPos:
     def test_invalid_time_dropped(self):
         body = "(POS-KLM75C  -5222N02005E/256100 F180\r\nRMK/FUEL   5.4 M0.59)"
         assert h1rep.parse_positions("DF", body, POS_RECV) == []
+
+    def test_minutes_60_or_more_dropped(self):
+        lat60 = "(POS-KLM75C  -5260N02005E/104548 F180\r\nRMK/FUEL   5.4 M0.59)"
+        assert h1rep.parse_positions("DF", lat60, POS_RECV) == []
+        lon60 = "(POS-KLM75C  -5222N02060E/104548 F180\r\nRMK/FUEL   5.4 M0.59)"
+        assert h1rep.parse_positions("DF", lon60, POS_RECV) == []
 
     def test_wrong_sublabel(self):
         assert h1rep.parse_positions("CF", POS_BODY, POS_RECV) == []
