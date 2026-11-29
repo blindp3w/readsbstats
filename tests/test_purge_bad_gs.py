@@ -258,12 +258,16 @@ class TestScanCrossValidation:
         assert fid in bad
         assert bad[fid] == [pid2]
 
-    def test_null_gs_position_updates_prev_reference(self):
-        """Null-gs position becomes prev; next position's cross-val uses it."""
+    def test_null_gs_position_is_not_used_as_prev_reference(self):
+        """A null-gs position is excluded from the scan, so it never becomes
+        the prev reference: the next position is cross-validated against the
+        last position that has a gs."""
         fid = insert_flight(self.conn, icao="aabbcc", max_gs=450)
-        # p1: gs=None → sets prev to (52.0, 21.0) at ts=1000
-        insert_pos(self.conn, fid, 1000, 52.0, 21.0, gs=None)
-        # p2: ~7.5nm from p1 in 60s → implied ~450 kts, gs=450 → deviation ~0 → OK
+        insert_pos(self.conn, fid, 1000, 52.0, 21.0, gs=450)
+        # p1: gs=None and far off. If it were the reference, p2's implied
+        # speed would be ~6300 kt and p2 would be flagged.
+        insert_pos(self.conn, fid, 1030, 53.0, 21.0, gs=None)
+        # p2: 7.5 nm from p0 in 60 s -> implied ~450 kt, gs=450 -> deviation ~0.
         insert_pos(self.conn, fid, 1060, 52.125, 21.0, gs=450)
 
         bad = scan_flights(self.conn, CIVIL_LIMIT, MILITARY_LIMIT, DEVIATION)
