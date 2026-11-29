@@ -661,6 +661,9 @@ def resolve_photo(
                 log.debug("wikipedia type-photo lookup failed for %s (%r): %s",
                           type_code, probe_desc, exc)
                 wiki = None
+                # A2611-13: a raised error (429/5xx/timeout) is not a confirmed
+                # miss — don't cache a negative type row for PHOTO_CACHE_DAYS.
+                chain_errored = True
             if wiki:
                 log.debug("wikipedia type-photo hit for %s (%r) -> %s",
                           type_code, probe_desc, wiki.link_url or wiki.thumbnail_url)

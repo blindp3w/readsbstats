@@ -3224,8 +3224,8 @@ class TestApiFlightPhoto:
         expired_ts = int(time.time()) - (config.PHOTO_CACHE_DAYS * 86400 + 86400)
         db_conn.execute(
             "INSERT INTO photos VALUES (?,?,?,?,?,?)",
-            ("aabbcc", "https://kept.example/t.jpg",
-             "https://kept.example/l.jpg", "https://kept.example/p",
+            ("aabbcc", "https://airport-data.com/t.jpg",
+             "https://airport-data.com/l.jpg", "https://airport-data.com/p",
              "Charlie", expired_ts),
         )
         db_conn.commit()
@@ -3237,7 +3237,38 @@ class TestApiFlightPhoto:
         row = db_conn.execute(
             "SELECT thumbnail_url FROM photos WHERE icao_hex = 'aabbcc'"
         ).fetchone()
-        assert row["thumbnail_url"] == "https://kept.example/t.jpg"
+        assert row["thumbnail_url"] == "https://airport-data.com/t.jpg"
+        # A2611-12: ...and the response serves that stale photo instead of null.
+        body = r.json()
+        assert body is not None
+        assert body["thumbnail_url"] == "https://airport-data.com/t.jpg"
+        assert body["photographer"] == "Charlie"
+        # The grace window is not extended: fetched_at is NOT bumped.
+        assert db_conn.execute(
+            "SELECT fetched_at FROM photos WHERE icao_hex = 'aabbcc'"
+        ).fetchone()["fetched_at"] == expired_ts
+
+    def test_miss_after_grace_writes_negative_row(self, client, db_conn, monkeypatch):
+        # A2611-12: beyond TTL + 7-day grace a clean miss replaces the stale
+        # positive row with a negative-cache row and the API returns null.
+        fid = insert_flight(db_conn, icao="aabbcc")
+        old_ts = int(time.time()) - (config.PHOTO_CACHE_DAYS * 86400 + 8 * 86400)
+        db_conn.execute(
+            "INSERT INTO photos VALUES (?,?,?,?,?,?)",
+            ("aabbcc", "https://airport-data.com/t.jpg",
+             "https://airport-data.com/l.jpg", "https://airport-data.com/p",
+             "Charlie", old_ts),
+        )
+        db_conn.commit()
+        monkeypatch.setattr(photo_sources, "fetch_photo", lambda icao: None)
+        r = client.get(f"/api/flights/{fid}/photo")
+        assert r.status_code == 200
+        assert r.json() is None
+        row = db_conn.execute(
+            "SELECT thumbnail_url, fetched_at FROM photos WHERE icao_hex = 'aabbcc'"
+        ).fetchone()
+        assert row["thumbnail_url"] is None
+        assert row["fetched_at"] > old_ts
 
 
 class TestPhotoFallback:
