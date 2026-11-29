@@ -3264,7 +3264,7 @@ class TestPollEdgeCases:
         from readsbstats.collector import _poll
         self._write_json([{"hex": "aabbcc", "lat": 52.0, "lon": 21.0, "seen_pos": 0}])
         _poll(self.conn)
-        collector._notifications_thread.join(timeout=1)
+        collector._drain_notifications(timeout=2.0)
         assert len(mil_calls) == 1
 
     def test_military_second_sighting_no_repeat_notification(self, monkeypatch):
@@ -3286,7 +3286,7 @@ class TestPollEdgeCases:
         # First flight
         self._write_json([{"hex": "aabbcc", "lat": 52.0, "lon": 21.0, "seen_pos": 0}], now)
         _poll(self.conn)
-        collector._notifications_thread.join(timeout=1)
+        collector._drain_notifications(timeout=2.0)
         fid = _active["aabbcc"]["flight_id"]
         self.conn.execute("UPDATE flights SET total_positions=5 WHERE id=?", (fid,))
         self.conn.commit()
@@ -3299,7 +3299,7 @@ class TestPollEdgeCases:
         _poll(self.conn)
         # Second flight for already-notified ICAO → no new thread, join existing (already done)
         if collector._notifications_thread and collector._notifications_thread.is_alive():
-            collector._notifications_thread.join(timeout=1)
+            collector._drain_notifications(timeout=2.0)
         assert len(mil_calls) == 1  # still only one notification
 
     def test_interesting_first_sighting_queues_notification(self, monkeypatch):
@@ -3317,7 +3317,7 @@ class TestPollEdgeCases:
         from readsbstats.collector import _poll
         self._write_json([{"hex": "aabbcc", "lat": 52.0, "lon": 21.0, "seen_pos": 0}])
         _poll(self.conn)
-        collector._notifications_thread.join(timeout=1)
+        collector._drain_notifications(timeout=2.0)
         assert len(int_calls) == 1
 
     def test_out_of_order_position_is_dropped(self):
@@ -3392,7 +3392,7 @@ class TestPollEdgeCases:
         from readsbstats.collector import _poll
         self._write_json([{"hex": "aabbcc", "lat": 52.0, "lon": 21.0, "seen_pos": 0}])
         _poll(self.conn)
-        collector._notifications_thread.join(timeout=1)
+        collector._drain_notifications(timeout=2.0)
 
         assert len(notify_threads) == 1
         assert notify_threads[0] is not _threading.main_thread()
@@ -4681,7 +4681,7 @@ class TestWatchlistAlerts:
         from readsbstats.collector import _poll
         _poll(self.conn)
         if collector._notifications_thread:
-            collector._notifications_thread.join(timeout=1)
+            collector._drain_notifications(timeout=2.0)
 
     def test_icao_match_fires_alert(self):
         self._add_watchlist("icao", "aabbcc")
