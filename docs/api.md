@@ -17,7 +17,7 @@ The web server exposes a JSON API at `http://YOUR_PI_IP/stats/api/`.
 
 | Method | Path | Description |
 |---|---|---|
-| GET | `/api/aircraft/{icao}/flights` | All flights by ICAO hex. Same `sort_by` keys as `/api/flights` (default `first_seen`) and `sort_dir`; paginate with `limit` (default `RSBS_PAGE_SIZE`, max `RSBS_MAX_PAGE_SIZE`) and `offset` (≤ 500000). |
+| GET | `/api/aircraft/{icao}/flights` | All flights by ICAO hex. Same `sort_by` keys as `/api/flights` (default `first_seen`) and `sort_dir`; paginate with `limit` (default `RSBS_PAGE_SIZE`, max `RSBS_MAX_PAGE_SIZE`) and `offset` (≤ 500000). The response includes `aircraft_info` (registration, type_code, type_desc and flags, merged as in the flight list: latest flight row, then aircraft_db, then adsbx_overrides; flags include the query-time anonymous bit), plus aggregates and country. |
 | GET | `/api/aircraft/{icao}/photo` | Aircraft photo — same 6-step ladder; `is_type_photo: true` when serving a type-level fallback |
 | GET | `/api/aircraft/flagged` | Flagged aircraft (military / interesting / anonymous). `flags=military\|interesting\|anonymous` to filter one kind. Sort with `sort_by` (`last_seen` (default), `first_seen`, `flight_count`, `registration`, `aircraft_type`) and `sort_dir` (`asc`, otherwise `desc`); paginate with `limit` (default `RSBS_PAGE_SIZE`, max `RSBS_MAX_PAGE_SIZE`) and `offset` (≤ 500000). Cached 60 s. |
 
@@ -25,7 +25,7 @@ The web server exposes a JSON API at `http://YOUR_PI_IP/stats/api/`.
 
 | Method | Path | Description |
 |---|---|---|
-| GET | `/api/stats` | Aggregate stats: summaries, hourly/daily breakdowns (the hourly, weekday-heatmap and daily-unique buckets are in receiver local time), top routes/airports/types/airlines, furthest aircraft. Optional `from`/`to` (Unix epoch, half-open `[from, to)`) restrict it to a window; with neither it is the all-time payload. Cached 2 h (the all-time payload is prewarmed; each distinct `from`/`to` window is cached under its own key). |
+| GET | `/api/stats` | Aggregate stats: summaries, hourly/daily breakdowns (the hourly, weekday-heatmap and daily-unique buckets are in receiver local time), top routes/airports/types/airlines, furthest aircraft. Optional `from`/`to` (Unix epoch, half-open `[from, to)`) restrict it to a window; with neither it is the all-time payload. `daily_unique_aircraft` rows are `{day, unique_aircraft, flights, positions}`. Cached 2 h (the all-time payload is prewarmed; each distinct `from`/`to` window is cached under its own key). |
 | GET | `/api/stats/records` | All-time personal records: furthest, fastest, highest, longest |
 | GET | `/api/stats/polar` | Max detection range per azimuth bucket (default 10°, 36 buckets) |
 | GET | `/api/dates` | Per-day flight counts (receiver local time) for the most recent 365 days with flights, newest first. Cached 600 s. |
@@ -98,7 +98,7 @@ All paths below are handled by the React SPA at the catch-all; FastAPI API route
 | External URL | Page |
 |---|---|
 | `/stats/` | Statistics |
-| `/stats/history` | Flight history with filters |
+| `/stats/history` | Flight history with filters. Accepts the flight filters as URL params, including `from`/`to` (Unix epoch seconds, exact half-open window; they take priority over `date_from`/`date_to`) |
 | `/stats/flight/{id}` | Flight detail |
 | `/stats/aircraft/{icao}` | Per-aircraft history + Watch toggle |
 | `/stats/gallery` | Flagged aircraft gallery |

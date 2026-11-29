@@ -5,6 +5,55 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 2.35.1 — 2026-11-29
+
+A fix release: aircraft page identity, Stats sparklines and links, backfill and
+text-cleaning fixes, and an SSRF hardening. No schema or config changes.
+
+### Fixed
+
+- **Aircraft page shows the same registration, type and badges as the flight
+  list.** The header and badges read only the aircraft database, so anonymous
+  aircraft had no ANON badge, military aircraft known only from airplanes.live
+  had no MIL badge, and the hex was shown instead of the registration. They now
+  take registration and type from the latest flight row, then the aircraft
+  database, then airplanes.live overrides; the aircraft photo falls back to the
+  same type. The MCP `aircraft` tool output follows, since it reads the same
+  field.
+- **Position fixes sparkline shows fixes per day.** It plotted flights per hour
+  of day. In the 24h window the Flights and Position fixes cards no longer show
+  a sparkline, because hour-of-day data is not chronological (Unique aircraft
+  already worked this way).
+- **Stats flag pills open History with the same window.** The Military,
+  Interesting, Anonymous and emergency-squawk pills counted the selected window
+  but opened all-time History, so the totals did not match. They now open
+  History with the exact same window. History accepts `from`/`to` (Unix epoch
+  seconds) URL params, cleared by any date edit or Clear all.
+- **Backfilled bearings are no longer rounded down.** The SQL bearing cast to
+  an integer, so backfilled `max_distance_bearing` values were floored to whole
+  degrees. It now keeps the fraction and matches the live bearing. Stored
+  backfilled bearings are not repaired; heatmap, coverage and polar bins are
+  unchanged.
+- **Startup enrichment backfill stops rewriting the same flights.** Flights
+  that aircraft_db has no registration or type for were rewritten on every
+  collector start.
+- **Feed text cleaning drops control characters before trimming.** A value such
+  as `"D-AIBF \x00"` no longer keeps a trailing space, and truncated values no
+  longer end in one.
+
+### Security
+
+- **SSRF guard rejects more IPv6 forms.** The `::/96` (IPv4-compatible) and
+  `::ffff:0:0:0/96` (SIIT) prefixes were judged public, so `::169.254.169.254`
+  passed. They are now rejected, and IPv4-mapped addresses are judged by their
+  embedded IPv4 address on every Python patch level.
+
+### Changed
+
+- Internal: flag masks use the `config.FLAG_*` constants everywhere, and stale
+  comments and docstrings are fixed; references to internal files are removed
+  from public code.
+
 ## 2.35.0 — 2026-11-29
 
 Heatmap/coverage rollups no longer count deleted stub flights, open flights
