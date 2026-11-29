@@ -151,7 +151,9 @@ def clear_cache() -> None:
     The caches are per process: a call in db_updater (its own process) or in
     any other process does not clear the collector's or the web's copies.
     Those pick up refreshed aircraft_db / airlines / adsbx_overrides rows for
-    entries they already cached only after a restart (A2611-51)."""
+    entries they already cached only after a restart (A2611-51). For the weekly
+    refresh, readsbstats-updater.service restarts the collector; the web is not
+    restarted, so its airline names stay as cached until it is."""
     _aircraft_cache.clear_locked()
     _airline_cache.clear_locked()
     _adsbx_cache.clear_locked()
