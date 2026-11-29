@@ -7,11 +7,23 @@ good position in the same flight exceeds MAX_SPEED_KTS.  The same logic as the
 collector's real-time filter: a rejected position does NOT advance the reference
 point, so a single ghost does not cascade and mark the next real position bad.
 
-After removing ghosts, max_distance_nm in the flights table is recomputed from
-the surviving positions.
+After removing ghosts, the flight's denormalised aggregates are recomputed from
+the surviving positions: max_distance_nm / max_distance_bearing (from the
+receiver location), total/adsb/mlat position counts, primary_source, the
+lat/lon bounding box, max_alt_baro, max_gs, min/max rssi and last_seen.
+
+Not rewritten: the permanent ``coverage_daily`` / ``grid_daily`` rollups keep
+whatever the ghosts contributed (they are not rebuilt from positions), and
+flights still open (rows in ``active_flights``) are skipped — the collector owns
+them; re-run after they close.
+
+The receiver location is REQUIRED: pass --lat/--lon, or set both RSBS_LAT and
+RSBS_LON in the environment. A hand run does not load
+/etc/readsbstats/readsbstats.env, and silently using the code default (an
+example location) would corrupt max_distance_nm for every purged flight.
 
 Usage:
-    python purge_ghosts.py [--db PATH] [--max-speed N] [--apply]
+    python purge_ghosts.py --lat LAT --lon LON [--db PATH] [--max-speed N] [--apply]
 
 Dry-run (default) — prints a report without touching the DB.
 Pass --apply to commit the changes.
@@ -20,12 +32,13 @@ Pass --apply to commit the changes.
 import argparse
 import itertools
 import logging
+import os
 import sqlite3
 
-from readsbstats import config, database, geo
+from readsbstats import cleaners, config, database, geo
 # _BATCH_SIZE (A13-084): single source of truth for the batch-commit cadence
 # shared by the three purge scripts.
-from _purge_helpers import BATCH_SIZE as _BATCH_SIZE
+from _purge_helpers import BATCH_SIZE as _BATCH_SIZE, recompute_flight_aggregates
 
 log = logging.getLogger("purge_ghosts")
 
@@ -199,13 +212,24 @@ def max_distance_after_purge(
 # batch boundary commits early. (_BATCH_SIZE imported at top — A13-084.)
 
 
+def active_flight_ids(conn: sqlite3.Connection) -> set[int]:
+    """Flight ids the collector currently holds open (``active_flights``)."""
+    return {r[0] for r in conn.execute("SELECT flight_id FROM active_flights")}
+
+
 def apply_purge(
     conn: sqlite3.Connection,
     ghosts: dict[int, list[int]],
     rlat: float,
     rlon: float,
-) -> None:
-    """Delete ghost positions and recompute max_distance_nm for affected flights.
+) -> list[int]:
+    """Delete ghost positions and recompute the flight aggregates.
+
+    Per flight: ``DELETE positions``, then max_distance_nm / bearing from the
+    survivors, then :func:`recompute_flight_aggregates` (counts, bbox, max_gs,
+    rssi, primary_source, last_seen). Flights in ``active_flights`` are skipped
+    (the collector owns them and rewrites their aggregates itself); their ids
+    are returned so the caller can report them.
 
     NOT atomic across the whole run. Audit-12 Phase 3 switched from one
     transaction wrapping the entire flight loop to per-``_BATCH_SIZE``
@@ -213,7 +237,7 @@ def apply_purge(
     lock long enough to starve the collector on multi-thousand-flight
     purges. The trade-off: a Ctrl-C / OSError / disk-full mid-run leaves
     the DB partially purged (some flights have updated
-    ``max_distance_nm``, others still reference deleted position IDs).
+    aggregates, others still reference deleted position IDs).
 
     Each *individual* flight's ``DELETE positions`` + ``UPDATE flights``
     pair is still atomic (one transaction up to the batch boundary).
@@ -221,7 +245,12 @@ def apply_purge(
     finishes the work cleanly because the find-phase rescans every flight.
     """
     pending = 0
+    active = active_flight_ids(conn) if ghosts else set()
+    skipped: list[int] = []
     for fid, ghost_ids in ghosts.items():
+        if fid in active:
+            skipped.append(fid)
+            continue
         placeholders = ",".join("?" * len(ghost_ids))
         conn.execute(
             f"DELETE FROM positions WHERE id IN ({placeholders})", ghost_ids
@@ -236,22 +265,50 @@ def apply_purge(
             "WHERE id = ?",
             (new_max, new_bearing, fid),
         )
+        recompute_flight_aggregates(conn, fid)
         pending += 1
         if pending >= _BATCH_SIZE:
             conn.commit()
             pending = 0
     if pending:
         conn.commit()
+    return skipped
 
 
 # ---------------------------------------------------------------------------
 # CLI
 # ---------------------------------------------------------------------------
 
+def _resolve_location(parser: argparse.ArgumentParser, args) -> tuple[float, float]:
+    """Receiver (lat, lon) from --lat/--lon, else RSBS_LAT+RSBS_LON.
+
+    Never falls back to ``config.RECEIVER_LAT/LON``: a hand-run script does not
+    load the service env file, so the code default (an example location) would
+    silently skew every recomputed max_distance_nm.
+    """
+    lat, lon = args.lat, args.lon
+    if lat is None and lon is None:
+        env_lat, env_lon = os.environ.get("RSBS_LAT"), os.environ.get("RSBS_LON")
+        if env_lat and env_lon:
+            lat, lon = env_lat, env_lon
+    if lat is None or lon is None:
+        parser.error("receiver location required: pass both --lat and --lon "
+                     "(or set both RSBS_LAT and RSBS_LON)")
+    lat, lon = cleaners.valid_lat(lat), cleaners.valid_lon(lon)
+    if lat is None or lon is None:
+        parser.error("invalid receiver location: --lat must be in [-90, 90], "
+                     "--lon in [-180, 180]")
+    return lat, lon
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Remove ghost ADS-B positions and fix max_distance_nm"
+        description="Remove ghost ADS-B positions and recompute flight aggregates"
     )
+    parser.add_argument("--lat", type=float, default=None,
+                        help="Receiver latitude (required unless RSBS_LAT and RSBS_LON are set)")
+    parser.add_argument("--lon", type=float, default=None,
+                        help="Receiver longitude (required unless RSBS_LAT and RSBS_LON are set)")
     parser.add_argument("--db",        default=config.DB_PATH,        help="SQLite DB path")
     parser.add_argument("--max-speed", default=config.MAX_SPEED_KTS,  type=int,
                         help=f"Speed threshold in kts (default: {config.MAX_SPEED_KTS})")
@@ -262,12 +319,15 @@ def main() -> None:
                              "before --apply (you've made one yourself)")
     args = parser.parse_args()
 
+    rlat, rlon = _resolve_location(parser, args)
+
     # Audit-13 A13-056: use the shared connection helper so the script
     # inherits WAL mode + busy_timeout=30s — raw sqlite3.connect leaves
     # busy_timeout at 0 and fails immediately under collector contention.
     conn = database.connect(args.db)
 
     print(f"Scanning {args.db}  threshold: {args.max_speed} kts  "
+          f"receiver: {rlat}, {rlon}  "
           f"({'APPLY' if args.apply else 'dry-run'})")
 
     ghosts = find_ghost_ids(conn, args.max_speed)
@@ -279,7 +339,7 @@ def main() -> None:
         return
 
     print(f"\n{total} ghost position(s) across {len(ghosts)} flight(s):\n")
-    rlat, rlon = config.RECEIVER_LAT, config.RECEIVER_LON
+    active = active_flight_ids(conn)
 
     for fid, ghost_ids in sorted(ghosts.items()):
         flight = conn.execute(
@@ -291,8 +351,14 @@ def main() -> None:
         new_max = max_distance_after_purge(conn, fid, ghost_ids, rlat, rlon)
         old_str = f"{old_max:.1f}" if old_max is not None else "NULL"
         new_str = f"{new_max:.1f}" if new_max is not None else "NULL"
+        note = "  [ACTIVE - skipped on --apply]" if fid in active else ""
         print(f"  [{fid}] {label:20s}  {len(ghost_ids)} ghost(s)  "
-              f"max_dist {old_str} → {new_str} nm")
+              f"max_dist {old_str} → {new_str} nm{note}")
+
+    n_active = sum(1 for fid in ghosts if fid in active)
+    if n_active:
+        print(f"\n{n_active} flight(s) are still open (active) and are left untouched "
+              f"on --apply; re-run once they close.")
 
     if not args.apply:
         print("\nDry-run — pass --apply to commit changes.")
@@ -303,9 +369,11 @@ def main() -> None:
         snapshot = database.snapshot_db(args.db)
         print(f"\nSnapshot: {snapshot}")
 
-    apply_purge(conn, ghosts, rlat, rlon)
-    print(f"\nDone — removed {total} ghost position(s), "
-          f"updated {len(ghosts)} flight(s).")
+    skipped = apply_purge(conn, ghosts, rlat, rlon)
+    done = {fid: ids for fid, ids in ghosts.items() if fid not in set(skipped)}
+    print(f"\nDone — removed {sum(len(v) for v in done.values())} ghost position(s), "
+          f"updated {len(done)} flight(s)"
+          + (f", skipped {len(skipped)} active flight(s)." if skipped else "."))
     conn.close()
 
 

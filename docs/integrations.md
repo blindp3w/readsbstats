@@ -75,15 +75,21 @@ ADS-B receivers occasionally decode "ghost" positions — phantom ICAO address c
 
 **One-time historical cleanup:**
 
+The receiver location is required (`--lat`/`--lon`, or both `RSBS_LAT` and `RSBS_LON` in the environment): a hand-run script does not read `/etc/readsbstats/readsbstats.env`, and the code default is only an example location that would corrupt `max_distance_nm`. Run it as the service user with the data directory of your install (`RSBS_DATA_DIR` must match it, otherwise the script opens the code-default path):
+
 ```bash
 # Dry-run
-/opt/readsbstats/venv/bin/python /opt/readsbstats/scripts/purge_ghosts.py
+sudo -u readsbstats env RSBS_DATA_DIR=/var/lib/readsbstats \
+  /opt/readsbstats/venv/bin/python /opt/readsbstats/scripts/purge_ghosts.py --lat <lat> --lon <lon>
 
 # Apply
-/opt/readsbstats/venv/bin/python /opt/readsbstats/scripts/purge_ghosts.py --apply
+sudo -u readsbstats env RSBS_DATA_DIR=/var/lib/readsbstats \
+  /opt/readsbstats/venv/bin/python /opt/readsbstats/scripts/purge_ghosts.py --lat <lat> --lon <lon> --apply
 ```
 
 Options: `--db PATH`, `--max-speed N`. `--apply` writes the changes (after an automatic `VACUUM INTO` snapshot; `--i-have-a-backup` skips it).
+
+For every affected flight the script deletes the ghost positions and recomputes the flight's aggregates from the surviving positions: `max_distance_nm` / bearing, position counts, `primary_source`, the lat/lon bounding box, `max_alt_baro`, `max_gs`, RSSI range and `last_seen`. Two limits: flights still open (listed as active in the dry-run) are skipped, because the collector owns them, so re-run once they close; and the permanent `coverage_daily` rollup (and the `grid_daily` heatmap rollup) is not rewritten, so it keeps whatever the ghosts contributed.
 
 ---
 

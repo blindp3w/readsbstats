@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import sqlite3
 
+from readsbstats import posenc
+
 
 # Audit-13 A13-084: commit every N flights — see purge_ghosts comment
 # block for the rationale. Lives here so the three purge scripts can't
@@ -48,3 +50,48 @@ def new_max_gs(
     # `(None,)` when no rows match — `row` is never None here, so the
     # value flows through directly.
     return row[0]
+
+
+_ADSB_CODES = tuple(posenc.SOURCE_TO_CODE[t] for t in posenc.ADSB_SOURCE_TYPES)
+_MLAT_CODE = posenc.SOURCE_TO_CODE["mlat"]
+
+
+def recompute_flight_aggregates(conn: sqlite3.Connection, flight_id: int) -> None:
+    """Rewrite a flight's denormalised aggregates from its surviving positions.
+
+    Updates ``total_positions``, ``adsb_positions``, ``mlat_positions``,
+    ``primary_source``, ``lat_min/max``, ``lon_min/max``, ``max_alt_baro``,
+    ``max_gs``, ``min_rssi``/``max_rssi`` and ``last_seen`` (MAX(ts) of the
+    survivors; unchanged when none survive). It does NOT touch
+    ``max_distance_nm`` / ``max_distance_bearing`` — those need the receiver
+    location, so the caller owns them. Does not commit.
+
+    Positions are scaled integers (posenc): lat/lon are decoded in SQL (/1e5),
+    gs and rssi (/10). ``primary_source`` uses ``posenc.primary_source`` —
+    never import ``collector`` from a script (import-time logging config and
+    SIGTERM/SIGINT handlers).
+    """
+    adsb_in = ",".join("?" * len(_ADSB_CODES))
+    row = conn.execute(
+        f"SELECT COUNT(*) AS total, "
+        f"       COALESCE(SUM(source IN ({adsb_in})), 0) AS adsb, "
+        f"       COALESCE(SUM(source = ?), 0) AS mlat, "
+        f"       MIN(lat) / 100000.0 AS lat_min, MAX(lat) / 100000.0 AS lat_max, "
+        f"       MIN(lon) / 100000.0 AS lon_min, MAX(lon) / 100000.0 AS lon_max, "
+        f"       MAX(alt_baro) AS max_alt, MAX(gs) / 10.0 AS max_gs, "
+        f"       MIN(rssi) / 10.0 AS min_rssi, MAX(rssi) / 10.0 AS max_rssi, "
+        f"       MAX(ts) AS last_ts "
+        f"FROM positions WHERE flight_id = ?",
+        (*_ADSB_CODES, _MLAT_CODE, flight_id),
+    ).fetchone()
+    total, adsb, mlat = row[0], row[1], row[2]
+    conn.execute(
+        "UPDATE flights SET total_positions = ?, adsb_positions = ?, "
+        "mlat_positions = ?, primary_source = ?, "
+        "lat_min = ?, lat_max = ?, lon_min = ?, lon_max = ?, "
+        "max_alt_baro = ?, max_gs = ?, min_rssi = ?, max_rssi = ?, "
+        "last_seen = COALESCE(?, last_seen) WHERE id = ?",
+        (total, adsb, mlat, posenc.primary_source(adsb, mlat, total),
+         row[3], row[4], row[5], row[6], row[7], row[8], row[9], row[10],
+         row[11], flight_id),
+    )

@@ -108,3 +108,27 @@ class TestSourceCodec:
             f"SELECT {case} FROM (SELECT NULL AS st)").fetchone()[0] is None
         assert conn.execute(
             f"SELECT {case} FROM (SELECT 'garbage' AS st)").fetchone()[0] == posenc.OTHER_CODE
+
+
+class TestPrimarySource:
+    """posenc.primary_source is the single home of the flight primary_source
+    rule (collector._primary_source delegates; offline scripts must not import
+    the collector — import-time logging/signal side effects)."""
+
+    @pytest.mark.parametrize("adsb,mlat,total,expected", [
+        (0, 0, 0, "other"),
+        (10, 0, 10, "adsb"),
+        (8, 0, 10, "adsb"),
+        (0, 8, 10, "mlat"),
+        (79, 0, 100, "mixed"),
+        (40, 10, 100, "mixed"),
+        (10, 10, 100, "other"),
+        (49, 0, 100, "other"),
+    ])
+    def test_rules(self, adsb, mlat, total, expected):
+        assert posenc.primary_source(adsb, mlat, total) == expected
+
+    def test_collector_delegates(self):
+        from readsbstats import collector
+        for args in [(0, 0, 0), (9, 0, 10), (0, 9, 10), (6, 0, 10), (1, 1, 10)]:
+            assert collector._primary_source(*args) == posenc.primary_source(*args)
