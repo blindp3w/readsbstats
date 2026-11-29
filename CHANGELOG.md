@@ -5,6 +5,38 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 2.34.2 — 2026-11-29
+
+Collector robustness fixes. No schema changes.
+
+### Fixed
+
+- **A failed poll no longer leaves the collector's in-memory state out of
+  step with the database.** When anything raised inside a poll, the
+  transaction rolled back but the open-flight table in memory kept the
+  rolled-back flight ids. SQLite then reissued those ids, so one aircraft's
+  positions could be written into another aircraft's flight, or every
+  following poll failed on a foreign-key error until the 30-minute flight gap
+  passed. The emergency-squawk and first-sighting dedupe sets kept entries for
+  alerts that were never sent, so those alerts were lost. The in-memory state
+  now rolls back with the transaction.
+- **One bad aircraft no longer stops recording for every aircraft.** Each
+  aircraft is now ingested inside its own SQLite savepoint: an unexpected
+  error rolls back that aircraft only and the rest of the poll commits. The
+  same applies to closing expired flights. The poll takes the write lock up
+  front (`BEGIN IMMEDIATE`), so it still waits out `busy_timeout` for a
+  concurrent writer once, as before. Database-level errors (locked, disk I/O,
+  corruption) still abort the whole poll rather than being retried once per
+  aircraft. Repeated errors for the same aircraft
+  log one traceback per 10 minutes, plus a one-line summary at most once a
+  minute.
+- **Corrupt numeric feed values are nulled instead of aborting the poll.**
+  `alt_baro` / `alt_geom` outside −2,000…150,000 ft, `baro_rate` beyond
+  ±50,000 ft/min and negative `gs` are stored as NULL (a finite `1e300`
+  used to overflow the INTEGER column at bind time). A `seen_pos` below
+  −1 s skips the aircraft instead of stamping the fix in the future, and an
+  implausible feed `now` falls back to the wall clock.
+
 ## 2.34.1 — 2026-11-23
 
 Dependency updates only. No schema or behaviour changes.
