@@ -224,15 +224,24 @@ class TestComputeHealth:
 # Phase 2 — baseline helper
 # ---------------------------------------------------------------------------
 
-# Pick a "now" anchored to a Wednesday at 14:30 UTC so the DOW+hour has a
-# stable strftime answer regardless of the runner's locale.
+# A fixed "now" (Wednesday 2026-04-22 14:30 UTC).  `health._baseline_avg` steps
+# back whole weeks in *local wall-clock* time, so across a DST change (or in a
+# non-UTC host TZ) "w weeks ago" is not `NOW - w*7*86400`; `_weeks_ago` mirrors
+# the production arithmetic so the seeded rows land in the same local DOW+hour
+# windows under any TZ.
 import datetime as _dt
 NOW = int(_dt.datetime(2026, 4, 22, 14, 30, tzinfo=_dt.timezone.utc).timestamp())
 
+
+def _weeks_ago(w: int) -> int:
+    """Epoch of NOW minus *w* weeks of local wall-clock time (DST-aware)."""
+    return int((_dt.datetime.fromtimestamp(NOW) - _dt.timedelta(weeks=w)).timestamp())
+
+
 def _seed_hour_of_week_history(conn, value, weeks_back, hour_offsets=(0,), col="messages"):
-    """Insert one row per (week, offset_in_hour) at the same DOW+hour as NOW."""
+    """Insert one row per (week, offset_in_hour) at the same local DOW+hour as NOW."""
     for w in range(1, weeks_back + 1):
-        base = NOW - w * 7 * 86400
+        base = _weeks_ago(w)
         for off_s in hour_offsets:
             insert_metrics_row(conn, ts=base + off_s, **{col: value})
 
@@ -245,7 +254,7 @@ class TestBaselineAvg:
     def test_returns_average_of_matching_hour(self, conn):
         # 3 prior weeks at the same DOW+hour, values 100/200/300 → avg 200
         for week, value in zip((1, 2, 3), (100, 200, 300)):
-            insert_metrics_row(conn, ts=NOW - week * 7 * 86400, messages=value)
+            insert_metrics_row(conn, ts=_weeks_ago(week), messages=value)
         avg, n = health._baseline_avg(conn, "messages", NOW, lookback_weeks=4)
         assert n == 3
         assert avg == 200.0
@@ -253,7 +262,7 @@ class TestBaselineAvg:
     def test_excludes_current_hour(self, conn):
         # A recent row in the current hour must NOT be included
         insert_metrics_row(conn, ts=NOW - 60, messages=9999)
-        insert_metrics_row(conn, ts=NOW - 7 * 86400, messages=100)
+        insert_metrics_row(conn, ts=_weeks_ago(1), messages=100)
         avg, n = health._baseline_avg(conn, "messages", NOW, lookback_weeks=4)
         assert n == 1
         assert avg == 100.0
@@ -262,9 +271,9 @@ class TestBaselineAvg:
         # Same hour, wrong DOW
         insert_metrics_row(conn, ts=NOW - 86400, messages=999)
         # Wrong hour, same DOW
-        insert_metrics_row(conn, ts=NOW - 7 * 86400 - 3600 * 5, messages=888)
+        insert_metrics_row(conn, ts=_weeks_ago(1) - 3600 * 5, messages=888)
         # Correct match
-        insert_metrics_row(conn, ts=NOW - 7 * 86400, messages=200)
+        insert_metrics_row(conn, ts=_weeks_ago(1), messages=200)
         avg, n = health._baseline_avg(conn, "messages", NOW, lookback_weeks=4)
         assert n == 1
         assert avg == 200.0
@@ -272,24 +281,24 @@ class TestBaselineAvg:
     def test_zero_lookback_weeks_returns_no_baseline(self, conn):
         # Matching history exists, but with lookback_weeks < 1 there is no
         # window to sample: (None, 0), not an empty-OR-clause SQL error.
-        insert_metrics_row(conn, ts=NOW - 7 * 86400, messages=100)
+        insert_metrics_row(conn, ts=_weeks_ago(1), messages=100)
         assert health._baseline_avg(conn, "messages", NOW, lookback_weeks=0) == (None, 0)
         assert health._baseline_avg(conn, "messages", NOW, lookback_weeks=-3) == (None, 0)
 
     def test_lookback_window_limits_history(self, conn):
         # 5 weeks back is outside the 4-week window
-        insert_metrics_row(conn, ts=NOW - 5 * 7 * 86400, messages=999)
-        insert_metrics_row(conn, ts=NOW - 2 * 7 * 86400, messages=200)
+        insert_metrics_row(conn, ts=_weeks_ago(5), messages=999)
+        insert_metrics_row(conn, ts=_weeks_ago(2), messages=200)
         avg, n = health._baseline_avg(conn, "messages", NOW, lookback_weeks=4)
         assert n == 1
         assert avg == 200.0
 
     def test_query_uses_indexed_ts_range_not_strftime(self, conn):
         # improvements.md A13-057 regression guard: the query must filter on
-        # narrow `ts BETWEEN ? AND ?` windows (sargable, can use
-        # idx_receiver_stats_ts) rather than a `strftime(...)` predicate that
-        # forces a full-range scan.  We intercept by wrapping the connection
-        # in a small proxy — sqlite3.Connection.execute is read-only and
+        # narrow `ts BETWEEN ? AND ?` windows (sargable: uses the implicit
+        # rowid index on `ts`, its PRIMARY KEY) rather than a `strftime(...)`
+        # predicate that forces a full-range scan.  We intercept by wrapping
+        # the connection in a small proxy — sqlite3.Connection.execute is read-only and
         # can't be monkeypatched directly.
         captured: list[str] = []
 
