@@ -31,29 +31,46 @@ def _sent_capture(monkeypatch):
 
 
 class TestWatchAddEscapes:
-    def test_added_message_escapes_lt_gt_amp(self, db_conn, monkeypatch):
+    def test_rejected_value_reply_escapes_lt_gt_amp(self, db_conn, monkeypatch):
+        """A2611-18: a value that can never match is refused, and the rejection
+        reply echoes it through `_h()` (raw `<`/`&` would make Telegram 400)."""
         sent = _sent_capture(monkeypatch)
-        # registration-shape value (fails the 6-hex regex) with HTML metachars
         notifier._watch_add(db_conn, "a<b&c")
-        assert sent, "expected at least one outbound message"
-        payload = sent[-1]
-        assert "Added" in payload
-        # Must contain escaped entities, never raw metachars in the dynamic field
+        assert len(sent) == 1
+        payload = sent[0]
+        assert "Added" not in payload
         assert "&lt;" in payload
         assert "&amp;" in payload
         # The raw substring `A<B&C` (uppercased dynamic field) must NOT appear
         assert "A<B&C" not in payload
+        assert "a<b&c" not in payload
+        # nothing was stored
+        assert db_conn.execute("SELECT COUNT(*) FROM watchlist").fetchone()[0] == 0
+
+    def test_rejected_values_never_stored(self, db_conn, monkeypatch):
+        sent = _sent_capture(monkeypatch)
+        for bad in ("two words", "a" * 13, "x_y", "ab/cd"):
+            notifier._watch_add(db_conn, bad)
+        assert len(sent) == 4
+        assert db_conn.execute("SELECT COUNT(*) FROM watchlist").fetchone()[0] == 0
+
+    def test_valid_registration_and_icao_still_added(self, db_conn, monkeypatch):
+        sent = _sent_capture(monkeypatch)
+        notifier._watch_add(db_conn, "SP-LRA")
+        notifier._watch_add(db_conn, "4CA8D3")
+        rows = db_conn.execute(
+            "SELECT match_type, value FROM watchlist ORDER BY id").fetchall()
+        assert [tuple(r) for r in rows] == [
+            ("registration", "sp-lra"), ("icao", "4ca8d3")]
+        assert all("Added" in m for m in sent)
 
     def test_already_watching_escapes(self, db_conn, monkeypatch):
         sent = _sent_capture(monkeypatch)
-        # First add — succeeds. Second add — "Already watching" branch.
-        notifier._watch_add(db_conn, "a<b&c")
+        notifier._watch_add(db_conn, "sp-lra")
         sent.clear()
-        notifier._watch_add(db_conn, "a<b&c")
+        notifier._watch_add(db_conn, "sp-lra")
         assert sent and "Already" in sent[0]
-        assert "&lt;" in sent[0]
-        assert "&amp;" in sent[0]
-        assert "A<B&C" not in sent[0]
+        assert "SP-LRA" in sent[0]
 
 
 class TestWatchRemoveEscapes:

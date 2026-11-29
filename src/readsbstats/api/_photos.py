@@ -172,11 +172,17 @@ def _resolve_and_cache_photo_miss(icao_hex: str) -> dict | None:
             result = None
             grace_seconds = 7 * 86400
             existing = conn.execute(
-                "SELECT thumbnail_url, fetched_at FROM photos WHERE icao_hex = ?",
+                "SELECT * FROM photos WHERE icao_hex = ?",
                 (icao_hex,),
             ).fetchone()
             if existing and existing["thumbnail_url"] and existing["fetched_at"] > now - cache_seconds - grace_seconds:
-                pass  # keep stale positive row
+                # Keep the stale positive row AND serve it (A2611-12): the
+                # fast path ignores it once fetched_at is past the TTL, so
+                # returning None here would show no photo for the whole grace
+                # window while re-fetching upstream on every view. fetched_at
+                # is deliberately not bumped — that would make the grace endless.
+                result = dict(existing)
+                result["icao_hex"] = icao_hex
             else:
                 conn.execute(
                     "INSERT OR REPLACE INTO photos "

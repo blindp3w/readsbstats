@@ -61,7 +61,7 @@
         "aircraft_type": null,
         "flags": 16,
         "flights": 1,
-        "icao_hex": "f00001",
+        "icao_hex": "f10001",
         "last_seen": 1699741700,
         "registration": null,
         "type_desc": ""
@@ -304,7 +304,7 @@
           "aircraft_type": null,
           "first_seen_ever": 1699740800,
           "flags": 16,
-          "icao_hex": "f00001",
+          "icao_hex": "f10001",
           "registration": null,
           "type_desc": ""
         },
@@ -560,7 +560,7 @@
         "aircraft_type": null,
         "flags": 16,
         "flights": 1,
-        "icao_hex": "f00001",
+        "icao_hex": "f10001",
         "last_seen": 1699741700,
         "registration": null,
         "type_desc": ""

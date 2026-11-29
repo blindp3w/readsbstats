@@ -44,6 +44,25 @@ def is_adsb_source(source_type: str | None) -> bool:
     return source_type in ADSB_SOURCE_TYPES
 
 
+def primary_source(adsb: int, mlat: int, total: int) -> str:
+    """Classify a flight's dominant position source from its counters.
+
+    ``"adsb"`` / ``"mlat"`` when that source is >= 80% of fixes, ``"mixed"``
+    when ADS-B + MLAT together are >= 50%, else ``"other"``. Lives here (not in
+    ``collector``) so offline scripts can recompute ``flights.primary_source``
+    without importing the collector (import-time logging + signal handlers).
+    """
+    if total == 0:
+        return "other"
+    if adsb / total >= 0.8:
+        return "adsb"
+    if mlat / total >= 0.8:
+        return "mlat"
+    if (adsb + mlat) / total >= 0.5:
+        return "mixed"
+    return "other"
+
+
 _INT64_MAX = 9223372036854775807
 _INT64_MIN = -9223372036854775808
 

@@ -10,6 +10,7 @@ from purge_ghosts import apply_purge, find_ghost_ids, max_distance_after_purge
 RLAT = 52.24199
 RLON = 21.02872
 MAX_SPEED = 2000
+LOC_ARGS = ["--lat", "52.0", "--lon", "21.0"]
 
 
 from tests._helpers import insert_position, make_db  # noqa: E402 — kept under section header
@@ -389,6 +390,199 @@ class TestApplyPurge:
 
 
 # ---------------------------------------------------------------------------
+# A2611-20: flight aggregates recomputed from surviving positions
+# ---------------------------------------------------------------------------
+
+class TestApplyPurgeAggregates:
+    @pytest.fixture(autouse=True)
+    def setup(self):
+        self.conn = make_db()
+        yield
+        self.conn.close()
+
+    def _flight_with_ghost(self):
+        fid = insert_flight(self.conn)
+        insert_position(self.conn, fid, 1000, lat=52.6, lon=20.75, alt_baro=1000,
+                        gs=200.0, rssi=-20.0, source_type="adsb_icao")
+        gid = insert_position(self.conn, fid, 1005, lat=59.7, lon=21.5, alt_baro=39000,
+                              gs=1900.0, rssi=-3.0, source_type="adsb_icao")
+        insert_position(self.conn, fid, 1070, lat=52.5, lon=20.6, alt_baro=2000,
+                        gs=250.0, rssi=-25.0, source_type="mlat")
+        insert_position(self.conn, fid, 1100, lat=52.4, lon=20.5, alt_baro=1500,
+                        gs=220.0, rssi=-22.0, source_type="adsb_icao")
+        self.conn.execute(
+            "UPDATE flights SET total_positions = 4, adsb_positions = 3, mlat_positions = 1,"
+            " primary_source = 'adsb', max_alt_baro = 39000, max_gs = 1900.0,"
+            " min_rssi = -25.0, max_rssi = -3.0, lat_min = 52.4, lat_max = 59.7,"
+            " lon_min = 20.5, lon_max = 21.5, last_seen = 1100 WHERE id = ?", (fid,))
+        self.conn.commit()
+        return fid, gid
+
+    def test_aggregates_equal_survivors(self):
+        fid, gid = self._flight_with_ghost()
+        ghosts = find_ghost_ids(self.conn, MAX_SPEED)
+        assert ghosts == {fid: [gid]}
+        apply_purge(self.conn, ghosts, RLAT, RLON)
+        r = self.conn.execute("SELECT * FROM flights WHERE id = ?", (fid,)).fetchone()
+        assert r["total_positions"] == 3
+        assert r["adsb_positions"] == 2
+        assert r["mlat_positions"] == 1
+        assert r["primary_source"] == "mixed"        # 2/3 adsb, 3/3 adsb+mlat
+        assert r["lat_min"] == pytest.approx(52.4)
+        assert r["lat_max"] == pytest.approx(52.6)
+        assert r["lon_min"] == pytest.approx(20.5)
+        assert r["lon_max"] == pytest.approx(20.75)
+        assert r["max_alt_baro"] == 2000
+        assert r["max_gs"] == pytest.approx(250.0)
+        assert r["min_rssi"] == pytest.approx(-25.0)
+        assert r["max_rssi"] == pytest.approx(-20.0)
+        assert r["last_seen"] == 1100
+
+    def test_last_seen_follows_surviving_last_fix(self):
+        """A ghost can be the flight's last fix: last_seen must drop to the
+        last surviving position."""
+        fid = insert_flight(self.conn)
+        insert_pos(self.conn, fid, 1000, 52.6, 20.75)
+        insert_pos(self.conn, fid, 1060, 52.5, 20.7)
+        gid = insert_pos(self.conn, fid, 1065, 59.7, 21.5)
+        self.conn.execute("UPDATE flights SET last_seen = 1065 WHERE id = ?", (fid,))
+        self.conn.commit()
+        apply_purge(self.conn, find_ghost_ids(self.conn, MAX_SPEED), RLAT, RLON)
+        assert self.conn.execute(
+            "SELECT last_seen FROM flights WHERE id = ?", (fid,)).fetchone()[0] == 1060
+
+    def test_active_flight_is_not_rewritten(self):
+        fid, gid = self._flight_with_ghost()
+        self.conn.execute(
+            "INSERT INTO active_flights (icao_hex, flight_id, last_seen) VALUES ('aabbcc', ?, 1100)",
+            (fid,))
+        self.conn.commit()
+        apply_purge(self.conn, {fid: [gid]}, RLAT, RLON)
+        assert self.conn.execute(
+            "SELECT COUNT(*) FROM positions WHERE id = ?", (gid,)).fetchone()[0] == 1
+        r = self.conn.execute("SELECT * FROM flights WHERE id = ?", (fid,)).fetchone()
+        assert r["total_positions"] == 4
+        assert r["max_gs"] == pytest.approx(1900.0)
+
+    def test_all_positions_deleted_zeroes_counters(self):
+        fid = insert_flight(self.conn)
+        p1 = insert_pos(self.conn, fid, 1000, 52.6, 20.75)
+        self.conn.execute("UPDATE flights SET total_positions = 1, adsb_positions = 1 WHERE id = ?", (fid,))
+        self.conn.commit()
+        apply_purge(self.conn, {fid: [p1]}, RLAT, RLON)
+        r = self.conn.execute("SELECT * FROM flights WHERE id = ?", (fid,)).fetchone()
+        assert r["total_positions"] == 0
+        assert r["adsb_positions"] == 0
+        assert r["lat_min"] is None
+        assert r["max_gs"] is None
+
+
+class TestRecomputeFlightAggregates:
+    @pytest.fixture(autouse=True)
+    def setup(self):
+        self.conn = make_db()
+        yield
+        self.conn.close()
+
+    def test_adsb_codes_include_adsr_and_adsc(self):
+        from _purge_helpers import recompute_flight_aggregates
+        fid = insert_flight(self.conn)
+        for i, st in enumerate(["adsb_icao", "adsb_icao_nt", "adsr_icao", "adsc", "mode_s"]):
+            insert_position(self.conn, fid, 1000 + i, lat=52.0, lon=21.0, source_type=st)
+        recompute_flight_aggregates(self.conn, fid)
+        r = self.conn.execute("SELECT * FROM flights WHERE id = ?", (fid,)).fetchone()
+        assert (r["total_positions"], r["adsb_positions"], r["mlat_positions"]) == (5, 4, 0)
+        assert r["primary_source"] == "adsb"
+
+
+# ---------------------------------------------------------------------------
+# A2611-19: receiver location is explicit
+# ---------------------------------------------------------------------------
+
+class TestLocationArgs:
+    @pytest.fixture(autouse=True)
+    def setup(self, tmp_path, monkeypatch):
+        self.db_path = str(tmp_path / "t.db")
+        database.init_db(self.db_path)
+        monkeypatch.delenv("RSBS_LAT", raising=False)
+        monkeypatch.delenv("RSBS_LON", raising=False)
+        self.monkeypatch = monkeypatch
+        yield
+
+    def test_missing_location_is_an_error(self, capsys):
+        from purge_ghosts import main
+        self.monkeypatch.setattr("sys.argv", ["purge_ghosts", "--db", self.db_path])
+        with pytest.raises(SystemExit) as ei:
+            main()
+        assert ei.value.code != 0
+        assert "--lat" in capsys.readouterr().err
+
+    def test_only_lat_is_an_error(self, capsys):
+        from purge_ghosts import main
+        self.monkeypatch.setattr("sys.argv", ["purge_ghosts", "--db", self.db_path, "--lat", "52"])
+        with pytest.raises(SystemExit):
+            main()
+
+    def test_env_location_accepted_and_printed(self, capsys):
+        from purge_ghosts import main
+        self.monkeypatch.setenv("RSBS_LAT", "51.5")
+        self.monkeypatch.setenv("RSBS_LON", "-0.25")
+        self.monkeypatch.setattr("sys.argv", ["purge_ghosts", "--db", self.db_path])
+        main()
+        out = capsys.readouterr().out
+        assert "51.5" in out and "-0.25" in out
+
+    def test_args_location_printed_in_header(self, capsys):
+        from purge_ghosts import main
+        self.monkeypatch.setattr("sys.argv", ["purge_ghosts", "--db", self.db_path,
+                                              "--lat", "10.5", "--lon", "20.25"])
+        main()
+        out = capsys.readouterr().out
+        assert "10.5" in out and "20.25" in out
+
+    def test_out_of_range_location_rejected(self):
+        from purge_ghosts import main
+        self.monkeypatch.setattr("sys.argv", ["purge_ghosts", "--db", self.db_path,
+                                              "--lat", "91", "--lon", "0"])
+        with pytest.raises(SystemExit):
+            main()
+
+    def test_apply_uses_given_location_for_distance(self, capsys):
+        from purge_ghosts import main
+        conn = database.connect(self.db_path)
+        conn.execute("INSERT INTO flights (icao_hex, first_seen, last_seen) VALUES ('aabbcc',1000,2000)")
+        fid = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
+        insert_position(conn, fid, 1000, lat=52.0, lon=21.0)
+        insert_position(conn, fid, 1005, lat=80.0, lon=21.0)
+        conn.commit()
+        conn.close()
+        # Receiver sits exactly at the surviving fix -> max distance 0
+        self.monkeypatch.setattr("sys.argv", ["purge_ghosts", "--db", self.db_path,
+                                              "--lat", "52.0", "--lon", "21.0",
+                                              "--apply", "--i-have-a-backup"])
+        main()
+        conn = database.connect(self.db_path)
+        d = conn.execute("SELECT max_distance_nm FROM flights WHERE id = ?", (fid,)).fetchone()[0]
+        conn.close()
+        assert d == pytest.approx(0.0, abs=0.01)
+
+    def test_dry_run_reports_active_flights(self, capsys):
+        from purge_ghosts import main
+        conn = database.connect(self.db_path)
+        conn.execute("INSERT INTO flights (icao_hex, first_seen, last_seen) VALUES ('aabbcc',1000,2000)")
+        fid = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
+        insert_position(conn, fid, 1000, lat=52.0, lon=21.0)
+        insert_position(conn, fid, 1005, lat=80.0, lon=21.0)
+        conn.execute("INSERT INTO active_flights (icao_hex, flight_id, last_seen) VALUES ('aabbcc', ?, 1005)", (fid,))
+        conn.commit()
+        conn.close()
+        self.monkeypatch.setattr("sys.argv", ["purge_ghosts", "--db", self.db_path,
+                                              "--lat", "52.0", "--lon", "21.0"])
+        main()
+        assert "active" in capsys.readouterr().out.lower()
+
+
+# ---------------------------------------------------------------------------
 # main() CLI
 # ---------------------------------------------------------------------------
 
@@ -397,7 +591,7 @@ class TestMainCli:
         from purge_ghosts import main
         db_path = str(tmp_path / "test.db")
         database.init_db(db_path)
-        monkeypatch.setattr("sys.argv", ["purge_ghosts", "--db", db_path])
+        monkeypatch.setattr("sys.argv", ["purge_ghosts", "--db", db_path, "--lat", "52.0", "--lon", "21.0"])
         main()
         out = capsys.readouterr().out
         assert "No ghost positions found" in out
@@ -418,7 +612,7 @@ class TestMainCli:
         insert_position(conn, fid, 1010, lat=80.0, lon=21.0)  # ghost
         conn.commit()
         conn.close()
-        monkeypatch.setattr("sys.argv", ["purge_ghosts", "--db", db_path, "--max-speed", "2000"])
+        monkeypatch.setattr("sys.argv", ["purge_ghosts", "--db", db_path, "--max-speed", "2000", *LOC_ARGS])
         main()
         out = capsys.readouterr().out
         assert "ghost position(s)" in out
@@ -440,7 +634,7 @@ class TestMainCli:
         conn.commit()
         conn.close()
         monkeypatch.setattr("sys.argv", ["purge_ghosts", "--db", db_path, "--max-speed", "2000",
-                                         "--apply", "--i-have-a-backup"])
+                                         "--apply", "--i-have-a-backup", *LOC_ARGS])
         main()
         out = capsys.readouterr().out
         assert "Done" in out
@@ -466,7 +660,7 @@ class TestMainCli:
         insert_position(conn, fid, 1010, lat=80.0, lon=21.0)
         conn.commit()
         conn.close()
-        monkeypatch.setattr("sys.argv", ["purge_ghosts", "--db", db_path, "--max-speed", "2000", "--apply"])
+        monkeypatch.setattr("sys.argv", ["purge_ghosts", "--db", db_path, "--max-speed", "2000", "--apply", *LOC_ARGS])
         main()
         out = capsys.readouterr().out
         assert "Snapshot:" in out

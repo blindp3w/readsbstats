@@ -193,15 +193,7 @@ def _is_mlat(source_type: str | None) -> bool:
 
 
 def _primary_source(adsb: int, mlat: int, total: int) -> str:
-    if total == 0:
-        return "other"
-    if adsb / total >= 0.8:
-        return "adsb"
-    if mlat / total >= 0.8:
-        return "mlat"
-    if (adsb + mlat) / total >= 0.5:
-        return "mixed"
-    return "other"
+    return posenc.primary_source(adsb, mlat, total)
 
 
 # ---------------------------------------------------------------------------

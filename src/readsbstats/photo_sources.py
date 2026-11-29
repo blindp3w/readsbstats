@@ -289,7 +289,9 @@ def _fetch_wikipedia_type(type_desc: str) -> PhotoResult | None:
     Returns ``None`` on miss (no opensearch hit, no thumbnail, disambiguation
     page, malformed response, 400/404/410).  Other HTTP errors propagate to the
     caller so the broad ``except Exception`` in :func:`resolve_photo` logs
-    them at DEBUG and writes the standard negative ``type_photos`` row.
+    them at DEBUG and sets ``chain_errored``: no negative ``type_photos`` row
+    is written for a transient error (a stale positive row is served if one
+    exists).
 
     Photo and article URLs are constrained to known Wikimedia hosts
     (``upload.wikimedia.org`` for images, ``en.wikipedia.org`` for the article
@@ -661,6 +663,9 @@ def resolve_photo(
                 log.debug("wikipedia type-photo lookup failed for %s (%r): %s",
                           type_code, probe_desc, exc)
                 wiki = None
+                # A2611-13: a raised error (429/5xx/timeout) is not a confirmed
+                # miss — don't cache a negative type row for PHOTO_CACHE_DAYS.
+                chain_errored = True
             if wiki:
                 log.debug("wikipedia type-photo hit for %s (%r) -> %s",
                           type_code, probe_desc, wiki.link_url or wiki.thumbnail_url)

@@ -313,6 +313,7 @@ class TestPurgeVsCollectorConcurrency:
             orig_argv = sys.argv
             sys.argv = [
                 "purge_ghosts.py", "--db", self.db_path,
+                "--lat", "52.0", "--lon", "21.0",
                 "--apply", "--i-have-a-backup",
             ]
             try:

@@ -949,7 +949,7 @@ class TestResolvePhoto:
         ).fetchone()
         assert row is not None and row[0] is None
 
-    def test_wikipedia_exception_swallowed_writes_negative(self, monkeypatch):
+    def test_wikipedia_exception_does_not_write_negative_type_row(self, monkeypatch):
         monkeypatch.setattr(photo_sources, "_WIKIPEDIA_ENABLED", True)
         self.conn.execute(
             "INSERT INTO aircraft_db (icao_hex, registration, type_code, type_desc, flags) "
@@ -963,10 +963,12 @@ class TestResolvePhoto:
             self.conn, "abc123", "C152", fetcher=lambda h: None,
         )
         assert result is None and is_type is False
+        # A2611-13: a transient Wikipedia error (429/5xx/timeout) is not a
+        # confirmed miss — it must not cache "no type photo" for PHOTO_CACHE_DAYS.
         row = self.conn.execute(
             "SELECT thumbnail_url FROM type_photos WHERE type_code='C152'"
         ).fetchone()
-        assert row[0] is None
+        assert row is None
 
     def test_type_only_mode_skips_specific_paths(self, monkeypatch):
         """resolve_photo(conn, "", type_code) is the type-only mode used by

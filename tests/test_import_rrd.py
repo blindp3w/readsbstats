@@ -186,6 +186,13 @@ class TestImportRows:
         # dry-run wrote nothing — the two seeded rows are untouched.
         assert self.conn.execute("SELECT COUNT(*) FROM receiver_stats").fetchone()[0] == 2
 
+    def test_dry_run_seen_set_excludes_earlier_tiers(self):
+        """The `seen` set carries timestamps counted by earlier tiers."""
+        seen: set[int] = set()
+        assert import_rrd.import_rows(None, {1: {}, 2: {}}, dry_run=True, seen=seen) == 2
+        assert import_rrd.import_rows(None, {2: {}, 3: {}}, dry_run=True, seen=seen) == 1
+        assert seen == {1, 2, 3}
+
     def test_empty_rows(self):
         assert import_rrd.import_rows(self.conn, {}, dry_run=False) == 0
 
@@ -445,6 +452,47 @@ class TestMain:
             assert check.execute("SELECT COUNT(*) FROM receiver_stats").fetchone()[0] == 1
         finally:
             check.close()
+
+    def _setup_overlapping_tiers(self, monkeypatch, tmp_path):
+        (tmp_path / "dump1090_dbfs-signal.rrd").write_text("")
+
+        def fake_run(cmd, **kw):
+            if "--version" in cmd:
+                return _StubCompletedProcess(0, stdout="rrdtool 1.7\n")
+            if len(cmd) > 1 and cmd[1] == "info":
+                return _StubCompletedProcess(0, stdout="last_update = 2000000000\n")
+            return _StubCompletedProcess(0, stdout="\n\n")
+        monkeypatch.setattr(import_rrd.subprocess, "run", fake_run)
+
+        # Every tier returns the same overlapping timestamps (a 180 s / 900 s
+        # grid is a subset of the 60 s grid, and the windows overlap in time).
+        # 3 tiers x {1000, 2000} -> only 2 distinct rows.
+        monkeypatch.setattr(import_rrd, "merge_tier",
+                            lambda *a, **kw: {1000: {"signal": -1.0}, 2000: {"signal": -2.0}})
+
+    def test_real_run_counts_overlapping_tiers_once(self, monkeypatch, tmp_path, capsys):
+        """Baseline: INSERT OR IGNORE makes the real-run total distinct rows."""
+        db_path = str(tmp_path / "o.db")
+        database.init_db(db_path)
+        self._setup_overlapping_tiers(monkeypatch, tmp_path)
+        import sys as _sys
+        monkeypatch.setattr(_sys, "argv", [
+            "import_rrd.py", "--rrd-dir", str(tmp_path), "--db", db_path])
+        import_rrd.main()
+        assert "Done — 2 rows imported" in capsys.readouterr().out
+
+    def test_dry_run_counts_overlapping_tiers_once(self, monkeypatch, tmp_path, capsys):
+        """A2611-49: import_rows runs once PER TIER, and a dry-run only looks at
+        the DB, so a timestamp present in several tiers was counted once per
+        tier — the preview over-reported vs the real run."""
+        db_path = str(tmp_path / "o.db")
+        database.init_db(db_path)
+        self._setup_overlapping_tiers(monkeypatch, tmp_path)
+        import sys as _sys
+        monkeypatch.setattr(_sys, "argv", [
+            "import_rrd.py", "--rrd-dir", str(tmp_path), "--db", db_path, "--dry-run"])
+        import_rrd.main()
+        assert "Done — 2 rows imported" in capsys.readouterr().out
 
     def test_main_imports_rows_happy_path(self, monkeypatch, tmp_path):
         """End-to-end happy path: rrdtool mocked to yield rows → main() writes

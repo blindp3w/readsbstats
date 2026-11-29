@@ -254,3 +254,18 @@ def test_updater_restarts_collector_without_blocking():
     post = [ln for ln in _lines(SYSTEMD / "readsbstats-updater.service")
             if ln.startswith("ExecStopPost=")]
     assert post == ["ExecStopPost=+/bin/systemctl --no-block start readsbstats-collector.service"]
+
+
+def test_no_timer_has_requires_in_unit_section():
+    # A `Requires=` on a timer's [Unit] makes `systemctl start <timer>` (and
+    # `enable --now`, and every boot) start the service immediately. The
+    # updater would stop the collector for ~3 min on each boot.
+    timers = sorted(SYSTEMD.glob("*.timer"))
+    assert timers, "no timers found"
+    for timer in timers:
+        section = None
+        for ln in _lines(timer):
+            if ln.startswith("[") and ln.endswith("]"):
+                section = ln
+            elif section == "[Unit]" and re.match(r"^(Requires|Requisite|BindsTo)\s*=", ln):
+                raise AssertionError(f"{timer.name}: {ln}")

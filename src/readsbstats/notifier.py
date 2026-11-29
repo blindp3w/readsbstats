@@ -31,7 +31,7 @@ import time
 import urllib.error
 import urllib.parse
 
-from . import config, database, http_safe, icao_ranges, photo_sources
+from . import cleaners, config, database, http_safe, icao_ranges, photo_sources
 
 log = logging.getLogger("notifier")
 
@@ -247,7 +247,7 @@ def _get_photo_result(
         finally:
             fresh.close()
     except Exception as exc:
-        log.debug("photo lookup failed for %s: %s", icao_hex, exc)
+        log.debug("photo lookup failed for %s: %s", icao_hex, _describe_exc(exc))
         return None, False
 
 
@@ -324,8 +324,8 @@ def _send_photo(photo_url: str, caption: str) -> bool:
 
     Images are downloaded first and uploaded as multipart bytes —
     Planespotters' hotlink protection blocks direct Telegram fetches, so the
-    URL-payload path has been removed.  On any failure (non-https URL, download
-    error, upload error) we fall back to a plain text message.
+    URL-payload path has been removed.  On any failure (non-https or
+    off-allowlist URL, download error, upload error) we fall back to a plain text message.
     """
     # BUG-5: enforce Telegram's 1024-char sendPhoto caption limit here, not just
     # in the caller. `_clamp_caption` is idempotent (a no-op when already within
@@ -334,7 +334,10 @@ def _send_photo(photo_url: str, caption: str) -> bool:
     caption = _clamp_caption(caption)
     if not telegram_enabled():
         return False
-    if not photo_url.startswith("https://"):
+    # A2611-14: only download from known photo CDNs, even when
+    # photo_sources._HOST_ENFORCE is in log-only mode.
+    if (not photo_url.startswith("https://")
+            or not photo_sources.is_photo_image_url_allowed(photo_url)):
         return _send(caption)
     download = _download_photo(photo_url)
     if not download:
@@ -824,6 +827,15 @@ def _watch_add(conn: sqlite3.Connection, value_raw: str) -> None:
         _send(f"Value too long (max {database.WATCHLIST_VALUE_MAX} characters)")
         return
     match_type = "icao" if re.fullmatch(r"[0-9a-f]{6}", value) else "registration"
+    # A2611-18: same per-type shape rules as the web API — refuse values the
+    # collector can never match instead of storing them silently.
+    if cleaners.valid_watch_value(match_type, value) is None:
+        _send(
+            f"Invalid value: {_h(value.upper())}\n"
+            "Usage: /watch &lt;icao_hex|registration&gt; — a 6-digit hex ICAO "
+            "address, or a registration of 1-12 letters, digits or hyphens"
+        )
+        return
     existing = conn.execute(
         "SELECT id FROM watchlist WHERE match_type = ? AND value = ?",
         (match_type, value),

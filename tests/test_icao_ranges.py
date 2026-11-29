@@ -53,12 +53,16 @@ class TestIcaoToCountry:
         assert icao_ranges.icao_to_country("e40001") == "Brazil"
 
     def test_qatar_icao(self):
-        # Qatar block: 0x06A000–0x06A3FF.  Added 2026-05-13 after auditing
-        # the FLAG_ANONYMOUS feature surfaced 60+ Qatar Airways (A7-Bxx)
-        # aircraft as false positives — the table was missing this allocation.
+        # Qatar block: 0x06A000–0x06AFFF (4096 addresses, Annex 10 Vol III
+        # Table 9-1).  Added 2026-05-13 after auditing the FLAG_ANONYMOUS
+        # feature surfaced 60+ Qatar Airways (A7-Bxx) aircraft as false
+        # positives — the table was missing this allocation.  The old table
+        # gave it only 1024 addresses and put "South Sudan" at 0x06A400.
         assert icao_ranges.icao_to_country("06a066") == "Qatar"
         assert icao_ranges.icao_to_country("06a0bf") == "Qatar"
         assert icao_ranges.icao_to_country("06a3ff") == "Qatar"
+        assert icao_ranges.icao_to_country("06a400") == "Qatar"
+        assert icao_ranges.icao_to_country("06afff") == "Qatar"
 
     def test_qatar_not_anonymous(self):
         # Direct guard against regressing the Qatar gap.
@@ -77,9 +81,13 @@ class TestIsAnonymousIcao:
         assert icao_ranges.is_anonymous_icao("dc0000") is True
         assert icao_ranges.is_anonymous_icao("dfffff") is True
 
-    def test_f_range_is_anonymous(self):
-        # 0xF00000+ is reserved for ICAO special / temporary schemes.
-        assert icao_ranges.is_anonymous_icao("f00001") is True
+    def test_f_range_outside_icao_blocks_is_anonymous(self):
+        # 0xF00000–0xF07FFF (ICAO1, temporary addresses) and 0xF09000–0xF097FF
+        # (ICAO2, special use) are allocated in Table 9-1 — see
+        # test_icao_temporary_block_counts_as_allocated.  The rest of 0xF0xxxx
+        # and everything above is unallocated.
+        assert icao_ranges.is_anonymous_icao("f08000") is True
+        assert icao_ranges.is_anonymous_icao("f10000") is True
         assert icao_ranges.is_anonymous_icao("fffffe") is True
 
     def test_reserved_markers_not_anonymous(self):
@@ -111,8 +119,8 @@ class TestIsAnonymousIcao:
         # even when the country lookup itself returns "Unknown" (we cross-check).
         is_anon = icao_ranges.is_anonymous_icao(hex_)
         if country == "Unknown":
-            # 4cb2a1 falls between Cyprus (0x4C8000-0x4C83FF) and Ireland
-            # (0x4CA000-0x4CAFFF) — a real gap, so it IS anonymous.
+            # 4cb2a1 falls between Ireland (0x4CA000-0x4CAFFF) and Iceland
+            # (0x4CC000-0x4CCFFF) — a real gap, so it IS anonymous.
             assert is_anon is True
         else:
             assert is_anon is False, f"{hex_} ({country}) misclassified as anonymous"
@@ -245,26 +253,32 @@ class TestCountrySqlCase:
                 f"SQL/Python disagree on {r['icao_hex']}: sql={sql!r} py={py!r}"
             )
 
-    def test_apostrophe_in_country_name_is_doubled(self):
-        """Audit-12 #204 — names like "Côte d'Ivoire" must escape their
-        apostrophe by doubling it in SQL. A regression here would either
-        crash the query (unterminated string) or shift the table boundary
-        and corrupt aggregates."""
+    def test_apostrophe_in_country_name_is_doubled(self, monkeypatch, conn):
+        """Audit-12 #204 / A2611-60 — a country name with an apostrophe must
+        be escaped by doubling it in the generated SQL.  Drives the real
+        ``country_sql_case()`` over a monkeypatched ``_RANGES`` so the test
+        does not depend on which names the real table happens to contain
+        (it used to skip itself whenever the table had none)."""
+        monkeypatch.setattr(
+            icao_ranges, "_RANGES",
+            [(0xAA0000, 0xAAFFFF, "Cote d'Ivoire", "CI"),
+             (0x000000, 0xFFFFFF, "Rest", "")],
+        )
+        expr = icao_ranges.country_sql_case("icao_hex")
+        assert "THEN 'Cote d''Ivoire'" in expr
+        conn.execute("INSERT INTO t VALUES ('aabbcc')")
+        conn.execute("INSERT INTO t VALUES ('123456')")
+        got = {r["icao_hex"]: r["c"] for r in conn.execute(
+            f"SELECT icao_hex, ({expr}) AS c FROM t")}
+        assert got == {"aabbcc": "Cote d'Ivoire", "123456": "Rest"}
+
+    def test_real_table_apostrophe_name_is_escaped(self):
+        """The real table carries \"Cote d'Ivoire\" — it must be quoted safely."""
+        names = [c for _s, _e, c, _i in icao_ranges._RANGES if "'" in c]
+        assert names, "expected at least Cote d'Ivoire in the real table"
         expr = icao_ranges.country_sql_case()
-        # If any range names a country with an apostrophe, the doubled
-        # form must appear. If none do, the test is a no-op cross-check
-        # (skips with an info message).
-        countries_with_apostrophe = [
-            c for _s, _e, c, _i in icao_ranges._RANGES if "'" in c
-        ]
-        if not countries_with_apostrophe:
-            pytest.skip("no apostrophe-bearing country in _RANGES today; "
-                        "synthetic test instead")
-        for c in countries_with_apostrophe:
-            doubled = c.replace("'", "''")
-            assert f"THEN '{doubled}'" in expr, (
-                f"country {c!r} not safely quoted in SQL CASE"
-            )
+        for c in names:
+            assert f"THEN '{c.replace(chr(39), chr(39) * 2)}'" in expr
 
     def test_synthetic_apostrophe_country_executes_cleanly(self, conn):
         """Synthetic regression: feed `country_sql_case` a fake range with
@@ -306,7 +320,7 @@ class TestRangeBoundaries:
             (0xA00000, 0xAFFFFF, "United States"),
             (0x380000, 0x3BFFFF, "France"),
             (0x400000, 0x43FFFF, "United Kingdom"),
-            (0x06A000, 0x06A3FF, "Qatar"),
+            (0x06A000, 0x06AFFF, "Qatar"),
         ],
     )
     def test_inclusive_at_both_edges(self, start, end, country):
@@ -320,7 +334,7 @@ class TestRangeBoundaries:
             (0x488000, 0x48FFFF),
             (0x3C0000, 0x3FFFFF),
             (0xA00000, 0xAFFFFF),
-            (0x06A000, 0x06A3FF),
+            (0x06A000, 0x06AFFF),
         ],
     )
     def test_boundary_minus_one_outside_block(self, start, end):
@@ -340,7 +354,7 @@ class TestRangeBoundaries:
             (0x488000, 0x48FFFF),
             (0x3C0000, 0x3FFFFF),
             (0xA00000, 0xAFFFFF),
-            (0x06A000, 0x06A3FF),
+            (0x06A000, 0x06AFFF),
         ],
     )
     def test_boundary_plus_one_outside_block(self, start, end):
@@ -371,3 +385,131 @@ class TestRangeBoundaries:
                     f"partial overlap: [{format(s1, '06x')}-{format(e1, '06x')}] "
                     f"{c1!r} vs [{format(s2, '06x')}-{format(e2, '06x')}] {c2!r}"
                 )
+
+
+# ---------------------------------------------------------------------------
+# Table 9-1 regeneration (A2611-03)
+# ---------------------------------------------------------------------------
+
+_ALLOWED_SIZES = {2048, 4096, 8192, 32768, 262144, 1048576}
+
+# Entries that are not Table 9-1 blocks: finer attribution inside a state block
+# (also carried by tar1090).  They are exempt from the size/alignment/overlap
+# rules and must be fully contained in a parent block of the same table.
+_DOCUMENTED_SUBRANGES = {
+    (0x789000, 0x789FFF): "Hong Kong inside the China block",
+}
+
+
+def _table_blocks():
+    return [r for r in icao_ranges._RAW if (r[0], r[1]) not in _DOCUMENTED_SUBRANGES]
+
+
+class TestAnnex10Table91:
+    """The table is regenerated from ICAO Annex 10 Vol III Table 9-1, whose
+    smallest block is 2048 addresses (the old 1024-address table made real
+    aircraft look anonymous: San Marino, Slovakia, Oman, Cambodia, ...)."""
+
+    @pytest.mark.parametrize("hex_,country", [
+        ("70c0de", "Oman"),                # 0x70C000-0x70C7FF (was missing)
+        ("70e071", "Cambodia"),            # 0x70E000-0x70EFFF (was missing)
+        ("20103f", "Namibia"),             # 0x201000-0x2017FF (was missing)
+        ("05e0bb", "Mauritania"),          # 0x05E000-0x05E7FF (was missing)
+        ("500000", "San Marino"),
+        ("500123", "San Marino"),
+        ("5007ff", "San Marino"),          # last address of the 2048 block
+        ("505800", "Slovakia"),            # first address of the 2048 block
+        ("505861", "Slovakia"),            # real OM-CAT; old 1K block started at 0x505C00
+        ("505fff", "Slovakia"),
+        ("0045ff", "Zimbabwe"),            # enlarged 1K -> 2K
+        ("0305ff", "Botswana"),            # enlarged 1K -> 2K
+        ("06a400", "Qatar"),               # old table: "South Sudan" at 0x06A400
+        ("0ad000", "Colombia"),            # 8192 block, old table covered half
+        ("202000", "Eritrea"),
+        ("680000", "Bhutan"),
+        ("c91000", "Andorra"),
+        ("899001", "Taiwan"),              # ICAO2 special-use block, used by Taiwan
+        ("789001", "Hong Kong"),
+        ("f00001", "ICAO (temporary)"),    # ICAO1
+        ("f09001", "ICAO (special use)"),  # ICAO2
+    ])
+    def test_state_block_not_anonymous(self, hex_, country):
+        assert icao_ranges.is_anonymous_icao(hex_) is False, hex_
+        assert icao_ranges.icao_to_country(hex_) == country
+
+    @pytest.mark.parametrize("start,end,country", [
+        (0x70C000, 0x70C7FF, "Oman"),
+        (0x500000, 0x5007FF, "San Marino"),
+        (0x505800, 0x505FFF, "Slovakia"),
+    ])
+    def test_spot_check_block_edges(self, start, end, country):
+        assert icao_ranges.icao_to_country(format(start, "06x")) == country
+        assert icao_ranges.icao_to_country(format(end, "06x")) == country
+        assert icao_ranges.icao_to_country(format(end + 1, "06x")) != country
+
+    def test_icao_temporary_block_counts_as_allocated(self):
+        # ICAO1 (0xF00000-0xF07FFF) is administered by ICAO for temporary
+        # addresses: a real aircraft awaiting its national address, not
+        # an anonymous/synthetic target.
+        assert icao_ranges.is_anonymous_icao("f00000") is False
+        assert icao_ranges.is_anonymous_icao("f07fff") is False
+        assert icao_ranges.is_anonymous_icao("f08000") is True
+
+    def test_known_unallocated_hex_stays_anonymous(self):
+        # 0x04E152 (55 real flights on the dev DB) is unallocated in Table 9-1
+        # (Kenya is 0x04C000-0x04CFFF, Liberia 0x050000): genuinely anonymous.
+        assert icao_ranges.is_anonymous_icao("04e152") is True
+        assert icao_ranges.icao_to_country("04e152") == "Unknown"
+
+    def test_block_sizes_are_annex_sizes_and_aligned(self):
+        for start, end, country, _iso in _table_blocks():
+            size = end - start + 1
+            assert size in _ALLOWED_SIZES, (country, hex(start), size)
+            assert start % size == 0, f"{country} {hex(start)} not aligned to {size}"
+
+    def test_table_blocks_do_not_overlap(self):
+        blocks = sorted(_table_blocks())
+        for (s1, e1, c1, _), (s2, e2, c2, _) in zip(blocks, blocks[1:]):
+            assert s2 > e1, (
+                f"overlap: {c1} {hex(s1)}-{hex(e1)} / {c2} {hex(s2)}-{hex(e2)}"
+            )
+
+    def test_documented_subranges_nest_inside_a_table_block(self):
+        blocks = _table_blocks()
+        sub = [r for r in icao_ranges._RAW if (r[0], r[1]) in _DOCUMENTED_SUBRANGES]
+        assert len(sub) == len(_DOCUMENTED_SUBRANGES)
+        for s, e, country, _ in sub:
+            assert any(bs <= s and e <= be for bs, be, *_ in blocks), country
+
+    def test_every_entry_has_iso2(self):
+        for start, _end, country, iso in icao_ranges._RAW:
+            if country.startswith("ICAO ("):
+                assert iso == "", country          # administrative blocks: no country
+            else:
+                assert len(iso) == 2 and iso.isupper() and iso.isalpha(), (country, iso)
+
+    def test_names_map_to_one_iso2(self):
+        seen: dict[str, str] = {}
+        for _s, _e, country, iso in icao_ranges._RAW:
+            assert seen.setdefault(country, iso) == iso, country
+
+    def test_table_size(self):
+        # 193 state/ICAO rows of Table 9-1 (196 incl. ICAO1 + two ICAO2 blocks)
+        # + the Hong Kong sub-range.  A deliberate edit of the table updates this.
+        assert len(icao_ranges._RAW) == 197
+
+    def test_python_and_sql_agree_on_every_block_edge(self):
+        conn = sqlite3.connect(":memory:")
+        conn.execute("CREATE TABLE t (icao_hex TEXT)")
+        addrs = set()
+        for start, end, _c, _i in icao_ranges._RAW:
+            for a in (start - 1, start, end, end + 1):
+                if 0 <= a <= 0xFFFFFF:
+                    addrs.add(format(a, "06x"))
+        conn.executemany("INSERT INTO t VALUES (?)", [(a,) for a in addrs])
+        anon = icao_ranges.anonymous_flag_sql("icao_hex", 16)
+        country = icao_ranges.country_sql_case("icao_hex")
+        for hex_, bit, ctry in conn.execute(
+                f"SELECT icao_hex, ({anon}), ({country}) FROM t"):
+            assert (bit == 16) == icao_ranges.is_anonymous_icao(hex_), hex_
+            assert ctry == icao_ranges.icao_to_country(hex_), hex_
