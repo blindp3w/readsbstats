@@ -146,7 +146,12 @@ def invalidate_adsbx(icao_hex: str) -> None:
 
 
 def clear_cache() -> None:
-    """Clear all caches — call after db_updater runs to pick up fresh data."""
+    """Clear all caches of the CURRENT process.
+
+    The caches are per process: a call in db_updater (its own process) or in
+    any other process does not clear the collector's or the web's copies.
+    Those pick up refreshed aircraft_db / airlines / adsbx_overrides rows for
+    entries they already cached only after a restart (A2611-51)."""
     _aircraft_cache.clear_locked()
     _airline_cache.clear_locked()
     _adsbx_cache.clear_locked()

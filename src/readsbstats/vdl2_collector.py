@@ -124,10 +124,12 @@ def _prune_loop() -> None:
     silently killing the thread. Waits on the stop event for responsive exit.
 
     The same thread builds the heavy stats indexes (``vdl2_db._DDL_HEAVY_INDEXES``)
-    right after the first successful prune: sequential on one connection, so the two
+    right after the first prune attempt: sequential on one connection, so the two
     heavy writers never fight for the write lock (a long catch-up prune would starve
-    CREATE INDEX past busy_timeout), and on the already-pruned table. A failed build
-    is retried on the next tick; until it succeeds the stats queries stay slow."""
+    CREATE INDEX past busy_timeout), and normally on the freshly pruned table. A
+    failed prune does not hold the build back (a prune that keeps failing must not
+    leave the stats queries slow forever; A2611-52). A failed build is retried on the
+    next tick; until it succeeds the stats queries stay slow."""
     conn = None
     indexes_ready = False
     try:
