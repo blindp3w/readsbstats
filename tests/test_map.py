@@ -33,6 +33,15 @@ def client(db_conn, monkeypatch):
         yield c
 
 
+class TestNoPrewarmerInTests:
+    def test_client_does_not_start_map_prewarmer(self, client):
+        """The conftest autouse fixture turns PREWARM_MAP_CACHE off, so the
+        lifespan of a TestClient must not leave a live prewarmer thread."""
+        assert config.PREWARM_MAP_CACHE is False
+        t = cache._prewarmer_thread
+        assert t is None or not t.is_alive()
+
+
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
