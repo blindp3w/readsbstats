@@ -5,6 +5,55 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 2.34.3 — 2026-11-29
+
+Time-handling, web UI and MCP fixes, plus a smaller first page load. No
+schema changes.
+
+### Fixed
+
+- **Stats use receiver local time.** "Activity by hour", the weekday-by-hour
+  heatmap and the daily unique-aircraft chart grouped flights by UTC. On a
+  receiver in Central Europe they ran one to two hours early, and late-evening
+  flights landed on the previous day. They now use local time.
+- **Date filters on `/api/flights` handle clock changes.** `date=` and
+  `date_to=` now end at the next local midnight instead of 24 hours later, so
+  the 23- and 25-hour days around a DST change no longer drop or double-count
+  an hour. Dates outside the supported range (`9999-12-31`, `0001-01-01`)
+  return a 400 instead of a server error.
+- **MCP: flights from the last few minutes are included.** `search_flights`
+  and `receiver_metrics` rounded the end of a relative window such as `24h`
+  down to the last 10 minutes (1 hour for long windows), so very recent
+  flights could be missed. Out-of-range dates now return a validation message
+  instead of "internal error".
+- **Web UI fixes:**
+  - Flight profile values match their unit labels. The chart showed feet and
+    knots under metric labels.
+  - Changing a History advanced filter returns to page 1. A stale page offset
+    could show "N flights match" above an empty table.
+  - Map Rewind speeds are correct. 1× used to replay at twice real time. It now
+    plays at real time with a constant lag behind live, and 2×, 5× and 10×
+    catch up.
+  - HIST mode opens one date picker. Two pickers were mounted and competed, so
+    the picker did not always open when entering HIST mode.
+  - The OOOI timeline shows taxi times that cross 00:00 UTC.
+  - VDL2 search keeps a trailing space while you type.
+  - Metrics "Max range" uses your distance units.
+
+### Changed
+
+- **Smaller first page load.** MapLibre (about 300 KB gzipped) is no longer
+  downloaded on every page; it loads with the Map page only. React Router
+  moved into the shared vendor chunk, which changes only when dependencies
+  change. The frontend build now fails if a heavy chunk (maps, charts or the
+  VDL2 decoder) is pulled into first paint.
+
+### Tests
+
+- The time-zone dependencies found in the backend and frontend suites are
+  fixed (they failed outside UTC/Central Europe), and the DST and local-time
+  cases above have tests.
+
 ## 2.34.2 — 2026-11-29
 
 Collector robustness fixes. No schema changes.

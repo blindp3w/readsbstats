@@ -128,15 +128,15 @@ const VDL2_FIELD_DEF: FieldDef = { key: 'has_acars', label: 'Has ACARS' };
 
 export default function HistoryPage() {
   // URL-state — all filters / sort / page survive refresh + back button.
-  const [dateFrom, setDateFrom] = useSearchParam('date_from', '');
-  const [dateTo, setDateTo] = useSearchParam('date_to', '');
-  const [icao, setIcao] = useSearchParam('icao', '');
-  const [callsign, setCallsign] = useSearchParam('callsign', '');
-  const [registration, setRegistration] = useSearchParam('registration', '');
-  const [aircraftType, setAircraftType] = useSearchParam('aircraft_type', '');
-  const [source, setSource] = useSearchParam('source', '');
-  const [flags, setFlags] = useSearchParam('flags', '');
-  const [squawk, setSquawk] = useSearchParam('squawk', '');
+  const [dateFrom] = useSearchParam('date_from', '');
+  const [dateTo] = useSearchParam('date_to', '');
+  const [icao] = useSearchParam('icao', '');
+  const [callsign] = useSearchParam('callsign', '');
+  const [registration] = useSearchParam('registration', '');
+  const [aircraftType] = useSearchParam('aircraft_type', '');
+  const [source] = useSearchParam('source', '');
+  const [flags] = useSearchParam('flags', '');
+  const [squawk] = useSearchParam('squawk', '');
   const [hasAcars] = useSearchParam('has_acars', '');
   // Gate the "Has ACARS" filter offer/badge on the read-only ATTACH being usable
   // (the bit the flights `has_acars` filter actually depends on), not just the
@@ -313,6 +313,13 @@ export default function HistoryPage() {
     }
   };
 
+  // Advanced-form field edit: set one filter AND reset pagination atomically.
+  // `replace: true` — these fire per keystroke, so they must rewrite the current
+  // history entry (A13-010) rather than push one each; the batch helper pushes
+  // by default, hence the explicit opt-in.
+  const setFilter = (key: string, value: string) =>
+    update({ [key]: value || null, offset: null }, { replace: true });
+
   const addFilter = (field: FieldKey, value: string | { from: string; to: string }) => {
     if (field === 'date' && typeof value === 'object') {
       update({
@@ -428,7 +435,7 @@ export default function HistoryPage() {
                 <DatePicker
                   id="f-date-from"
                   value={String(dateFrom)}
-                  onChange={(v) => setDateFrom(v)}
+                  onChange={(v) => setFilter('date_from', v)}
                   ariaLabel="From date"
                   data-testid="history-filter-date-from"
                 />
@@ -437,7 +444,7 @@ export default function HistoryPage() {
                 <DatePicker
                   id="f-date-to"
                   value={String(dateTo)}
-                  onChange={(v) => setDateTo(v)}
+                  onChange={(v) => setFilter('date_to', v)}
                   ariaLabel="To date"
                   data-testid="history-filter-date-to"
                 />
@@ -447,7 +454,7 @@ export default function HistoryPage() {
                   id="f-icao"
                   type="text"
                   value={String(icao)}
-                  onChange={(e) => setIcao(e.target.value)}
+                  onChange={(e) => setFilter('icao', e.target.value)}
                   placeholder="3c4b17"
                   autoCorrect="off"
                   autoCapitalize="off"
@@ -459,7 +466,7 @@ export default function HistoryPage() {
                   id="f-callsign"
                   type="text"
                   value={String(callsign)}
-                  onChange={(e) => setCallsign(e.target.value)}
+                  onChange={(e) => setFilter('callsign', e.target.value)}
                   placeholder="LOT"
                   data-testid="history-filter-callsign"
                 />
@@ -469,7 +476,7 @@ export default function HistoryPage() {
                   id="f-reg"
                   type="text"
                   value={String(registration)}
-                  onChange={(e) => setRegistration(e.target.value)}
+                  onChange={(e) => setFilter('registration', e.target.value)}
                   placeholder="SP-LRF"
                   data-testid="history-filter-registration"
                 />
@@ -479,7 +486,7 @@ export default function HistoryPage() {
                   id="f-type"
                   type="text"
                   value={String(aircraftType)}
-                  onChange={(e) => setAircraftType(e.target.value)}
+                  onChange={(e) => setFilter('aircraft_type', e.target.value)}
                   placeholder="B738"
                   data-testid="history-filter-type"
                 />
@@ -490,7 +497,7 @@ export default function HistoryPage() {
                     the boundary. The URL param stays empty for "no filter". */}
                 <Select
                   value={String(source) || ANY_VALUE}
-                  onValueChange={(v) => setSource(v === ANY_VALUE ? '' : v)}
+                  onValueChange={(v) => setFilter('source', v === ANY_VALUE ? '' : v)}
                 >
                   <SelectTrigger
                     id="f-source"
@@ -512,7 +519,7 @@ export default function HistoryPage() {
               <Field label="Flag" htmlFor="f-flags">
                 <Select
                   value={String(flags) || ANY_VALUE}
-                  onValueChange={(v) => setFlags(v === ANY_VALUE ? '' : v)}
+                  onValueChange={(v) => setFilter('flags', v === ANY_VALUE ? '' : v)}
                 >
                   <SelectTrigger
                     id="f-flags"
@@ -536,7 +543,7 @@ export default function HistoryPage() {
                   id="f-squawk"
                   type="text"
                   value={String(squawk)}
-                  onChange={(e) => setSquawk(e.target.value)}
+                  onChange={(e) => setFilter('squawk', e.target.value)}
                   placeholder="7700"
                   inputMode="numeric"
                   data-testid="history-filter-squawk"

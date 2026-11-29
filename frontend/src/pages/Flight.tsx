@@ -238,14 +238,20 @@ function OtherFlightsTable({ rows }: { rows: OtherFlight[] }) {
 // ---------------------------------------------------------------------------
 
 function FlightProfileChart({ positions }: { positions: Position[] }) {
-  const { altLabel, spdLabel, fmtTs, fmtAxisTime } = useFormat();
+  const { altLabel, spdLabel, fmtTs, fmtAxisTime, convAlt, convSpd } = useFormat();
   const [isolated, setIsolated] = useState<string | null>(null);
   const rows = useMemo<ProfileRow[]>(
     () =>
       positions
         .filter((p) => p.alt_baro != null || p.gs != null)
-        .map((p) => ({ ts: p.ts, alt: p.alt_baro, gs: p.gs })),
-    [positions],
+        // The API returns ft / kts; plot in the user's units so the data matches
+        // the axis labels (A2611-04).
+        .map((p) => {
+          const alt = convAlt(p.alt_baro);
+          const gs = convSpd(p.gs);
+          return { ts: p.ts, alt: alt == null ? null : Math.round(alt), gs: gs == null ? null : Math.round(gs) };
+        }),
+    [positions, convAlt, convSpd],
   );
   const option = useMemo(
     () => buildFlightProfileOption(rows, altLabel(), spdLabel(), fmtAxisTime, fmtTs, isolated),

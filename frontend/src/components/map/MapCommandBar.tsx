@@ -5,10 +5,18 @@ import { Badge } from '@/components/ui/Badge';
 import { ToggleGroupRoot, ToggleGroupItem } from '@/components/ui/ToggleGroup';
 import { cn } from '@/lib/cn';
 import { useFormat } from '@/hooks/useFormat';
+import { useMatchMedia } from '@/hooks/useIsMobile';
 import { MapModeControl, type Mode } from './MapModeControl';
 import { MapLayersControl } from './MapLayersControl';
 import { MapHistDatePicker } from './MapHistDatePicker';
 import { MapRewindControls, type PlaybackSpeed } from './MapRewindControls';
+
+// The bar's own `sm` breakpoint. Tailwind v4 `sm:` is `min-width: 40rem`, and
+// rem in a media query follows the browser's default font size, so this must be
+// rem too (a px value diverges from the CSS variants when the default isn't
+// 16 px). 39.99rem = just below 40rem; avoids the `width <` range syntax for
+// older Safari.
+export const BELOW_SM_QUERY = '(max-width: 39.99rem)';
 
 export type MapWindow = '24h' | '7d' | '30d' | 'all';
 
@@ -121,6 +129,11 @@ export function MapCommandBar(props: Props) {
   } = props;
 
   const { fmtTs } = useFormat();
+  // The bar's own `sm` breakpoint (Tailwind sm = 40rem): below it the mobile
+  // panel is the visible variant, at/above it the desktop row. Chosen in JS —
+  // not just by CSS visibility — so stateful children (the default-open HIST
+  // date picker) are mounted once, in the visible variant only.
+  const belowSm = useMatchMedia(BELOW_SM_QUERY);
   const rootRef = useRef<HTMLDivElement | null>(null);
 
   // iPhone condensed/expanded state.
@@ -132,7 +145,7 @@ export function MapCommandBar(props: Props) {
   const [prevMode, setPrevMode] = useState<Mode>(mode);
   if (mode !== prevMode) {
     setPrevMode(mode);
-    if (mode !== 'live') {
+    if (mode !== 'live' && belowSm) {
       setMobileExpanded(true);
     }
   }
@@ -193,6 +206,8 @@ export function MapCommandBar(props: Props) {
 
   // The picker remounts each time mode flips into 'hist', so defaultOpen
   // re-fires the auto-open behavior on entry without any extra plumbing.
+  // Rendered in ONE place only (desktop row when !belowSm, mobile panel when
+  // belowSm); two default-open pickers would fight over the popover.
   const histChip = mode === 'hist' && (
     <MapHistDatePicker
       dateISO={histDateISO}
@@ -272,7 +287,7 @@ export function MapCommandBar(props: Props) {
         <div className="flex lg:hidden">
           <MapLayersControl variant="popover" {...layersProps} />
         </div>
-        {histChip}
+        {!belowSm && histChip}
         <div className="ml-auto">{snapshotBlock}</div>
       </div>
 
@@ -311,7 +326,7 @@ export function MapCommandBar(props: Props) {
             <MapLayersControl variant="popover" {...layersProps} />
             {rangePills}
           </div>
-          {histChip}
+          {belowSm && histChip}
           <div>{snapshotBlock}</div>
         </div>
       )}

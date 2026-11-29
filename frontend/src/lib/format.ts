@@ -20,21 +20,32 @@ const NM_TO_KM = 1.852;
 const NM_TO_MI = 1.15078;
 const FT_TO_M = 0.3048;
 
+/** Altitude in the user's unit (m for metric, ft otherwise), unrounded. null in, null out. */
+export function convAlt(ft: number | null | undefined, units: UnitSystem): number | null {
+  if (ft == null) return null;
+  return units === 'metric' ? ft * FT_TO_M : ft;
+}
+
+/** Ground speed in the user's unit (km/h, mph or kts), unrounded. null in, null out. */
+export function convSpd(kts: number | null | undefined, units: UnitSystem): number | null {
+  if (kts == null) return null;
+  if (units === 'metric') return kts * KTS_TO_KMH;
+  if (units === 'imperial') return kts * KTS_TO_MPH;
+  return kts;
+}
+
 export function fmtAlt(ft: number | null | undefined, units: UnitSystem, showUnit = true): string {
-  if (ft == null) return '—';
-  if (units === 'metric') {
-    return Math.round(ft * FT_TO_M).toLocaleString() + (showUnit ? ' m' : '');
-  }
-  return Math.round(ft).toLocaleString() + (showUnit ? ' ft' : '');
+  const v = convAlt(ft, units);
+  if (v == null) return '—';
+  return Math.round(v).toLocaleString() + (showUnit ? (units === 'metric' ? ' m' : ' ft') : '');
 }
 
 export function fmtSpd(kts: number | null | undefined, units: UnitSystem, showUnit = true): string {
-  if (kts == null) return '—';
-  if (units === 'metric')
-    return Math.round(kts * KTS_TO_KMH).toLocaleString() + (showUnit ? ' km/h' : '');
-  if (units === 'imperial')
-    return Math.round(kts * KTS_TO_MPH).toLocaleString() + (showUnit ? ' mph' : '');
-  return Math.round(kts).toString() + (showUnit ? ' kts' : '');
+  const v = convSpd(kts, units);
+  if (v == null) return '—';
+  if (units === 'metric') return Math.round(v).toLocaleString() + (showUnit ? ' km/h' : '');
+  if (units === 'imperial') return Math.round(v).toLocaleString() + (showUnit ? ' mph' : '');
+  return Math.round(v).toString() + (showUnit ? ' kts' : '');
 }
 
 export function fmtDist(nm: number | null | undefined, units: UnitSystem, showUnit = true): string {

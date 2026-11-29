@@ -3,6 +3,7 @@ Tests for web.py — pure helpers and API endpoints via FastAPI TestClient.
 Uses an in-memory SQLite database injected by patching _deps._db.
 """
 
+import datetime
 import json
 import logging
 import sqlite3
@@ -469,7 +470,9 @@ class TestApiFlightsDateRange:
 
     def test_date_overrides_range(self, client, db_conn):
         # When `date` is set, the range params are ignored.
-        insert_flight(db_conn, icao="aa1111", first_seen=1_000_000, last_seen=1_001_000)
+        # local noon of 1970-01-12, so the case holds in any host time zone
+        noon = int(datetime.datetime(1970, 1, 12, 12, 0).timestamp())
+        insert_flight(db_conn, icao="aa1111", first_seen=noon, last_seen=noon + 1000)
         r = client.get("/api/flights?date=1970-01-12&date_from=2999-01-01")
         assert r.status_code == 200
         icaos = {f["icao_hex"] for f in r.json()["flights"]}
@@ -2793,7 +2796,8 @@ class TestApiStats:
         insert_flight(db_conn, icao="aa0002", first_seen=now - 60)
         r = client.get("/api/stats")
         days = [row["day"] for row in r.json()["daily_unique_aircraft"]]
-        today_str = _dt.datetime.fromtimestamp(now, _dt.timezone.utc).strftime("%Y-%m-%d")
+        # Buckets are receiver-local dates (A2611-05), so "today" is the local date.
+        today_str = _dt.datetime.fromtimestamp(now).strftime("%Y-%m-%d")
         assert today_str in days, f"today's bar must be present, got {days}"
 
 

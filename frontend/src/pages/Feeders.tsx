@@ -72,8 +72,8 @@ export default function FeedersPage() {
 
       {q.data && !q.data.has_feeders && (
         <Alert variant="info" data-testid="feeders-not-configured">
-          No feeders configured. Set <code>RSBS_FEEDERS</code> in the systemd service file to
-          monitor third-party feeders.
+          No feeders configured. Set <code>RSBS_FEEDERS</code> in{' '}
+          <code>/etc/readsbstats/readsbstats.env</code> to monitor third-party feeders.
         </Alert>
       )}
 

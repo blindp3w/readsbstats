@@ -236,7 +236,7 @@ def _stats_top_airports(conn, ctx: _StatsCtx) -> list[dict]:
 def _stats_hourly_distribution(conn, ctx: _StatsCtx) -> list[dict]:
     rows = conn.execute(
         f"""
-        SELECT CAST(strftime('%H', first_seen, 'unixepoch') AS INTEGER) AS hour,
+        SELECT CAST(strftime('%H', first_seen, 'unixepoch', 'localtime') AS INTEGER) AS hour,
                COUNT(*) AS count
         FROM flights {ctx.fw}
         GROUP BY hour
@@ -252,7 +252,7 @@ def _stats_daily_unique(conn, ctx: _StatsCtx) -> list[dict]:
     if not ctx.filtered:
         rows = conn.execute(
             """
-            SELECT date(first_seen, 'unixepoch') AS day,
+            SELECT date(first_seen, 'unixepoch', 'localtime') AS day,
                    COUNT(DISTINCT icao_hex) AS unique_aircraft,
                    COUNT(*) AS flights
             FROM flights
@@ -262,7 +262,7 @@ def _stats_daily_unique(conn, ctx: _StatsCtx) -> list[dict]:
             LIMIT 31
             """,
             # LIMIT 31 not 30: cutoff_30d is `now - 30*86400` (an instant, not a
-            # day boundary), so the WHERE typically straddles 31 distinct UTC
+            # day boundary), so the WHERE typically straddles 31 distinct local
             # date strings (partial start day + 30 full days ending today). With
             # ASC ordering, LIMIT 30 would truncate today's bar.
             (ctx.cutoff_30d,),
@@ -270,7 +270,7 @@ def _stats_daily_unique(conn, ctx: _StatsCtx) -> list[dict]:
     else:
         rows = conn.execute(
             f"""
-            SELECT date(first_seen, 'unixepoch') AS day,
+            SELECT date(first_seen, 'unixepoch', 'localtime') AS day,
                    COUNT(DISTINCT icao_hex) AS unique_aircraft,
                    COUNT(*) AS flights
             FROM flights
@@ -373,8 +373,8 @@ def _stats_top_countries(conn, ctx: _StatsCtx) -> list[dict]:
 def _stats_heatmap(conn, ctx: _StatsCtx) -> list[dict]:
     rows = conn.execute(
         f"""
-        SELECT CAST(strftime('%w', first_seen, 'unixepoch') AS INT) AS dow,
-               CAST(strftime('%H', first_seen, 'unixepoch') AS INT) AS hour,
+        SELECT CAST(strftime('%w', first_seen, 'unixepoch', 'localtime') AS INT) AS dow,
+               CAST(strftime('%H', first_seen, 'unixepoch', 'localtime') AS INT) AS hour,
                COUNT(*) AS count
         FROM flights {ctx.fw}
         GROUP BY dow, hour

@@ -11,11 +11,11 @@ import { Badge } from '@/components/ui/Badge';
 import type { Settings } from '@/lib/types';
 
 // Mirrors the v1 Jinja /settings page. Data comes from GET /api/settings —
-// the single source of truth (see web.py::_settings_payload). All sensitive
-// values are masked server-side before we ever see them.
+// the single source of truth (see api/settings.py::_settings_payload). All
+// sensitive values are masked server-side before we ever see them.
 //
 // Read-only display. No mutations, no "edit settings" UI — env vars are
-// changed by editing the systemd service file, which is intentional.
+// changed by editing /etc/readsbstats/readsbstats.env, which is intentional.
 
 interface SettingMeta {
   env_var: string;

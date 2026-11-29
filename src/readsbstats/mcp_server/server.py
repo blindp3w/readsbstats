@@ -185,7 +185,7 @@ def build_server(api: ApiClient, limiter: limits.Limiter) -> MCPServer:
         matches and up to 50 flights per call (id, aircraft, route, times, peak altitude,
         speed and distance). Use the id with get_flight or flight_profile."""
         async def body(_, located):
-            frm, to = timeparse.resolve_period(period, allow_all=True)
+            frm, to = timeparse.resolve_period(period, allow_all=True, snap=False)
             query = {
                 "from": frm, "to": to, "callsign": callsign, "registration": registration,
                 "icao": icao_hex.lower().lstrip("~") if icao_hex else None,
@@ -408,7 +408,7 @@ def build_server(api: ApiClient, limiter: limits.Limiter) -> MCPServer:
         """Receiver time series: min, average, max, last and up to 48 sampled points per
         metric over a period of at most 7 days."""
         async def body(_, located):
-            frm, to = timeparse.resolve_period(period, max_days=7)
+            frm, to = timeparse.resolve_period(period, max_days=7, snap=False)
             names = list(dict.fromkeys(metrics))
             raw = _dict(await api.call("metrics", query={
                 "from": frm, "to": to, "metrics": ",".join(names)}))

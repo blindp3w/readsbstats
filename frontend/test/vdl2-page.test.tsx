@@ -62,6 +62,31 @@ beforeEach(() => {
 });
 
 describe('Vdl2 page', () => {
+  // A2611-44 — the debounce writes qInput.trim() to the URL; the render-phase
+  // resync must not copy that trimmed value back over what the user typed.
+  it('keeps a trailing space typed in the search box after the debounce fires', async () => {
+    stubFetch({ vdl2_enabled: true });
+    const { findByTestId } = renderPage();
+    const input = (await findByTestId('vdl2-search')) as HTMLInputElement;
+    fireEvent.change(input, { target: { value: 'gate ' } });
+    expect(input.value).toBe('gate ');
+    await new Promise((r) => setTimeout(r, 450)); // > 300 ms debounce, URL updated to q=gate
+    expect(input.value).toBe('gate ');
+    // the next keystroke continues from "gate ", not "gate"
+    fireEvent.change(input, { target: { value: 'gate 12' } });
+    expect(input.value).toBe('gate 12');
+  });
+
+  it('still resyncs the box when q changes externally (Clear filters)', async () => {
+    stubFetch({ vdl2_enabled: true });
+    const { findByTestId, getByText } = renderPage();
+    const input = (await findByTestId('vdl2-search')) as HTMLInputElement;
+    fireEvent.change(input, { target: { value: 'gate' } });
+    await new Promise((r) => setTimeout(r, 450));
+    fireEvent.click(getByText(/clear/i));
+    await waitFor(() => expect(input.value).toBe(''));
+  });
+
   it('renders the message feed when enabled', async () => {
     stubFetch({
       vdl2_enabled: true,

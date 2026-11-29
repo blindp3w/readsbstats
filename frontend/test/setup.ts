@@ -1,4 +1,10 @@
 // vitest setup — runs before each test file
+// Pin the timezone first: date/clock-format assertions (test/format.test.ts)
+// are written against UTC, and Vitest does NOT default to UTC — it inherits the
+// machine's TZ. Node re-reads process.env.TZ at runtime, so this applies to
+// every Date created afterwards in this worker.
+// (`process` is untyped here: the app tsconfig has no node types.)
+(globalThis as unknown as { process: { env: Record<string, string> } }).process.env.TZ = 'UTC';
 import '@testing-library/jest-dom/vitest';
 import { vi } from 'vitest';
 

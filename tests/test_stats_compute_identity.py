@@ -35,6 +35,14 @@ _FCOLS = (
 )
 
 
+@pytest.fixture(autouse=True)
+def setup(tz):
+    """The golden payload buckets by receiver local time; pin UTC so it is
+    host-independent."""
+    tz("UTC")
+    yield
+
+
 def _flight(conn, icao, cs, reg, typ, sq, fs, ls, alt, gs, dist, bearing, tp, adsb, mlat, src):
     conn.execute(
         f"INSERT INTO flights ({_FCOLS}) VALUES ({','.join('?' * 19)})",

@@ -12,7 +12,7 @@ import {
   unixToISO,
 } from '@/lib/mapTime';
 
-const PLAYBACK_TICK_MS = 1000; // 1 s real time per tick
+export const PLAYBACK_TICK_MS = 1000; // 1 s real time per tick
 
 // HIST default time-of-day when the user picks a date without touching the
 // time picker. Noon catches the busy mid-day window for most receivers.
@@ -82,7 +82,11 @@ export function useMapPlaybackState(maxRewindSec: number): MapPlaybackState {
     const id = window.setInterval(() => {
       if (mode === 'rewind') {
         setRewindOffsetSec((v) => {
-          const next = Math.max(0, v - speed * (PLAYBACK_TICK_MS / 1000));
+          // Viewed time = now - offset, and `now` already advances 1 s/s, so
+          // the offset only shrinks by the EXTRA (speed - 1) s per real second:
+          // 1x = real time at a constant lag (never catches up by itself),
+          // 2x/5x/10x close the gap at 1/4/9 s per second. (A2611-21)
+          const next = Math.max(0, v - (speed - 1) * (PLAYBACK_TICK_MS / 1000));
           if (next === 0) {
             // Reached now — switch back to live and stop the timer.
             setPlaying(false);

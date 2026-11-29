@@ -4,13 +4,15 @@
 // Coordinate-order swap: the backend returns positions as [lat, lon]; GeoJSON
 // and MapLibre use [lng, lat]. The swap happens here, once, at this boundary.
 //
-// Known cosmetic limitation (audit 2026-06-15, A8): an isolated position whose
-// source colour differs from its neighbours — or a length-1 run at the very
-// start — is dropped from the line, because a LineString needs ≥2 vertices and
-// a 1-vertex LineString is invalid GeoJSON. The effect is one ~pixel of the
-// "wrong" colour on the adjacent segment; negligible for a flight track. If it
-// ever matters, render isolated fixes as a CircleLayer rather than forcing a
-// degenerate LineString.
+// Known cosmetic limitation (audit 2026-06-15, A8): only a length-1 run at the
+// very START of the track loses its own colour — a LineString needs ≥2
+// vertices and a 1-vertex LineString is invalid GeoJSON, so that point just
+// seeds the next run and is drawn in the next run's colour. An isolated
+// differently-coloured fix in the MIDDLE of the track is NOT dropped: every
+// colour change seeds the next run with the previous point, so it gets its own
+// 2-vertex segment (previous point -> isolated fix) in its own colour (see
+// test/route-segments.test.ts). If the leading case ever matters, render
+// isolated fixes as a CircleLayer rather than forcing a degenerate LineString.
 
 export interface RoutePosition {
   ts: number;

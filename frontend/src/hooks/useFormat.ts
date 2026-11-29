@@ -1,6 +1,8 @@
 import { useUnitsStore } from '@/store/units';
 import { useClockStore } from '@/store/clockFormat';
 import {
+  convAlt as _convAlt,
+  convSpd as _convSpd,
   fmtAlt as _fmtAlt,
   fmtSpd as _fmtSpd,
   fmtDist as _fmtDist,
@@ -24,6 +26,8 @@ export function useFormat() {
   return {
     units,
     clockFormat,
+    convAlt: (ft: number | null | undefined) => _convAlt(ft, units),
+    convSpd: (kts: number | null | undefined) => _convSpd(kts, units),
     fmtAlt: (ft: number | null | undefined, showUnit = true) => _fmtAlt(ft, units, showUnit),
     fmtSpd: (kts: number | null | undefined, showUnit = true) => _fmtSpd(kts, units, showUnit),
     fmtDist: (nm: number | null | undefined, showUnit = true) => _fmtDist(nm, units, showUnit),

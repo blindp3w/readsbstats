@@ -2,7 +2,9 @@
 
 Snapping makes repeated questions hit the stats response cache: two calls in
 the same slot get identical (from, to). Relative windows end at *now* floored
-to 10 minutes (1 hour when the span exceeds 7 days).
+to 10 minutes (1 hour when the span exceeds 7 days). Only the cached ``stats``
+tool snaps; uncached tools pass ``snap=False`` so the window ends just after
+*now* and a flight seen seconds ago is not cut off.
 """
 
 from __future__ import annotations
@@ -21,12 +23,19 @@ _DST_SLACK_S = 3600       # a window of whole local days can be 1 h longer than 
 
 
 def _midnight(d: date) -> int:
-    return int(datetime(d.year, d.month, d.day).timestamp())      # naive = host-local
+    try:
+        return int(datetime(d.year, d.month, d.day).timestamp())      # naive = host-local
+    except (OverflowError, OSError, ValueError):
+        raise ValueError(f"date {d} is out of range") from None
 
 
 def day_bounds(day: date) -> tuple[int, int]:
     """[local midnight, next local midnight) as epoch seconds (DST-correct)."""
-    return _midnight(day), _midnight(day + timedelta(days=1))
+    try:
+        nxt = day + timedelta(days=1)
+    except OverflowError:
+        raise ValueError(f"date {day} is out of range") from None
+    return _midnight(day), _midnight(nxt)
 
 
 def _parse_date(s: str) -> date:
@@ -56,8 +65,13 @@ def parse_instant(s: str, *, now: float | None = None) -> int:
 
 def resolve_period(period: str | None, *, now: float | None = None, default: str = "24h",
                    max_days: int | None = None, allow_all: bool = False,
+                   snap: bool = True,
                    ) -> tuple[int | None, int | None]:
-    """Turn a period string into snapped epoch bounds ``(from, to)``.
+    """Turn a period string into epoch bounds ``(from, to)``.
+
+    With *snap* (default) relative windows end at a floored *now* so repeated
+    calls share a cache key; with ``snap=False`` they end at ``int(now) + 1``
+    (half-open, so a flight first seen this second is included).
 
     Accepts ``today``, ``yesterday``, ``YYYY-MM-DD``, ``YYYY-MM-DD..YYYY-MM-DD``
     (inclusive), ``<N>h`` (1-720), ``<N>d`` (1-3650) and, if *allow_all*, ``all``.
@@ -90,8 +104,11 @@ def resolve_period(period: str | None, *, now: float | None = None, default: str
         if unit == "d" and not 1 <= n <= 3650:
             raise ValueError(f"invalid period {period!r}: days must be 1-3650; " + hint)
         span = n * (3600 if unit == "h" else 86400)
-        snap = _SNAP_LONG_S if span > _SHORT_SPAN_S else _SNAP_SHORT_S
-        to = int(ts // snap * snap)
+        if snap:
+            slot = _SNAP_LONG_S if span > _SHORT_SPAN_S else _SNAP_SHORT_S
+            to = int(ts // slot * slot)
+        else:
+            to = int(ts) + 1
         frm = to - span
     else:
         raise ValueError(f"invalid period {period!r}; " + hint)

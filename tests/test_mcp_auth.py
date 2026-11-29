@@ -291,7 +291,8 @@ _FORBIDDEN = re.compile(
     r"^\s*(?:from\s+readsbstats\.(?:database|api)\b"
     r"|import\s+readsbstats\.(?:database|api)\b"
     r"|from\s+\.\.(?:database|api)\b"
-    r"|from\s+readsbstats\s+import\s+[^\n]*\b(?:database|api)\b)", re.M)
+    r"|from\s+readsbstats\s+import\s+[^\n]*\b(?:database|api)\b"
+    r"|from\s+\.\.\s+import\s+[^\n]*\b(?:database|api)\b)", re.M)
 
 
 def test_mcp_server_never_imports_database_or_api():
@@ -304,7 +305,8 @@ def test_mcp_server_never_imports_database_or_api():
 def test_import_scan_pattern_detects_violations():
     for bad in ("from readsbstats import database", "from readsbstats.api._deps import x",
                 "from ..database import x", "from readsbstats import config, api",
-                "import readsbstats.database"):
+                "import readsbstats.database", "from .. import cleaners, database",
+                "from .. import api"):
         assert _FORBIDDEN.search(bad), bad
     for good in ("from readsbstats import config, http_safe", "from .. import config",
                  "from . import auth"):

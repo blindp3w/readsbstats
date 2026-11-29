@@ -48,7 +48,8 @@ describe('routeFitKey', () => {
     expect(routeFitKey(a)).not.toBe(routeFitKey(b));
   });
 
-  it('returns a stable empty-track key for zero points', () => {
-    expect(routeFitKey([])).toBe(routeFitKey([]));
+  it('returns the concrete empty-track key for zero points, distinct from a 1-point key', () => {
+    expect(routeFitKey([])).toBe('0');
+    expect(routeFitKey([])).not.toBe(routeFitKey([[10, 50]]));
   });
 });
