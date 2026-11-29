@@ -6,15 +6,15 @@ this module; it ships in the package only so `python -m readsbstats.sim` works
 on a dev box and `tests/test_sim.py` can import its helpers. Do not wire it into
 any production code path.
 
-Writes a readsb-compatible aircraft.json to a file at POLL_INTERVAL_SEC
-intervals. Use this to test the collector without a live readsb feed.
+Writes a readsb-compatible aircraft.json to a file every INTERVAL (5)
+seconds. Use this to test the collector without a live readsb feed.
 
 Usage:
     python -m readsbstats.sim                  # writes to /tmp/rsbs_sim.json
     python -m readsbstats.sim /tmp/custom.json # custom path
 
 Then run the collector pointed at the same file:
-    RSBS_AIRCRAFT_JSON=/tmp/rsbs_sim.json RSBS_DB_PATH=./db/history.db python collector.py
+    RSBS_AIRCRAFT_JSON=/tmp/rsbs_sim.json RSBS_DB_PATH=./db/history.db python -m readsbstats.collector
 """
 
 import json
@@ -43,15 +43,22 @@ AIRCRAFT_DEFS = [
     ("50174c", "BTI571",  "YL-BBX", "AT75", "A2"),
 ]
 
-# Each aircraft orbits at a different radius and speed
+# Each aircraft orbits the receiver at its own radius and ground speed. The
+# angular speed is DERIVED from gs and radius (v = r * omega), so the speed
+# implied by consecutive positions matches the reported gs — drawing it
+# independently made far orbits "fly" at thousands of knots and trip the
+# collector's ghost filter.
 def _make_state(seed: int):
     rng = random.Random(seed)
+    radius_nm = rng.uniform(30, 380)          # distance from receiver
+    gs_kts = rng.randint(180, 480)
     return {
-        "radius_nm": rng.uniform(30, 380),    # distance from receiver
+        "radius_nm": radius_nm,
         "bearing0":  rng.uniform(0, 360),     # starting bearing (degrees)
-        "speed_dps": rng.uniform(0.05, 0.3),  # degrees per second (angular speed)
+        # degrees per second: (nm/s along the orbit) / radius, in degrees
+        "speed_dps": math.degrees(gs_kts / 3600.0 / radius_nm),
         "alt_ft":    rng.choice([3000, 8000, 15000, 25000, 33000, 37000, 40000]),
-        "gs_kts":    rng.randint(180, 480),
+        "gs_kts":    gs_kts,
         "squawk":    f"{rng.randint(1000, 7776):04d}",
         "rssi":      rng.uniform(-25.0, -5.0),
         "source":    rng.choice(["adsb_icao", "adsb_icao", "adsb_icao", "mlat"]),

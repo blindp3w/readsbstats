@@ -51,7 +51,8 @@ fi
 # The React SPA is built on the dev machine; the Pi never installs Node. We
 # ship the dist/ tree via rsync. Without a freshness check, "git pull && bash
 # update.sh" silently ships yesterday's dist whenever the developer forgot to
-# rebuild. Compare mtimes of frontend/src + package-lock.json against
+# rebuild. Compare mtimes of every build input (src/, public/, index.html,
+# vite.config.ts, package.json, tsconfig*.json) and package-lock.json against
 # frontend/dist/index.html and abort if anything's newer.
 FRONTEND_DIR="$SRC_DIR/frontend"
 if [[ -d "$FRONTEND_DIR/src" ]]; then
@@ -59,8 +60,18 @@ if [[ -d "$FRONTEND_DIR/src" ]]; then
     echo "ERROR: $FRONTEND_DIR/dist not built — run 'cd frontend && npm run build' first" >&2
     exit 1
   fi
-  if [[ -n "$(find "$FRONTEND_DIR/src" -newer "$FRONTEND_DIR/dist/index.html" -print -quit 2>/dev/null)" ]]; then
-    echo "ERROR: frontend/src has changes newer than frontend/dist — rebuild first:" >&2
+  STALE_INPUT="$(
+    {
+      find "$FRONTEND_DIR/src" "$FRONTEND_DIR/public" \
+        -newer "$FRONTEND_DIR/dist/index.html" -print -quit 2>/dev/null
+      find "$FRONTEND_DIR" -maxdepth 1 -type f \
+        \( -name index.html -o -name vite.config.ts -o -name package.json \
+           -o -name 'tsconfig*.json' \) \
+        -newer "$FRONTEND_DIR/dist/index.html" -print -quit 2>/dev/null
+    } | head -n 1
+  )"
+  if [[ -n "$STALE_INPUT" ]]; then
+    echo "ERROR: ${STALE_INPUT#"$SRC_DIR"/} is newer than frontend/dist — rebuild first:" >&2
     echo "       cd frontend && npm run build" >&2
     exit 1
   fi

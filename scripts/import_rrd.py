@@ -207,7 +207,7 @@ def merge_tier(rrd_dir: str, resolution: int,
 # ---------------------------------------------------------------------------
 
 def import_rows(conn: sqlite3.Connection | None, rows: dict[int, dict],
-                dry_run: bool) -> int:
+                dry_run: bool, seen: set[int] | None = None) -> int:
     """
     Insert merged rows into receiver_stats.
     Returns the number of rows actually inserted (real run) or that WOULD be
@@ -215,6 +215,11 @@ def import_rows(conn: sqlite3.Connection | None, rows: dict[int, dict],
     count excludes timestamps already present — so the preview matches a real
     INSERT OR IGNORE run on a partially-populated DB; ``conn=None`` counts every
     row as net-new.
+
+    ``seen`` (dry-run only): timestamps already counted by earlier tiers. The
+    tiers overlap in time and a coarse grid is a subset of the 60 s grid, so a
+    real run's INSERT OR IGNORE counts each ts once; a dry-run must do the same.
+    The set is updated in place with the timestamps counted here.
     """
     if not rows:
         return 0
@@ -232,6 +237,8 @@ def import_rows(conn: sqlite3.Connection | None, rows: dict[int, dict],
             }
         except sqlite3.OperationalError:
             existing = set()
+    if dry_run and seen is not None:
+        existing = existing | seen
 
     inserted = 0
     batch = 0
@@ -239,6 +246,8 @@ def import_rows(conn: sqlite3.Connection | None, rows: dict[int, dict],
         if dry_run:
             if ts not in existing:
                 inserted += 1
+                if seen is not None:
+                    seen.add(ts)
             continue
         values = tuple(rows[ts].get(c) for c in _COLS)
         cur = conn.execute(_INSERT_SQL, (ts, *values))
@@ -341,6 +350,7 @@ def main() -> None:
             conn = None
 
     total_inserted = 0
+    seen: set[int] = set()   # dry-run: ts already counted by an earlier tier
 
     for resolution, max_rows in RESOLUTIONS:
         # Each tier only covers its own time window
@@ -359,7 +369,7 @@ def main() -> None:
             # a read-only connection (used to count net-new timestamps), so keying
             # on `conn is not None` would take the write path and fail against a
             # read-only DB. import_rows handles all three (conn, dry_run) cases.
-            inserted = import_rows(conn, merged, dry_run=args.dry_run)
+            inserted = import_rows(conn, merged, dry_run=args.dry_run, seen=seen)
             total_inserted += inserted
             print(f"  Inserted: {inserted} new rows (skipped {len(merged) - inserted} duplicates)")
         print()

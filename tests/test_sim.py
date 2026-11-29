@@ -185,3 +185,36 @@ class TestMain:
 
         data = json.loads((tmp_path / "aircraft.json").read_text())
         assert len(data["aircraft"]) == 8  # len(AIRCRAFT_DEFS)
+
+
+# ---------------------------------------------------------------------------
+# A2611-50: implied orbital speed matches the reported gs
+# ---------------------------------------------------------------------------
+
+class TestImpliedSpeed:
+    """speed_dps was drawn independently of gs_kts/radius, so at 380 nm an
+    aircraft 'flew' at several thousand knots while reporting gs ~300 — the
+    collector's ghost filter (MAX_SPEED_KTS) would drop the positions."""
+
+    DT = 5.0
+
+    def test_implied_speed_consistent_with_reported_gs(self):
+        from readsbstats import config, geo
+        t0 = 1_700_000_000.0
+        before = {a["hex"]: a for a in sim._build_aircraft_list(t0)}
+        after = {a["hex"]: a for a in sim._build_aircraft_list(t0 + self.DT)}
+        assert before
+        for icao, a in before.items():
+            b = after[icao]
+            dist = geo.haversine_nm(a["lat"], a["lon"], b["lat"], b["lon"])
+            implied = dist / (self.DT / 3600.0)
+            assert implied <= config.MAX_SPEED_KTS, (icao, implied)
+            assert abs(implied - a["gs"]) <= config.MAX_GS_DEVIATION_KTS, (
+                icao, implied, a["gs"])
+
+    def test_speed_dps_derived_from_gs_and_radius(self):
+        import math
+        for seed in range(30):
+            st = sim._make_state(seed)
+            expected = math.degrees(st["gs_kts"] / 3600.0 / st["radius_nm"])
+            assert st["speed_dps"] == pytest.approx(expected)
