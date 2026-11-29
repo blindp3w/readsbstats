@@ -1861,6 +1861,7 @@ def main() -> None:
 
     database.init_db()
     _load_active(conn)
+    rollups.mark_live_start(conn, int(time.time()))
     if notifier.telegram_enabled():
         _load_notified(conn)
         _load_last_summary_date(conn)
