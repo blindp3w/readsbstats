@@ -1638,7 +1638,7 @@ def _load_notified(conn: sqlite3.Connection) -> None:
             FROM (SELECT DISTINCT icao_hex FROM flights) u
             LEFT JOIN aircraft_db adb ON adb.icao_hex = u.icao_hex
             LEFT JOIN adsbx_overrides axo ON axo.icao_hex = u.icao_hex
-            WHERE ((COALESCE(adb.flags, 0) | COALESCE(axo.flags, 0)) & 3) != 0
+            WHERE ((COALESCE(adb.flags, 0) | COALESCE(axo.flags, 0)) & {config.FLAG_MILITARY | config.FLAG_INTERESTING}) != 0
                OR ({anon_sql}) != 0
             """
         )

@@ -83,6 +83,18 @@ class TestCleanShortText:
         # Control chars are removed before the length cap is applied.
         assert clean_short_text("A\x00B\x00C\x00D", 3) == "ABC"
 
+    def test_trailing_space_before_control_char_is_stripped(self):
+        # A2611-43: control chars are removed BEFORE strip(), so a control
+        # char hiding next to whitespace cannot leave a trailing space.
+        assert clean_short_text("D-AIBF \x00", 32) == "D-AIBF"
+        assert clean_short_text("\x00 ABC", 32) == "ABC"
+
+    def test_truncation_does_not_end_on_space(self):
+        assert clean_short_text("AB CD", 3) == "AB"
+
+    def test_inner_tab_and_newline_preserved(self):
+        assert clean_short_text("a\tb\nc", 32) == "a\tb\nc"
+
     def test_newline_only_input_strips_to_none(self):
         # A leading/trailing newline is whitespace, so .strip() removes it
         # first; a pure-newline string strips to empty → None.

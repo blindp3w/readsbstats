@@ -151,10 +151,15 @@ _real_getaddrinfo = socket.getaddrinfo
 #   2002::/16      — 6to4 (RFC 3056)
 #   2001::/32      — Teredo (RFC 4380)
 #   fec0::/10      — deprecated site-local (RFC 3879)
+#   ::/96          — IPv4-compatible, deprecated (RFC 4291): ::169.254.169.254
+#   ::ffff:0:0:0/96 — SIIT (RFC 2765): ::ffff:0:a9fe:a9fe
+# is_global is True for both on current CPython. IPv4-mapped ::ffff:a.b.c.d
+# is unwrapped in _ip_is_public so the v4 rules apply whatever the
+# interpreter's patch level (CVE-2024-4032 / gh-113171 changed is_global).
 _SSRF_DENY_NETS = [
     ipaddress.ip_network(n)
     for n in ("64:ff9b::/96", "64:ff9b:1::/48", "2002::/16",
-              "2001::/32", "fec0::/10")
+              "2001::/32", "fec0::/10", "::/96", "::ffff:0:0:0/96")
 ]
 
 
@@ -174,6 +179,9 @@ def _ip_is_public(addr: str) -> bool:
         ip = ipaddress.ip_address(addr)
     except ValueError:
         return False
+    # IPv4-mapped (::ffff:a.b.c.d): judge the embedded v4 by the v4 rules.
+    if ip.version == 6 and ip.ipv4_mapped is not None:
+        return _ip_is_public(str(ip.ipv4_mapped))
     # SEC-1 (audit 18): reject IPv6-transition prefixes outright. These
     # are is_global=True but route/tunnel to private space (NAT64, 6to4,
     # Teredo, site-local) — a v6 SSRF bypass onto internal v4 endpoints.

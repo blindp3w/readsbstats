@@ -248,6 +248,35 @@ class TestValidateUrl:
         # 2001::/32 Teredo tunnelling.
         assert http_safe._ip_is_public("2001:0:53aa:64c:0:0:0:1") is False
 
+    @pytest.mark.parametrize("bad", [
+        "::169.254.169.254",      # IPv4-compatible ::/96 (RFC 4291, deprecated)
+        "::a9fe:a9fe",
+        "::ffff:0:a9fe:a9fe",     # SIIT ::ffff:0:0:0/96 (RFC 2765)
+        "::ffff:127.0.0.1",       # IPv4-mapped: v4 rules apply on any patch level
+        "::ffff:10.0.0.1",
+        "::ffff:100.64.0.1",
+        "::ffff:169.254.169.254",
+    ])
+    def test_ip_is_public_rejects_v4_embedding_v6_forms(self, bad):
+        """A2611-41: IPv4-compatible, SIIT and IPv4-mapped forms must not
+        smuggle private v4 targets past the egress policy."""
+        assert http_safe._ip_is_public(bad) is False
+
+    def test_ip_is_public_mapped_public_v4_allowed(self):
+        assert http_safe._ip_is_public("::ffff:8.8.8.8") is True
+
+    @pytest.mark.parametrize("addr", ["::ffff:10.0.0.1", "::ffff:169.254.169.254",
+                                      "::ffff:127.0.0.1", "::ffff:100.64.0.1"])
+    def test_ip_is_public_mapped_unwrap_on_unpatched_interpreter(self, monkeypatch, addr):
+        # Interpreters without the CVE-2024-4032 fix report IPv4-mapped
+        # private addresses as global. Simulate that: the v4 unwrap must still
+        # reject them (on a patched Python this test passes without the unwrap
+        # only because is_global already follows the embedded v4).
+        import ipaddress
+        monkeypatch.setattr(ipaddress.IPv6Address, "is_global",
+                            property(lambda self: True))
+        assert http_safe._ip_is_public(addr) is False
+
     def test_ip_is_public_existing_v6_rejects_still_hold(self):
         # Regression: the new deny-net check must not weaken the existing
         # private/loopback/link-local/ULA/multicast rejects.

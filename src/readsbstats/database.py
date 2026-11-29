@@ -735,6 +735,10 @@ def _backfill_flights_enrichment(path: str = config.DB_PATH) -> None:
     follow-up commit gated on confirmation that this backfill has
     completed in production.
 
+    A2611-36: the EXISTS requires a non-NULL aircraft_db value, otherwise
+    rows whose aircraft_db entry has no registration/type_code would be
+    "updated" to NULL on every collector start (never converging).
+
     Uses correlated subqueries (not ``UPDATE ... FROM ...``) to avoid
     the SQLite "ambiguous column name" error documented in CLAUDE.md.
     """
@@ -753,6 +757,7 @@ def _backfill_flights_enrichment(path: str = config.DB_PATH) -> None:
               AND EXISTS (
                 SELECT 1 FROM aircraft_db
                 WHERE icao_hex = flights.icao_hex
+                  AND registration IS NOT NULL
               )
             """
         )
@@ -766,6 +771,7 @@ def _backfill_flights_enrichment(path: str = config.DB_PATH) -> None:
               AND EXISTS (
                 SELECT 1 FROM aircraft_db
                 WHERE icao_hex = flights.icao_hex
+                  AND type_code IS NOT NULL
               )
             """
         )

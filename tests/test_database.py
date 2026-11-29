@@ -209,6 +209,34 @@ class TestMigrate:
         assert row[0] < 10 or row[0] > 350
         conn.close()
 
+    def test_backfill_bearing_keeps_fractional_bearing(self, tmp_path):
+        """A2611-37: SQL bearing must not be floored to an integer (SQLite
+        ``%`` casts operands to INTEGER); it must match geo.bearing()."""
+        from readsbstats import config, geo
+        db_path = str(tmp_path / "frac.db")
+        database.init_db(db_path)
+        conn = database.connect(db_path)
+        conn.execute(
+            "INSERT INTO flights (icao_hex, first_seen, last_seen, max_distance_nm) "
+            "VALUES ('aabbcc', 1000, 2000, 100.0)"
+        )
+        fid = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
+        lat, lon = 52.3, 23.0
+        insert_position(conn, fid, 1500, lat=lat, lon=lon)
+        conn.commit()
+        conn.close()
+        database.backfill_bearing(db_path)
+        conn = database.connect(db_path)
+        stored = conn.execute(
+            "SELECT max_distance_bearing FROM flights WHERE id = ?", (fid,)
+        ).fetchone()[0]
+        conn.close()
+        expected = geo.bearing(config.RECEIVER_LAT, config.RECEIVER_LON,
+                               posenc.dec5(posenc.enc5(lat)),
+                               posenc.dec5(posenc.enc5(lon)))
+        assert stored == pytest.approx(expected, abs=1e-6)
+        assert stored != math.floor(stored)
+
     def test_backfill_bearing_processes_many_flights_with_cursor(self, tmp_path):
         """Regression for audit-12 #147 — the old LIMIT subquery re-scanned
         the table from the top on every iteration (O(n²) work). The cursor
@@ -473,6 +501,42 @@ class TestMigrate:
         ).fetchone()
         assert unmatched["registration"] is None
         assert unmatched["aircraft_type"] is None
+        conn.close()
+
+    def test_backfill_flights_enrichment_converges_on_null_aircraft_db(self, tmp_path):
+        """A2611-36: an aircraft_db row whose registration/type_code are NULL
+        must not make the backfill rewrite (to NULL) the flight row on every
+        collector start."""
+        db_path = str(tmp_path / "bf_null.db")
+        database.init_db(db_path)
+        conn = database.connect(db_path)
+        conn.execute(
+            "INSERT INTO aircraft_db (icao_hex, registration, type_code) "
+            "VALUES ('aabbcc', NULL, NULL)"
+        )
+        conn.execute(
+            "INSERT INTO flights (icao_hex, first_seen, last_seen) "
+            "VALUES ('aabbcc', 1000, 2000)"
+        )
+        conn.execute("CREATE TABLE upd_count(n INTEGER)")
+        conn.execute("INSERT INTO upd_count VALUES (0)")
+        conn.execute(
+            "CREATE TRIGGER t_upd AFTER UPDATE ON flights "
+            "BEGIN UPDATE upd_count SET n = n + 1; END"
+        )
+        conn.commit()
+        conn.close()
+
+        database._backfill_flights_enrichment(db_path)
+        database._backfill_flights_enrichment(db_path)
+
+        conn = database.connect(db_path)
+        assert conn.execute("SELECT n FROM upd_count").fetchone()[0] == 0
+        row = conn.execute(
+            "SELECT registration, aircraft_type FROM flights WHERE icao_hex='aabbcc'"
+        ).fetchone()
+        assert row["registration"] is None
+        assert row["aircraft_type"] is None
         conn.close()
 
     def test_background_migrations_swallow_connect_failure(self, monkeypatch):
