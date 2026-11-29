@@ -207,20 +207,20 @@ def day_stats(conn: sqlite3.Connection, day: int, rlat: float, rlon: float) -> d
     SQL as :func:`rebuild_day` so they agree exactly:
     ``{"coarse_sum": int, "fine_sum": int, "coverage": {bearing_b: max_nm}}``."""
     lo, hi = day * 86400, (day + 1) * 86400
-    sums = {}
-    for scale in SCALES:
-        sums[scale] = conn.execute(
-            f"SELECT COALESCE(SUM(w), 0) FROM ({_GRID_SELECT_SQL})",
-            {"scale": scale, "lo": lo, "hi": hi},
-        ).fetchone()[0]
+    # Every scale buckets the same rows, so SUM(w) per scale is the day's
+    # positioned-row count: one scan serves both keys.
+    n = conn.execute(
+        "SELECT COUNT(*) FROM positions WHERE ts >= ? AND ts < ? "
+        "AND lat IS NOT NULL AND lon IS NOT NULL",
+        (lo, hi),
+    ).fetchone()[0]
     cov = {
         r[0]: r[1] for r in conn.execute(
             _coverage_select_sql(),
             {"lo": lo, "hi": hi, "rlat": rlat, "rlon": rlon},
         )
     }
-    return {"coarse_sum": int(sums[COARSE_SCALE]), "fine_sum": int(sums[FINE_SCALE]),
-            "coverage": cov}
+    return {"coarse_sum": int(n), "fine_sum": int(n), "coverage": cov}
 
 
 def backfill_and_finalize(path: str = config.DB_PATH) -> None:

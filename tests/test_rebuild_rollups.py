@@ -261,6 +261,32 @@ class TestRebuildRollups:
                      "--until", rollups_date(D1)]) == 0
         assert "nothing" in capsys.readouterr().out.lower()
 
+    def test_purge_during_apply_skips_newly_partial_day(self, monkeypatch, capsys):
+        """A retention purge between the compare and the rebuild can cut the
+        oldest candidate day short; rebuilding it would replace its rollups
+        (the only record of the purged fixes) with partial counts. The bound
+        and the diff are re-checked inside each day's write transaction."""
+        import rebuild_rollups
+        c = self.conn()
+        before = _day_rows(c, D1)
+        c.close()
+        orig = rebuild_rollups._write_backup
+
+        def backup_then_purge(conn, results, dest):
+            path = orig(conn, results, dest)
+            w = database.connect(self.path)   # the collector's hourly _purge
+            with w:
+                w.execute("DELETE FROM positions WHERE ts < ?", (D1 * 86400 + 25,))
+            w.close()
+            return path
+        monkeypatch.setattr(rebuild_rollups, "_write_backup", backup_then_purge)
+        assert main(["--db", self.path, *LOC, "--apply"]) == 0
+        c = self.conn()
+        assert _day_rows(c, D1) == before
+        assert _sum(c, 10, D2) == rollups.day_stats(c, D2, RLAT, RLON)["coarse_sum"]
+        c.close()
+        assert "skip" in capsys.readouterr().out.lower()
+
     def test_bad_date_rejected(self):
         with pytest.raises(SystemExit):
             main(["--db", self.path, *LOC, "--since", "not-a-date"])

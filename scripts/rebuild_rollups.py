@@ -152,6 +152,38 @@ def _compare_day(conn, day: int, rlat: float, rlon: float,
     return None
 
 
+def _rebuild_checked(conn, day: int, rlat: float, rlon: float) -> bool:
+    """Rebuild one day inside a write transaction that first re-checks the
+    bounds and the diff: the collector keeps running, and its hourly retention
+    purge can cut the oldest candidate day short (rebuilding it would replace
+    the only record of the purged fixes with partial counts), and
+    ``prune_fine`` can move the fine floor. Returns True when rebuilt."""
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        first_ts = conn.execute("SELECT MIN(ts) FROM positions").fetchone()[0]
+        fine_floor = conn.execute(
+            "SELECT MIN(day) FROM grid_daily WHERE scale = ?",
+            (rollups.FINE_SCALE,)).fetchone()[0]
+        res = None
+        if first_ts is None or day <= first_ts // 86400:
+            reason = "positions now start on or after this day (retention purge)"
+        elif not _has_positions(conn, day):
+            reason = "no positions any more"
+        else:
+            res = _compare_day(conn, day, rlat, rlon, fine_floor)
+            reason = "no longer differs"
+        if res is None:
+            conn.rollback()
+            print(f"skip {_fmt_day(day)}: {reason}")
+            return False
+        rollups.rebuild_day(conn, day, rlat, rlon, replace=True, fine=res["fine"])
+        conn.commit()
+        return True
+    except BaseException:
+        conn.rollback()
+        raise
+
+
 def _write_backup(conn, results: list[dict], dest_dir: Path) -> Path:
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
     path = dest_dir / f"rollups-backup-{stamp}.csv.gz"
@@ -270,12 +302,12 @@ def _run(conn, args, rlat, rlon, since, until) -> int:
 
     backup = _write_backup(conn, results, Path(args.db).resolve().parent)
     print(f"Backup of rows to be replaced: {backup}")
+    rebuilt = 0
     for res in results:
-        with conn:
-            rollups.rebuild_day(conn, res["day"], rlat, rlon,
-                                replace=True, fine=res["fine"])
+        if _rebuild_checked(conn, res["day"], rlat, rlon):
+            rebuilt += 1
         time.sleep(0.25)   # yield the write lock to the collector's poll loop
-    print(f"Rebuilt {len(results)} day(s).")
+    print(f"Rebuilt {rebuilt} day(s).")
     print("Note: the web map caches (heatmap:all / coverage:all) keep old results "
           "for up to 6 h; restart readsbstats-web or wait.")
     return 0

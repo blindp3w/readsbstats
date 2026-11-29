@@ -243,7 +243,9 @@ def _load_active(conn: sqlite3.Connection) -> None:
     ``idx_positions_flight_ts``), so a restart neither loses nor double-counts
     their fixes. Accepted edge: raising ``RSBS_MIN_POSITIONS`` across a
     restart can re-hold fixes the old run already released to the rollups
-    (at most MIN-1 extra counts per open flight).
+    (at most MIN-1 extra counts per open flight); lowering it is the mirror
+    case (up to old-MIN-1 held fixes per open flight never counted).
+    ``scripts/rebuild_rollups.py`` repairs either later.
 
     A2611-11: a clean stop leaves the open flights in ``active_flights`` (no
     shutdown finalisation), so this restores them to continue after the
