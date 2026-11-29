@@ -5,6 +5,42 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 2.35.3 — 2026-11-30
+
+The last fixes from the November audit: VDL2 fix times at midnight and month
+end, and a rollup backfill edge case. No schema or config changes.
+
+### Fixed
+
+- **VDL2 position fixes just past midnight keep their date.** A fix whose
+  embedded time is just after midnight, received just before it (the aircraft
+  clock slightly ahead), was dated about a day too early, and a day-of-month
+  fix at a month end about a month too early, so the map and the per-flight
+  track dropped it. Fix times now resolve to the nearest date within the same
+  allowance as before (10 minutes for time-only fixes, 2 days for fixes with a
+  day of month). This is a bug fix to the frozen VDL2 module (ADR-0023). On a
+  recent snapshot no stored fix changes.
+- **Rollup backfill can no longer count days twice.** The one-time heatmap and
+  coverage backfill now stops before the day the collector started counting
+  live. Before, a backfill that failed or restarted on a later day re-added
+  days already counted live. Installs whose backfill has finished (the normal
+  case) are not affected.
+
+### Tests
+
+- VDL2: every map position source ignores superseded rows; the per-flight
+  track keeps only points inside its time window and still finds fixes from
+  messages received just before it; the map's future-time allowance; the
+  OOOI scan's early exit; one-letter search terms; no internal id in
+  responses; position parser range guards.
+
+### Changed
+
+- Code comments: cache clears in the weekly database updater only affect its
+  own process (the updater restarts the collector; the web keeps cached
+  airline names until it restarts), and the VDL2 index build runs after any
+  prune attempt.
+
 ## 2.35.2 — 2026-11-30
 
 A test-only release: tests that could not fail, or did not check what their
