@@ -3453,6 +3453,48 @@ class TestLoadActive:
         # Must use position ts (1007200), NOT active_flights.last_seen (1000000)
         assert _active["aabbcc"]["last_pos_ts"] == 1007200
 
+    def _seed_active(self, icao, squawk=None, last_seen=1003600, af_last_seen=None):
+        fid = self.conn.execute(
+            "INSERT INTO flights (icao_hex, first_seen, last_seen, total_positions, squawk) "
+            "VALUES (?, 1000000, ?, 10, ?)", (icao, last_seen, squawk),
+        ).lastrowid
+        self.conn.execute(
+            "INSERT INTO active_flights (icao_hex, flight_id, last_seen) VALUES (?,?,?)",
+            (icao, fid, af_last_seen if af_last_seen is not None else last_seen),
+        )
+        self.conn.commit()
+        return fid
+
+    def test_restores_squawk_dedupe_for_emergency_flights(self):
+        """A2611-11: an open flight whose latest squawk is an emergency code is
+        back in _squawk_notified, so the restart does not re-alert it."""
+        from readsbstats import collector
+        emerg = self._seed_active("aabbcc", squawk="7700")
+        normal = self._seed_active("ddeeff", squawk="1234")
+        nosq = self._seed_active("112233", squawk=None)
+        collector._load_active(self.conn)
+        assert emerg in collector._squawk_notified
+        assert normal not in collector._squawk_notified
+        assert nosq not in collector._squawk_notified
+
+    def test_squawk_dedupe_is_rebuilt_not_accumulated(self):
+        """_load_active is a full reload: stale dedupe ids of flights that are
+        no longer active are dropped."""
+        from readsbstats import collector
+        collector._squawk_notified.add(99999)
+        fid = self._seed_active("aabbcc", squawk="7600")
+        collector._load_active(self.conn)
+        assert collector._squawk_notified == {fid}
+
+    def test_last_seen_restored_from_flight_not_open_time(self):
+        """active_flights.last_seen is the OPEN time and is never updated;
+        the restored in-memory last_seen must be the flight's latest fix,
+        else a flight open longer than the gap is split on the first poll."""
+        from readsbstats import collector
+        self._seed_active("aabbcc", last_seen=1007200, af_last_seen=1000000)
+        collector._load_active(self.conn)
+        assert collector._active["aabbcc"]["last_seen"] == 1007200
+
     def test_multiple_entries_all_loaded(self):
         from readsbstats.collector import _load_active, _active
         for i, icao in enumerate(["aabbcc", "ddeeff", "112233"]):
@@ -4338,9 +4380,52 @@ class TestMain:
         assert loaded == ["notified"]
         assert listener_paths == [config.DB_PATH]
 
-    def test_shutdown_finalisation_errors_are_logged(self, monkeypatch, caplog):
-        """A raising _close_flight or consumer stop during shutdown must be
-        logged and must not prevent the rest of the teardown."""
+    def test_clean_stop_leaves_active_flights_open(self, monkeypatch, caplog):
+        """A2611-11: a clean stop must NOT close the open flights — they stay
+        in active_flights (unfinalised) so the next start continues them."""
+        import logging
+        from readsbstats import collector, notifier
+
+        class _KeepOpen:
+            """Connection proxy: main() closes its connection at teardown,
+            which would destroy the in-memory DB the test inspects."""
+            def __init__(self, c):
+                self._c = c
+            def __getattr__(self, name):
+                return getattr(self._c, name)
+            def close(self):
+                pass
+
+        conn = make_db()
+        for icao in ("aabbcc", "ddeeff"):
+            fid = conn.execute(
+                "INSERT INTO flights (icao_hex, first_seen, last_seen, total_positions,"
+                " adsb_positions) VALUES (?, 1000, 1100, 5, 5)", (icao,)).lastrowid
+            conn.execute("INSERT INTO active_flights (icao_hex, flight_id, last_seen)"
+                         " VALUES (?,?,1100)", (icao, fid))
+        conn.commit()
+        monkeypatch.setattr(database, "init_db", lambda: None)
+        monkeypatch.setattr(database, "connect", lambda p=None: _KeepOpen(conn))
+        monkeypatch.setattr(notifier, "start_command_listener", lambda p: None)
+        monkeypatch.setattr(collector, "_poll", lambda c: None)
+        monkeypatch.setattr(collector, "_check_daily_summary", lambda c: None)
+        monkeypatch.setattr(time, "sleep", self._sleep_exit())
+
+        with caplog.at_level(logging.INFO, logger="collector"):
+            collector.main()   # must not raise
+
+        rows = conn.execute("SELECT icao_hex FROM active_flights ORDER BY icao_hex").fetchall()
+        assert [r["icao_hex"] for r in rows] == ["aabbcc", "ddeeff"]
+        assert conn.execute(
+            "SELECT COUNT(*) FROM flights WHERE primary_source IS NOT NULL"
+        ).fetchone()[0] == 0
+        assert any("Leaving 2 active flight(s) open" in r.getMessage()
+                   for r in caplog.records)
+        conn.close()
+
+    def test_consumer_stop_error_is_logged(self, monkeypatch, caplog):
+        """A raising consumer stop during shutdown must be logged and must not
+        prevent the rest of the teardown."""
         import logging
         from readsbstats import collector, notifier
         conn = make_db()
@@ -4350,23 +4435,16 @@ class TestMain:
         monkeypatch.setattr(collector, "_poll", lambda c: None)
         monkeypatch.setattr(collector, "_check_daily_summary", lambda c: None)
         monkeypatch.setattr(time, "sleep", self._sleep_exit())
-        # Plant one active flight (via the _load_active seam so it survives
-        # startup) whose close raises, and a consumer stop that raises too.
-        monkeypatch.setattr(collector, "_load_active",
-                            lambda c: collector._active.__setitem__("aabbcc", {}))
-        monkeypatch.setattr(collector, "_close_flight",
-                            lambda c, icao: (_ for _ in ()).throw(
-                                RuntimeError("close fail")))
         monkeypatch.setattr(collector, "stop_notification_consumer",
                             lambda timeout=5.0: (_ for _ in ()).throw(
                                 RuntimeError("stop fail")))
 
-        with caplog.at_level(logging.ERROR, logger="collector"):
+        with caplog.at_level(logging.INFO, logger="collector"):
             collector.main()   # must not raise
 
-        msgs = [r.message for r in caplog.records]
-        assert any("Error during shutdown finalisation" in m for m in msgs)
+        msgs = [r.getMessage() for r in caplog.records]
         assert any("Error stopping notification consumer" in m for m in msgs)
+        assert any("Collector stopped" in m for m in msgs)
 
     def test_sentinel_unlink_failure_is_swallowed(self, monkeypatch, caplog):
         """A failing sentinel removal at clean shutdown must not crash main():
@@ -4441,60 +4519,109 @@ class TestMain:
         collector.main()  # must not raise
         assert called, "_purge was never reached - failure path not exercised"
 
-    def test_shutdown_closes_active_flights(self, monkeypatch):
-        from readsbstats import collector, notifier
-        conn = make_db()
-        conn.execute(
-            "INSERT INTO flights (icao_hex, first_seen, last_seen, total_positions)"
-            " VALUES ('abc123', 1000, 1000, 5)"
-        )
-        fid = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
-        conn.execute(
-            "INSERT INTO active_flights (icao_hex, flight_id, last_seen) VALUES ('abc123', ?, 1000)",
-            (fid,),
-        )
-        conn.commit()
 
-        monkeypatch.setattr(database, "init_db", lambda: None)
-        monkeypatch.setattr(database, "connect", lambda p=None: conn)
-        monkeypatch.setattr(notifier, "start_command_listener", lambda p: None)
-        monkeypatch.setattr(collector, "_poll", lambda c: None)
-        monkeypatch.setattr(collector, "_check_daily_summary", lambda c: None)
-        monkeypatch.setattr(time, "sleep", self._sleep_exit())
+# ---------------------------------------------------------------------------
+# A2611-11: open flights survive a clean stop
+# ---------------------------------------------------------------------------
 
-        collector.main()
-        assert "abc123" not in collector._active
+class TestRestartContinuity(_PollHarness):
+    """After a restart (`_active` / dedupe state rebuilt by `_load_active`) an
+    open flight continues: same flight row, no new-flight alerts."""
 
-    def test_shutdown_exception_is_swallowed(self, monkeypatch):
-        from readsbstats import collector, notifier
-        conn = make_db()
-        conn.execute(
-            "INSERT INTO flights (icao_hex, first_seen, last_seen, total_positions)"
-            " VALUES ('abc123', 1000, 1000, 5)"
-        )
-        fid = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
-        conn.execute(
-            "INSERT INTO active_flights (icao_hex, flight_id, last_seen) VALUES ('abc123', ?, 1000)",
-            (fid,),
-        )
-        conn.commit()
+    @pytest.fixture(autouse=True)
+    def gap(self, monkeypatch, setup):
+        # Small gap so a "long" flight (> gap) can be built from near-now feed
+        # times (expiry compares wall clock to last_seen).
+        monkeypatch.setattr(config, "FLIGHT_GAP_SEC", 100)
+        self.wl_calls = []
+        from readsbstats import notifier
+        monkeypatch.setattr(notifier, "notify_watchlist",
+                            lambda *a: self.wl_calls.append(a))
 
-        monkeypatch.setattr(database, "init_db", lambda: None)
-        monkeypatch.setattr(database, "connect", lambda p=None: conn)
-        monkeypatch.setattr(notifier, "start_command_listener", lambda p: None)
-        monkeypatch.setattr(collector, "_poll", lambda c: None)
-        monkeypatch.setattr(collector, "_check_daily_summary", lambda c: None)
-        called = []
+    @staticmethod
+    def _fix(hex_, lat, lon, **kw):
+        return {"hex": hex_, "lat": lat, "lon": lon, "seen_pos": 0, **kw}
 
-        def bad_close(c, icao):
-            called.append(icao)
-            raise RuntimeError("close failed")
+    def _restart(self):
+        from readsbstats import collector
+        collector._drain_notifications(timeout=2.0)
+        collector._active.clear()
+        collector._squawk_notified.clear()
+        collector._load_active(self.conn)
 
-        monkeypatch.setattr(collector, "_close_flight", bad_close)
-        monkeypatch.setattr(time, "sleep", self._sleep_exit())
+    def test_flight_continues_across_restart(self):
+        t0 = time.time() - 10
+        for i in range(3):          # 120 s long > gap(100), each step 60 s < gap
+            self._poll([self._fix("aaaaaa", 52.0 + i * 0.001, 21.0)], now=t0 + 60 * i)
+        fid = self._count("SELECT id FROM flights")
+        assert self._count("SELECT total_positions FROM flights") == 3
 
-        collector.main()  # must not raise
-        assert "abc123" in called, "_close_flight was never reached - failure path not exercised"
+        self._restart()
+        self._poll([self._fix("aaaaaa", 52.004, 21.0)], now=t0 + 180)
+
+        assert self._count("SELECT COUNT(*) FROM flights") == 1
+        assert self._count("SELECT id FROM flights") == fid
+        assert self._count("SELECT total_positions FROM flights") == 4
+        assert self._count("SELECT flight_id FROM active_flights") == fid
+
+    def test_no_watchlist_alert_for_continued_flight(self):
+        self.conn.execute(
+            "INSERT INTO watchlist (match_type, value, created_at) VALUES ('icao','aaaaaa',?)",
+            (int(time.time()),))
+        self.conn.commit()
+        from readsbstats import collector
+        t0 = time.time() - 10
+        self._poll([self._fix("aaaaaa", 52.0, 21.0)], now=t0)
+        collector._drain_notifications(timeout=2.0)
+        assert len(self.wl_calls) == 1
+
+        self._restart()
+        self._poll([self._fix("aaaaaa", 52.001, 21.0)], now=t0 + 30)
+        collector._drain_notifications(timeout=2.0)
+        assert len(self.wl_calls) == 1          # no second alert
+
+    def test_no_emergency_squawk_realert_after_restart(self):
+        from readsbstats import collector
+        t0 = time.time() - 10
+        self._poll([self._fix("aaaaaa", 52.0, 21.0, squawk="7700")], now=t0)
+        collector._drain_notifications(timeout=2.0)
+        assert len(self.calls["sqk"]) == 1
+
+        self._restart()
+        self._poll([self._fix("aaaaaa", 52.001, 21.0, squawk="7700")], now=t0 + 30)
+        collector._drain_notifications(timeout=2.0)
+        assert len(self.calls["sqk"]) == 1      # not re-sent
+
+    def _seed(self, icao, positions, ts):
+        fid = self.conn.execute(
+            "INSERT INTO flights (icao_hex, first_seen, last_seen, total_positions,"
+            " adsb_positions, lat_min, lat_max, lon_min, lon_max)"
+            " VALUES (?,?,?,?,?,52,52,21,21)",
+            (icao, ts, ts + positions - 1, positions, positions)).lastrowid
+        for i in range(positions):
+            insert_position(self.conn, fid, ts + i, lat=52.0 + i * 0.001, lon=21.0)
+        self.conn.execute("INSERT INTO active_flights VALUES (?,?,?)", (icao, fid, ts))
+        self.conn.commit()
+        return fid
+
+    def test_long_stop_closes_restored_flights_on_first_poll(self):
+        from readsbstats import collector
+        old = int(time.time()) - config.FLIGHT_GAP_SEC - 500
+        keep = self._seed("aaaaaa", 3, old)
+        stub = self._seed("a12345", 1, old)
+        collector._load_active(self.conn)
+        assert set(collector._active) == {"aaaaaa", "a12345"}
+
+        self._poll([])
+
+        assert collector._active == {}
+        assert self._count("SELECT COUNT(*) FROM active_flights") == 0
+        assert self._count(
+            "SELECT COUNT(*) FROM flights WHERE id = ? AND primary_source IS NOT NULL",
+            keep) == 1
+        assert self._count("SELECT COUNT(*) FROM flights WHERE id = ?", stub) == 0
+        # the deleted stub's fix is not in the rollups (hold rebuilt on load)
+        assert self._count("SELECT COUNT(*) FROM grid_daily") == 0
 
 
 # ---------------------------------------------------------------------------

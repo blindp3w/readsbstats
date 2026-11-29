@@ -244,11 +244,26 @@ def _load_active(conn: sqlite3.Connection) -> None:
     their fixes. Accepted edge: raising ``RSBS_MIN_POSITIONS`` across a
     restart can re-hold fixes the old run already released to the rollups
     (at most MIN-1 extra counts per open flight).
+
+    A2611-11: a clean stop leaves the open flights in ``active_flights`` (no
+    shutdown finalisation), so this restores them to continue after the
+    restart. ``active_flights.last_seen`` is the flight's OPEN time and is never
+    updated, so the restored ``last_seen`` comes from ``flights.last_seen``
+    (the latest fix); with the open time a flight open longer than
+    ``FLIGHT_GAP_SEC`` would be split on the first poll. The emergency-squawk
+    dedupe (``_squawk_notified``) is rebuilt from ``flights.squawk`` (the latest
+    known squawk). This is a full reload: ``_active`` and ``_squawk_notified``
+    are both cleared first; the only caller is ``main()`` at startup, before
+    the first poll, so nothing else owns entries in them. A flight that stayed
+    down longer than the gap is closed by the first poll's expiry loop.
     """
     _active.clear()
+    _squawk_notified.clear()
     rows = conn.execute(
         """
-        SELECT af.icao_hex, af.flight_id, af.last_seen,
+        SELECT af.icao_hex, af.flight_id,
+               COALESCE(f.last_seen, af.last_seen) AS last_seen,
+               f.squawk AS squawk,
                p.lat / 100000.0 AS lat, p.lon / 100000.0 AS lon,
                p.ts AS pos_ts, p.gs / 10.0 AS gs,
                f.total_positions AS total_positions
@@ -279,6 +294,8 @@ def _load_active(conn: sqlite3.Connection) -> None:
             "rollup_hold": _rebuild_rollup_hold(conn, row["flight_id"],
                                                 row["total_positions"]),
         }
+        if row["squawk"] in notifier.EMERGENCY_SQUAWKS:
+            _squawk_notified.add(row["flight_id"])
     log.info("Loaded %d active flights from DB", len(_active))
 
 
@@ -401,7 +418,6 @@ def _close_flight(conn: sqlite3.Connection, icao: str) -> tuple:
         inside a per-aircraft SAVEPOINT nested in ``_poll``'s explicit
         transaction; on error the savepoint and the popped ``_active`` /
         ``_squawk_notified`` state are rolled back together.
-      * shutdown (``main``): wrapped explicitly in ``with conn:``.
 
     Do NOT call this from a connection in autocommit mode
     (``isolation_level=None``); partial state on failure will not roll back.
@@ -1884,13 +1900,10 @@ def main() -> None:
         sleep_for = max(0.0, config.POLL_INTERVAL_SEC - elapsed)
         time.sleep(sleep_for)
 
-    log.info("Finalising %d active flight(s)…", len(_active))
-    try:
-        with conn:
-            for icao in list(_active):
-                _close_flight(conn, icao)
-    except Exception:
-        log.exception("Error during shutdown finalisation")
+    # A2611-11: open flights are deliberately NOT finalised — they stay in
+    # active_flights and the next start continues them (_load_active); a long
+    # stop is closed by the first poll's expiry loop.
+    log.info("Leaving %d active flight(s) open for the next start", len(_active))
     # Drain queued Telegram alerts before tearing down (audit-12 #145).
     try:
         stop_notification_consumer(timeout=5.0)
