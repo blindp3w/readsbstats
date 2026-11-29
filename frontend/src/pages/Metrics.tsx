@@ -71,7 +71,8 @@ const PANELS: Panel[] = [
     title: 'Max range',
     metrics: ['max_distance_m'],
     colors: [CHART_COLORS.purple],
-    valueFormat: (v) => `${(v / 1000).toFixed(0)} km`,
+    // valueFormat is injected at render time (needs the user's units): see
+    // `rangeFormat` in MetricsPage. The API reports metres.
   },
   {
     id: 'positions',
@@ -168,6 +169,11 @@ export default function MetricsPage() {
   // queryable (separate runtime bit from the feature flag).
   const vdl2Available = useVdl2Available();
 
+  // `max_distance_m` is metres; fmtDist takes nautical miles (1 NM = 1852 m)
+  // and renders km / mi / nm per the user's units.
+  const { fmtDist } = useFormat();
+  const rangeFormat: ValueFmt = (v) => fmtDist(v / 1852);
+
   return (
     <div className="mx-auto max-w-7xl space-y-4 px-4 py-6" data-testid="page-metrics">
       <header className="flex flex-wrap items-end justify-between gap-3">
@@ -230,7 +236,7 @@ export default function MetricsPage() {
                   resp={metricsQ.data}
                   keys={panel.metrics}
                   colors={panel.colors}
-                  valueFormat={panel.valueFormat}
+                  valueFormat={panel.id === 'range' ? rangeFormat : panel.valueFormat}
                 />
               )}
             </CardContent>

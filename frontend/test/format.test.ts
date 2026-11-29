@@ -8,7 +8,32 @@ import {
   fmtAgo,
   fmtTs,
   fmtAxisDate,
+  convAlt,
+  convSpd,
 } from '@/lib/format';
+
+describe('convAlt / convSpd (numeric, unrounded-source conversions)', () => {
+  it('return null for null/undefined', () => {
+    expect(convAlt(null, 'metric')).toBeNull();
+    expect(convAlt(undefined, 'aeronautical')).toBeNull();
+    expect(convSpd(null, 'imperial')).toBeNull();
+    expect(convSpd(undefined, 'metric')).toBeNull();
+  });
+  it('convAlt: metric converts ft to m, others keep ft', () => {
+    expect(convAlt(35000, 'metric')).toBeCloseTo(10668, 6);
+    expect(convAlt(35000, 'imperial')).toBe(35000);
+    expect(convAlt(35000, 'aeronautical')).toBe(35000);
+  });
+  it('convSpd: kts to km/h, mph, kts', () => {
+    expect(convSpd(100, 'metric')).toBeCloseTo(185.2, 6);
+    expect(convSpd(100, 'imperial')).toBeCloseTo(115.078, 6);
+    expect(convSpd(100, 'aeronautical')).toBe(100);
+  });
+  it('convAlt(0) is 0, not null', () => {
+    expect(convAlt(0, 'metric')).toBe(0);
+    expect(convSpd(0, 'metric')).toBe(0);
+  });
+});
 
 describe('fmtAlt', () => {
   it('returns — for null/undefined', () => {
@@ -110,8 +135,8 @@ describe('fmtTs', () => {
 });
 
 describe('fmtTs clockFormat', () => {
-  // 2023-11-14 22:13:20 UTC — an evening hour in UTC so most timezones
-  // (incl. Vitest's default UTC) land in the 13..23 range for 24h.
+  // 2023-11-14 22:13:20 UTC — an evening hour; test/setup.ts pins TZ=UTC
+  // (Vitest itself inherits the machine TZ), so 24h renders 22:13:20.
   const AFTERNOON_EPOCH = 1_700_000_000;
 
   it('null/undefined return dash regardless of format', () => {

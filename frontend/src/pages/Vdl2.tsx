@@ -61,15 +61,17 @@ export default function Vdl2Page() {
     const t = setTimeout(() => setQ(qInput.trim()), 300);
     return () => clearTimeout(t);
   }, [qInput, setQ]);
-  // Keep the box in sync when `q` changes externally (back/forward, Clear).
-  // Adjust during render (React's "you might not need an effect" pattern) rather
-  // than in a useEffect — react-hooks/set-state-in-effect is an error under the
-  // strict lint config. setQInput to an unchanged value is a no-op, and we only
-  // reset when the last-seen `q` actually changes, so this can't loop.
+  // Keep the box in sync when `q` changes externally (back/forward). Adjust
+  // during render (React's "you might not need an effect" pattern) rather than
+  // in a useEffect — react-hooks/set-state-in-effect is an error under the
+  // strict lint config. We only act when the last-seen `q` actually changes, so
+  // this can't loop. Our own debounce writes `qInput.trim()` to the URL; that
+  // echo must NOT be copied back, or it eats the trailing space the user just
+  // typed ("gate " -> "gate", then the next key gives "gate12").
   const [prevQ, setPrevQ] = useState(q);
   if (q !== prevQ) {
     setPrevQ(q);
-    setQInput(q);
+    if (q !== qInput.trim()) setQInput(q);
   }
 
   // True while the feed viewport is scrolled away from the top. Live polling
@@ -173,7 +175,8 @@ export default function Vdl2Page() {
   function clearFilters() {
     // One atomic update — React Router v7 drops all but the last of N
     // back-to-back setSearchParams calls in a single handler (see
-    // useSearchParam.ts). The qInput box re-syncs via the effect on `q`.
+    // useSearchParam.ts). The qInput box is cleared explicitly below, and also
+    // re-syncs on `q` via the render-phase check next to the debounce.
     setQInput('');
     updateFilters({ q: null, label: null, reg: null, hex: null, frag: null, dec: null });
   }

@@ -26,4 +26,18 @@ describe('oooiTimeline', () => {
     const names = items.filter((i) => i.type === 'connector').map((c) => (c as { name: string | null }).name);
     expect(names).toEqual([null, 'Airborne', null]);
   });
+  // A2611-34 — taxi legs crossing 00:00 UTC must not be dropped.
+  it('wraps midnight on taxi legs too (OUT 2355 -> OFF 0007 = 12 min)', () => {
+    const items = buildTimeline({ out: '2355', off: '0007', on: null, in: null });
+    expect(items[1]).toMatchObject({ type: 'connector', name: 'Taxi out', duration: 12 });
+  });
+  it('wraps midnight on taxi-in (ON 2358 -> IN 0006 = 8 min)', () => {
+    const items = buildTimeline({ out: null, off: null, on: '2358', in: '0006' });
+    expect(items[1]).toMatchObject({ type: 'connector', name: 'Taxi in', duration: 8 });
+  });
+  it('still rejects a wrapped taxi leg above the taxi cap', () => {
+    // 1100 -> 1050 wraps to 1430 min, far above MAX_TAXI_MIN: bad data.
+    const items = buildTimeline({ out: null, off: null, on: '1100', in: '1050' });
+    expect(items[1]).toMatchObject({ type: 'connector', name: null, duration: null });
+  });
 });

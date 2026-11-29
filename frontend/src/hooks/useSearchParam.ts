@@ -84,10 +84,19 @@ function isDefaultValue(next: ParamValue, defaultValue: ParamValue): boolean {
 // where 0 is meaningful (min_alt=0, zero-based index, squawk literal `0`).
 // Pass `null` explicitly to reset a param to its default — that's the
 // documented sentinel.
-export function useSearchParamBatch(): (updates: Record<string, ParamValue | null>) => void {
+//
+// History entry: pushes by default (a discrete action such as a sort click or a
+// chip removal deserves a back-button step). Live-typing callers pass
+// `{ replace: true }` as the second argument so each keystroke rewrites the
+// current entry instead of flooding history (A13-010; the single-param setter
+// above always replaces).
+export function useSearchParamBatch(): (
+  updates: Record<string, ParamValue | null>,
+  opts?: { replace?: boolean },
+) => void {
   const [, setParams] = useSearchParams();
   return useCallback(
-    (updates) => {
+    (updates, opts) => {
       setParams(
         (prev) => {
           const out = new URLSearchParams(prev);
@@ -100,7 +109,7 @@ export function useSearchParamBatch(): (updates: Record<string, ParamValue | nul
           }
           return out;
         },
-        { replace: false },
+        { replace: opts?.replace ?? false },
       );
     },
     [setParams],

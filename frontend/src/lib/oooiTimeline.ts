@@ -30,8 +30,8 @@ const ORDER: { key: OooiKey; label: string }[] = [
   { key: 'in', label: 'IN' },
 ];
 
-// An airborne leg may legitimately cross midnight UTC (OFF 2350 -> ON 0130);
-// taxi legs never do. Anything above this cap is treated as bad data.
+// Any leg may legitimately cross midnight UTC (OFF 2350 -> ON 0130, OUT 2355 ->
+// OFF 0007); a wrapped negative difference above these caps is bad data.
 const MAX_AIRBORNE_MIN = 18 * 60;
 const MAX_TAXI_MIN = 6 * 60;
 
@@ -71,7 +71,7 @@ export function buildTimeline(times: Record<OooiKey, string | null | undefined>)
       let duration: number | null = null;
       if (leg && prev.minutes !== null && p.minutes !== null) {
         let d = p.minutes - prev.minutes;
-        if (d < 0 && leg.airborne) d += 1440; // crossed midnight UTC
+        if (d < 0) d += 1440; // crossed midnight UTC (any leg); the caps below reject garbage
         const max = leg.airborne ? MAX_AIRBORNE_MIN : MAX_TAXI_MIN;
         if (d >= 0 && d <= max) duration = d;
       }
