@@ -17,7 +17,7 @@ import re
 import sqlite3
 import threading
 import urllib.parse
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from fastapi import Header, HTTPException
 
@@ -417,6 +417,16 @@ def _build_date_filter(
     return conditions, params
 
 
+def _next_local_midnight(day: datetime, param: str) -> int:
+    """Epoch of the local midnight after naive-local *day* (DST-correct: a
+    local day is 23 or 25 hours long on transition days, so not +86400).
+    400 instead of a 500 when the next day overflows (``9999-12-31``)."""
+    try:
+        return int((day + timedelta(days=1)).timestamp())
+    except (OverflowError, OSError, ValueError):
+        raise HTTPException(400, f"{param} is out of range") from None
+
+
 def _build_flight_filter(
     date: str | None,
     icao: str | None,
@@ -456,7 +466,7 @@ def _build_flight_filter(
         except ValueError:
             raise HTTPException(400, "date must be YYYY-MM-DD")
         day_start = int(day.timestamp())
-        day_end = day_start + 86400
+        day_end = _next_local_midnight(day, "date")
         conditions.append("f.first_seen >= ? AND f.first_seen < ?")
         params += [day_start, day_end]
     elif from_ts is not None or to_ts is not None:
@@ -476,10 +486,10 @@ def _build_flight_filter(
                 hi_day = datetime.strptime(date_to, "%Y-%m-%d")
             except ValueError:
                 raise HTTPException(400, "date_to must be YYYY-MM-DD")
-            # End of day inclusive: + 86400 so date_to=YYYY-MM-DD captures
-            # everything up to (but not including) the next midnight.
+            # End of day inclusive: up to (but not including) the next LOCAL
+            # midnight (not +86400: DST days are 23 or 25 hours long).
             conditions.append("f.first_seen < ?")
-            params.append(int(hi_day.timestamp()) + 86400)
+            params.append(_next_local_midnight(hi_day, "date_to"))
 
     if icao:
         conditions.append("f.icao_hex = ?")
