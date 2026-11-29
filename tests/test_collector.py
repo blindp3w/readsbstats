@@ -32,6 +32,9 @@ def _reset_collector_state():
     collector._notified_icao.clear()
     collector._squawk_notified.clear()
     collector._last_mtime = 0.0
+    # rate-limit state of the per-aircraft error log (A2611-01)
+    collector._ingest_err_logged.clear()
+    collector._skip_summary_logged_at = None
 
 
 # ---------------------------------------------------------------------------
@@ -1152,7 +1155,12 @@ class TestPoll:
         """flush() runs inside the poll transaction: if it raises, the
         position inserts must roll back with it — rollups and positions
         can never drift apart. Guards against a future 'defensive'
-        try/except around flush, which would silently break the invariant."""
+        try/except around flush, which would silently break the invariant.
+
+        Two aircraft: with per-aircraft SAVEPOINTs, releasing the outermost
+        savepoint would COMMIT each aircraft on its own (Python's legacy
+        transaction mode opens no implicit BEGIN before SAVEPOINT); a single
+        aircraft can't tell that apart from a correct outer transaction."""
         from readsbstats import rollups
         from readsbstats.collector import _poll
 
@@ -1162,6 +1170,7 @@ class TestPoll:
         monkeypatch.setattr(rollups, "flush", boom)
         self._write_json([
             {"hex": "aabbcc", "lat": 52.0, "lon": 21.0, "seen_pos": 0},
+            {"hex": "ddeeff", "lat": 52.1, "lon": 21.1, "seen_pos": 0},
         ])
         with pytest.raises(RuntimeError, match="flush failed"):
             _poll(self.conn)
@@ -1189,6 +1198,441 @@ class TestPoll:
             "SELECT track, rssi FROM positions p JOIN flights f ON f.id = p.flight_id "
             "WHERE f.icao_hex = 'aabbcc'").fetchone()
         assert row["track"] is None and row["rssi"] is None
+
+    # ── A2611-02: feed bounds on the remaining numeric fields ──────────────
+
+    @pytest.mark.parametrize("field,value", [
+        ("alt_baro", 1e300),
+        ("alt_baro", -1e300),
+        ("alt_baro", 200_000),
+        ("alt_geom", 1e19),
+        ("alt_geom", -5_000),
+        ("baro_rate", 1e300),
+        ("baro_rate", -60_000),
+        ("gs", -50.0),
+    ])
+    def test_poll_nulls_out_of_range_field_and_keeps_aircraft(self, field, value):
+        """A corrupt numeric field degrades to NULL for that field only. The
+        aircraft is still recorded and so is its neighbour; before the bounds,
+        a huge value raised OverflowError at bind and rolled back the poll."""
+        from readsbstats.collector import _poll
+        self._write_json([
+            {"hex": "aabbcc", "lat": 52.0, "lon": 21.0, "seen_pos": 0, field: value},
+            {"hex": "ddeeff", "lat": 52.1, "lon": 21.1, "seen_pos": 0},
+        ])
+        _poll(self.conn)
+        assert self.conn.execute("SELECT COUNT(*) FROM positions").fetchone()[0] == 2
+        row = self.conn.execute(
+            f"SELECT p.{field} AS v FROM positions p JOIN flights f ON f.id = p.flight_id "
+            "WHERE f.icao_hex = 'aabbcc'").fetchone()
+        assert row["v"] is None
+
+    def test_poll_keeps_plausible_alt_and_baro_rate(self):
+        """The bounds must not clip real values: high cruise, below-sea-level
+        baro altitude, steep descent."""
+        from readsbstats.collector import _poll
+        self._write_json([
+            {"hex": "aabbcc", "lat": 52.0, "lon": 21.0, "seen_pos": 0,
+             "alt_baro": 45_000, "alt_geom": -1_000, "baro_rate": -6_000, "gs": 0.0},
+        ])
+        _poll(self.conn)
+        row = self.conn.execute(
+            "SELECT alt_baro, alt_geom, baro_rate, gs FROM positions").fetchone()
+        assert (row["alt_baro"], row["alt_geom"], row["baro_rate"], row["gs"]) == (
+            45_000, -1_000, -6_000, 0)
+
+    def test_poll_skips_negative_seen_pos_and_accepts_next_fix(self):
+        """seen_pos far below zero would stamp the fix a day in the future and
+        the strict `pos_ts < last_pos_ts` skip would then drop every real fix
+        until that time. The aircraft is skipped instead, and a later normal
+        fix opens the flight as usual."""
+        from readsbstats import collector
+        from readsbstats.collector import _poll
+        now = time.time()
+        self._write_json([
+            {"hex": "aabbcc", "lat": 52.0, "lon": 21.0, "seen_pos": -86400},
+        ], now)
+        _poll(self.conn)
+        assert self.conn.execute("SELECT COUNT(*) FROM flights").fetchone()[0] == 0
+        assert "aabbcc" not in collector._active
+
+        collector._last_mtime = 0.0
+        self._write_json([
+            {"hex": "aabbcc", "lat": 52.0, "lon": 21.0, "seen_pos": 0},
+        ], now + 5)
+        _poll(self.conn)
+        assert self.conn.execute("SELECT COUNT(*) FROM positions").fetchone()[0] == 1
+
+    def test_poll_tolerates_tiny_negative_seen_pos(self):
+        """Rounding jitter (seen_pos slightly below 0) is clamped to 0, not a
+        reason to drop the fix."""
+        from readsbstats.collector import _poll
+        now = 1_800_000_000.0
+        self._write_json([
+            {"hex": "aabbcc", "lat": 52.0, "lon": 21.0, "seen_pos": -0.5},
+        ], now)
+        _poll(self.conn)
+        row = self.conn.execute("SELECT ts FROM positions").fetchone()
+        assert row is not None and row["ts"] == int(now)
+
+    @pytest.mark.parametrize("bad_now", [1e300, -5])
+    def test_poll_implausible_feed_now_falls_back_to_wall_clock(self, bad_now):
+        """A corrupt `now` would make every pos_ts nonsense (or overflow the
+        INTEGER column). Fall back to the wall clock, like a missing `now`."""
+        from readsbstats.collector import _poll
+        self.json_path.write_text(json.dumps({
+            "now": bad_now,
+            "aircraft": [{"hex": "aabbcc", "lat": 52.0, "lon": 21.0, "seen_pos": 0}],
+        }))
+        _poll(self.conn)
+        row = self.conn.execute("SELECT ts FROM positions").fetchone()
+        assert row is not None
+        assert abs(row["ts"] - time.time()) < 60
+
+
+class _PollHarness:
+    """Shared fixture for the rollback / isolation tests: in-memory DB, a
+    temp aircraft.json, Telegram on with recording notifier stubs."""
+
+    @pytest.fixture(autouse=True)
+    def setup(self, monkeypatch, tmp_path):
+        from readsbstats import notifier
+        _reset_collector_state()
+        enrichment.clear_cache()
+        self.conn = make_db()
+        self.json_path = tmp_path / "aircraft.json"
+        monkeypatch.setattr("readsbstats.config.AIRCRAFT_JSON", str(self.json_path))
+        monkeypatch.setattr("readsbstats.collector.config", config)
+        monkeypatch.setattr(config, "TELEGRAM_TOKEN", "tok")
+        monkeypatch.setattr(config, "TELEGRAM_CHAT_ID", "123")
+        self.calls = {"mil": [], "sqk": []}
+        monkeypatch.setattr(notifier, "notify_military",
+                            lambda *a: self.calls["mil"].append(a))
+        monkeypatch.setattr(notifier, "notify_interesting", lambda *a: None)
+        monkeypatch.setattr(notifier, "notify_anonymous", lambda *a: None)
+        monkeypatch.setattr(notifier, "notify_squawk",
+                            lambda *a: self.calls["sqk"].append(a))
+        monkeypatch.setattr(notifier, "notify_watchlist", lambda *a: None)
+        yield
+        # Drain while the stubs are still patched: an alert left on the
+        # shared queue would reach the next test's stubs, or the real
+        # Telegram API once monkeypatch is undone.
+        from readsbstats import collector
+        collector._drain_notifications(timeout=2.0)
+        self.conn.close()
+
+    def _poll(self, aircraft, now=None):
+        from readsbstats import collector
+        collector._last_mtime = 0.0   # same-second rewrites must still be read
+        self.json_path.write_text(json.dumps(
+            {"now": now if now is not None else time.time(), "aircraft": aircraft}))
+        collector._poll(self.conn)
+
+    def _boom_flush(self, monkeypatch):
+        from readsbstats import rollups
+
+        def boom(conn, acc):
+            raise RuntimeError("flush failed")
+        monkeypatch.setattr(rollups, "flush", boom)
+
+    def _fail_agg_for(self, monkeypatch, bad_icao, exc=None):
+        """Make _update_flight_agg raise for one ICAO only (runs after the
+        flight open and the position insert, so there is state to undo)."""
+        from readsbstats import collector
+        orig = collector._update_flight_agg
+
+        def flaky(conn, flight_id, icao, *a, **k):
+            if icao == bad_icao:
+                raise exc if exc is not None else ValueError("agg failed")
+            return orig(conn, flight_id, icao, *a, **k)
+        monkeypatch.setattr(collector, "_update_flight_agg", flaky)
+
+    def _count(self, sql, *params):
+        return self.conn.execute(sql, params).fetchone()[0]
+
+
+class TestPollRollbackState(_PollHarness):
+    """A2611-01: when the poll transaction rolls back, the in-memory state
+    (_active, _squawk_notified, _notified_icao) must roll back with it."""
+
+    def test_failed_poll_restores_active_and_next_poll_attributes_correctly(
+            self, monkeypatch):
+        from readsbstats import collector, rollups
+        orig_flush = rollups.flush
+        self._boom_flush(monkeypatch)
+        with pytest.raises(RuntimeError, match="flush failed"):
+            self._poll([{"hex": "aaaaaa", "lat": 52.0, "lon": 21.0, "seen_pos": 0}])
+        assert collector._active == {}
+        assert self._count("SELECT COUNT(*) FROM flights") == 0
+
+        # Flush works again. C is listed first, so it gets the flight id the
+        # rolled-back insert of A had used; A's fix must still land on A.
+        monkeypatch.setattr(rollups, "flush", orig_flush)
+        self._poll([
+            {"hex": "cccccc", "lat": 52.3, "lon": 21.3, "seen_pos": 0},
+            {"hex": "aaaaaa", "lat": 52.0, "lon": 21.0, "seen_pos": 0},
+        ])
+        rows = self.conn.execute(
+            "SELECT f.icao_hex, p.lat FROM positions p "
+            "JOIN flights f ON f.id = p.flight_id ORDER BY f.icao_hex").fetchall()
+        assert [(r["icao_hex"], r["lat"]) for r in rows] == [
+            ("aaaaaa", 5_200_000), ("cccccc", 5_230_000)]
+        assert self.conn.execute("PRAGMA foreign_key_check").fetchall() == []
+        assert {k: v["flight_id"] for k, v in collector._active.items()} == {
+            r["icao_hex"]: r["flight_id"] for r in self.conn.execute(
+                "SELECT icao_hex, flight_id FROM active_flights")}
+
+    def test_failed_gap_reopen_restores_previous_flight(self, monkeypatch):
+        """A was active with an emergency squawk; the poll that would close
+        and reopen it fails. A keeps its old flight id and squawk dedupe."""
+        from readsbstats import collector
+        # Expiry runs on the wall clock and the gap check on feed time, so a
+        # recent first fix plus a feed `now` past the gap reopens the flight
+        # without it also expiring.
+        t0 = time.time() - 30
+        self._poll([{"hex": "aaaaaa", "lat": 52.0, "lon": 21.0, "seen_pos": 0,
+                     "squawk": "7700"}], now=t0)
+        old = dict(collector._active["aaaaaa"])
+        assert old["flight_id"] in collector._squawk_notified
+
+        self._boom_flush(monkeypatch)
+        with pytest.raises(RuntimeError, match="flush failed"):
+            self._poll([{"hex": "aaaaaa", "lat": 52.0, "lon": 21.0, "seen_pos": 0,
+                         "squawk": "7700"}], now=t0 + config.FLIGHT_GAP_SEC + 60)
+        assert collector._active["aaaaaa"] == old
+        assert collector._squawk_notified == {old["flight_id"]}
+
+    def test_failed_poll_does_not_swallow_first_sighting_alerts(self, monkeypatch):
+        """The alerts of a rolled-back poll are dropped with it; the dedupe
+        sets must not remember them, so the next good poll sends them."""
+        from readsbstats import collector, rollups
+        self.conn.execute(
+            "INSERT INTO aircraft_db (icao_hex, registration, type_code, flags)"
+            " VALUES ('ae0001', 'MIL-1', 'F16', 1)")
+        self.conn.commit()
+        ac = [{"hex": "ae0001", "lat": 52.0, "lon": 21.0, "seen_pos": 0,
+               "squawk": "7700"}]
+        orig_flush = rollups.flush
+        self._boom_flush(monkeypatch)
+        with pytest.raises(RuntimeError):
+            self._poll(ac)
+        assert collector._notified_icao == set()
+        assert collector._squawk_notified == set()
+
+        monkeypatch.setattr(rollups, "flush", orig_flush)
+        self._poll(ac)
+        collector._drain_notifications(timeout=2.0)
+        assert len(self.calls["mil"]) == 1
+        assert len(self.calls["sqk"]) == 1
+
+    @pytest.mark.parametrize("exc", [
+        sqlite3.OperationalError("database is locked"),
+        sqlite3.DatabaseError("database disk image is malformed"),
+        sqlite3.InternalError("internal"),
+    ], ids=["locked", "malformed", "internal"])
+    def test_environment_db_error_is_not_isolated(self, monkeypatch, exc):
+        """Locked / disk / corruption errors are not about one aircraft:
+        isolating them would make every aircraft wait out busy_timeout in
+        turn, or keep writing over a corrupt file. They abort the poll, and
+        the state is restored."""
+        from readsbstats import collector
+        self._fail_agg_for(monkeypatch, "bbbbbb", exc)
+        with pytest.raises(type(exc)):
+            self._poll([
+                {"hex": "aaaaaa", "lat": 52.0, "lon": 21.0, "seen_pos": 0},
+                {"hex": "bbbbbb", "lat": 52.1, "lon": 21.1, "seen_pos": 0},
+            ])
+        assert self._count("SELECT COUNT(*) FROM positions") == 0
+        assert collector._active == {}
+
+    def test_data_level_db_error_is_isolated(self, monkeypatch):
+        """IntegrityError subclasses DatabaseError but is about this row:
+        pins the exact-type check against a broad isinstance(DatabaseError)."""
+        from readsbstats import collector
+        self._fail_agg_for(monkeypatch, "bbbbbb",
+                           sqlite3.IntegrityError("constraint failed"))
+        self._poll([
+            {"hex": "aaaaaa", "lat": 52.0, "lon": 21.0, "seen_pos": 0},
+            {"hex": "bbbbbb", "lat": 52.1, "lon": 21.1, "seen_pos": 0},
+        ])
+        assert set(collector._active) == {"aaaaaa"}
+        assert self._count("SELECT COUNT(*) FROM positions") == 1
+
+
+class TestPollConcurrentWriter:
+    """The poll must wait out busy_timeout when another connection holds the
+    write lock, as before the SAVEPOINT change. A deferred BEGIN followed by
+    a cache-miss read (`_enrich`) makes the first INSERT a read→write upgrade,
+    which SQLite fails immediately with `database is locked` instead of
+    invoking the busy handler — dropping the whole poll."""
+
+    @pytest.fixture(autouse=True)
+    def setup(self, monkeypatch, tmp_path):
+        _reset_collector_state()
+        enrichment.clear_cache()      # force the cache-miss reads
+        db_path = str(tmp_path / "history.db")
+        self.conn = database.connect(db_path)
+        self.conn.executescript(database.DDL)
+        database._migrate(self.conn)
+        self.other = database.connect(db_path)
+        self.json_path = tmp_path / "aircraft.json"
+        monkeypatch.setattr("readsbstats.config.AIRCRAFT_JSON", str(self.json_path))
+        monkeypatch.setattr("readsbstats.collector.config", config)
+        yield
+        self.other.close()
+        self.conn.close()
+
+    def test_poll_waits_for_concurrent_writer(self):
+        from readsbstats import collector
+        locked = threading.Event()
+
+        def hold_write_lock():
+            self.other.execute("BEGIN IMMEDIATE")
+            self.other.execute(
+                "INSERT INTO watchlist (match_type, value, created_at)"
+                " VALUES ('icao', 'abcdef', 0)")
+            locked.set()
+            time.sleep(0.5)
+            self.other.commit()
+
+        t = threading.Thread(target=hold_write_lock)
+        t.start()
+        assert locked.wait(5)
+        self.json_path.write_text(json.dumps({"now": time.time(), "aircraft": [
+            {"hex": "aaaaaa", "lat": 52.0, "lon": 21.0, "seen_pos": 0},
+            {"hex": "bbbbbb", "lat": 52.1, "lon": 21.1, "seen_pos": 0},
+        ]}))
+        try:
+            collector._poll(self.conn)        # must wait, not raise
+        finally:
+            t.join()
+        assert self.conn.execute("SELECT COUNT(*) FROM positions").fetchone()[0] == 2
+
+
+class TestPollAircraftIsolation(_PollHarness):
+    """A2611-01: an unexpected error while ingesting one aircraft rolls back
+    only that aircraft (SAVEPOINT); the rest of the poll commits."""
+
+    _A = {"hex": "aaaaaa", "lat": 52.0, "lon": 21.0, "seen_pos": 0}
+    _B = {"hex": "bbbbbb", "lat": 52.5, "lon": 21.5, "seen_pos": 0, "squawk": "7700"}
+    _C = {"hex": "cccccc", "lat": 52.3, "lon": 21.3, "seen_pos": 0}
+
+    def test_failing_aircraft_is_skipped_and_others_commit(self, monkeypatch):
+        from readsbstats import collector
+        self._fail_agg_for(monkeypatch, "bbbbbb")
+        now = time.time()
+        self._poll([self._A, self._B, self._C], now=now)   # must not raise
+
+        assert self._count("SELECT COUNT(*) FROM flights WHERE icao_hex = 'bbbbbb'") == 0
+        assert self._count(
+            "SELECT COUNT(*) FROM active_flights WHERE icao_hex = 'bbbbbb'") == 0
+        assert "bbbbbb" not in collector._active
+        assert collector._squawk_notified == set()
+        collector._drain_notifications(timeout=2.0)
+        assert self.calls["sqk"] == []
+        ids = {h: collector._active[h]["flight_id"] for h in ("aaaaaa", "cccccc")}
+
+        self._poll([self._A, self._B, self._C], now=now + 5)
+        assert {h: collector._active[h]["flight_id"] for h in ("aaaaaa", "cccccc")} == ids
+        assert self._count("SELECT COUNT(*) FROM positions") == 4
+        assert self._count("SELECT COUNT(*) FROM flights") == 2
+
+    def test_failing_aircraft_keeps_its_previous_flight(self, monkeypatch):
+        from readsbstats import collector
+        t0 = time.time() - 30                    # see the gap-reopen note above
+        self._poll([self._B], now=t0)
+        old = dict(collector._active["bbbbbb"])
+
+        self._fail_agg_for(monkeypatch, "bbbbbb")
+        # gap → close + reopen B, which fails
+        self._poll([self._A, self._B], now=t0 + config.FLIGHT_GAP_SEC + 60)
+        assert collector._active["bbbbbb"] == old
+        assert collector._squawk_notified == {old["flight_id"]}
+        assert self._count(
+            "SELECT flight_id FROM active_flights WHERE icao_hex = 'bbbbbb'"
+        ) == old["flight_id"]
+        assert self._count("SELECT COUNT(*) FROM flights WHERE icao_hex = 'bbbbbb'") == 1
+        assert "aaaaaa" in collector._active
+
+    def test_failure_after_alerts_queued_undoes_them(self, monkeypatch):
+        """Fail at the very end of the ingest, after the alerts were queued
+        and the dedupe sets updated: all of it must be undone."""
+        from readsbstats import collector
+        self.conn.execute(
+            "INSERT INTO aircraft_db (icao_hex, registration, type_code, flags)"
+            " VALUES ('bbbbbb', 'MIL-2', 'C130', 1)")
+        self.conn.commit()
+        orig = collector._ingest_aircraft
+
+        def late_fail(conn, s, *a):
+            result = orig(conn, s, *a)
+            if s.icao == "bbbbbb":
+                raise ValueError("late failure")
+            return result
+        monkeypatch.setattr(collector, "_ingest_aircraft", late_fail)
+
+        self._poll([self._A, self._B])
+        collector._drain_notifications(timeout=2.0)
+        assert self.calls["mil"] == [] and self.calls["sqk"] == []
+        assert "bbbbbb" not in collector._notified_icao
+        assert collector._squawk_notified == set()
+        assert set(collector._active) == {"aaaaaa"}
+        assert self._count("SELECT COUNT(*) FROM flights WHERE icao_hex = 'bbbbbb'") == 0
+
+    def test_failing_aircraft_adds_nothing_to_rollups(self, monkeypatch):
+        self._fail_agg_for(monkeypatch, "bbbbbb")
+        self._poll([self._A, self._B])
+        assert self._count("SELECT SUM(w) FROM grid_daily WHERE scale = 10") == 1
+        assert self._count("SELECT COUNT(*) FROM coverage_daily") == 1
+
+    def test_failing_parse_skips_only_that_aircraft(self, monkeypatch):
+        from readsbstats import collector
+        orig = collector.clean_short_text
+
+        def flaky(value, limit):
+            if value == "boom":
+                raise RuntimeError("parse failed")
+            return orig(value, limit)
+        monkeypatch.setattr(collector, "clean_short_text", flaky)
+        self._poll([dict(self._A, type="boom"), self._C])
+        assert set(collector._active) == {"cccccc"}
+        assert self._count("SELECT COUNT(*) FROM positions") == 1
+
+    def test_failing_expiry_close_keeps_that_flight_and_closes_others(
+            self, monkeypatch):
+        from readsbstats import collector
+        self._poll([self._A, self._C])
+        # Age both in memory: expiry compares the wall clock with last_seen.
+        for state in collector._active.values():
+            state["last_seen"] = int(time.time()) - config.FLIGHT_GAP_SEC - 100
+        orig = collector._close_flight
+
+        def flaky(conn, icao):
+            # Fail *after* the real close ran (state popped, rows deleted),
+            # so the rollback has something to undo.
+            orig(conn, icao)
+            if icao == "aaaaaa":
+                raise ValueError("close failed")
+        monkeypatch.setattr(collector, "_close_flight", flaky)
+
+        self._poll([])                              # both expire
+        assert set(collector._active) == {"aaaaaa"}
+        assert {r[0] for r in self.conn.execute(
+            "SELECT icao_hex FROM active_flights")} == {"aaaaaa"}
+
+    def test_repeated_failure_logs_one_traceback(self, monkeypatch, caplog):
+        import logging
+        self._fail_agg_for(monkeypatch, "bbbbbb")
+        now = time.time()
+        with caplog.at_level(logging.DEBUG, logger="collector"):
+            self._poll([self._A, self._B], now=now)
+            self._poll([self._A, self._B], now=now + 5)
+        tracebacks = [r for r in caplog.records
+                      if r.levelno >= logging.ERROR and r.exc_info]
+        assert len(tracebacks) == 1
+        summaries = [r for r in caplog.records
+                     if r.levelno == logging.WARNING and "skipped after errors" in r.getMessage()]
+        assert len(summaries) == 1
 
 
 class TestGsCrossValidation:
