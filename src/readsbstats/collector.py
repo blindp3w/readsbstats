@@ -23,6 +23,7 @@ import statistics
 import sys
 import threading
 import time
+from typing import NamedTuple
 
 from . import adsbx_enricher, config, database, enrichment, geo, icao_ranges, metrics_collector, notifier, posenc, rollups, route_enricher, startup_check
 from .cleaners import clean_short_text
@@ -359,9 +360,11 @@ def _close_flight(conn: sqlite3.Connection, icao: str) -> None:
     UPDATE flights.max_gs, UPDATE flights.primary_source) and does NOT open
     its own transaction. All current callers satisfy this:
 
-      * ``_poll`` (gap closure ~ :792, expiry ~ :941): inside an implicit
-        deferred transaction that ``_poll`` commits at the end of the cycle.
-      * shutdown (``main`` ~ :1304): wrapped explicitly in ``with conn:``.
+      * ``_ingest_aircraft`` (gap closure) and ``_close_isolated`` (expiry):
+        inside a per-aircraft SAVEPOINT nested in ``_poll``'s explicit
+        transaction; on error the savepoint and the popped ``_active`` /
+        ``_squawk_notified`` state are rolled back together.
+      * shutdown (``main``): wrapped explicitly in ``with conn:``.
 
     Do NOT call this from a connection in autocommit mode
     (``isolation_level=None``); partial state on failure will not roll back.
@@ -708,6 +711,531 @@ def stop_notification_consumer(timeout: float = 5.0) -> None:
         _consumer_thread = None
 
 
+# ── Feed bounds (A2611-02) ──────────────────────────────────────────────────
+# Out-of-range numeric fields are corrupt-feed noise and are nulled, like
+# track/rssi. Schema v6 stores them as INTEGERs, so an unbounded value (a
+# finite 1e300 coerces to a huge int) overflows SQLite's 64-bit column at
+# bind time.
+_ALT_MIN_FT = -2_000          # below any real baro/geom altitude
+_ALT_MAX_FT = 150_000         # above stratospheric balloons
+_BARO_RATE_MAX_FPM = 50_000
+# readsb never reports a negative seen_pos; tolerate rounding jitter only —
+# a real negative value would stamp the fix in the future, and the strict
+# `pos_ts < last_pos_ts` skip would then drop every real fix until then.
+_SEEN_POS_NEG_TOLERANCE_SEC = 1.0
+_FEED_NOW_MAX = 2 ** 32       # a feed `now` at/above this is corrupt
+
+# ── Per-aircraft isolation (A2611-01) ───────────────────────────────────────
+# Each aircraft is ingested inside a SAVEPOINT; an unexpected error rolls back
+# that aircraft only. sqlite errors that describe the environment rather than
+# one aircraft's data (locked/busy after busy_timeout, disk I/O, corruption —
+# `_is_env_db_error`) abort the whole poll instead: isolating them would make
+# every aircraft wait out the 30 s busy_timeout in turn, or keep writing over
+# a failing disk.
+_SAVEPOINT = "rsbs_ac"
+_INGEST_ERR_LOG_INTERVAL_SEC = 600
+_INGEST_ERR_LOG_MAX_KEYS = 1000
+_SKIP_SUMMARY_INTERVAL_SEC = 60
+# key (icao / raw hex) → monotonic time of the last logged traceback
+_ingest_err_logged: dict[str, float] = {}
+_skip_summary_logged_at: float | None = None
+
+
+class _Sample(NamedTuple):
+    """One validated aircraft.json entry (output of `_parse_aircraft`)."""
+    icao: str
+    pos_ts: int
+    lat: float
+    lon: float
+    source_type: str | None
+    callsign: str | None
+    registration: str | None
+    aircraft_type: str | None
+    squawk: str | None
+    category: str | None
+    alt_baro: int | None
+    alt_geom: int | None
+    gs: float | None
+    track: float | None
+    baro_rate: int | None
+    rssi: float | None
+
+
+def _is_env_db_error(exc: BaseException) -> bool:
+    """True for sqlite errors about the database itself, not the data."""
+    return (isinstance(exc, (sqlite3.OperationalError, sqlite3.InternalError))
+            or type(exc) is sqlite3.DatabaseError)   # e.g. "malformed"
+
+
+def _log_ingest_error(key: str, what: str) -> None:
+    """Log the current exception with a traceback at most once per key per
+    `_INGEST_ERR_LOG_INTERVAL_SEC`; repeats go to DEBUG. A bad aircraft stays
+    in view for minutes and would otherwise log a traceback every poll.
+    Call from inside an ``except`` block."""
+    now = time.monotonic()
+    last = _ingest_err_logged.get(key)
+    if last is not None and now - last < _INGEST_ERR_LOG_INTERVAL_SEC:
+        log.debug("%s for %s (repeat)", what, key, exc_info=True)
+        return
+    if len(_ingest_err_logged) >= _INGEST_ERR_LOG_MAX_KEYS:
+        cutoff = now - _INGEST_ERR_LOG_INTERVAL_SEC
+        for k in [k for k, t in _ingest_err_logged.items() if t < cutoff]:
+            del _ingest_err_logged[k]
+        if len(_ingest_err_logged) >= _INGEST_ERR_LOG_MAX_KEYS:
+            _ingest_err_logged.clear()
+    _ingest_err_logged[key] = now
+    log.exception("%s for %s — skipped this poll", what, key)
+
+
+def _log_skip_summary(skipped: int, total: int) -> None:
+    """One WARNING line per `_SKIP_SUMMARY_INTERVAL_SEC` when aircraft were
+    skipped, so a regression that fails *every* aircraft doesn't hide behind
+    the per-key traceback limit."""
+    global _skip_summary_logged_at
+    now = time.monotonic()
+    if (_skip_summary_logged_at is not None
+            and now - _skip_summary_logged_at < _SKIP_SUMMARY_INTERVAL_SEC):
+        return
+    _skip_summary_logged_at = now
+    log.warning("Poll: %d of %d aircraft skipped after errors", skipped, total)
+
+
+def _entry_key(ac) -> str:
+    """Log/rate-limit key for an entry that failed before it was parsed."""
+    raw = ac.get("hex") if isinstance(ac, dict) else None
+    return raw[:16] if isinstance(raw, str) and raw else "?"
+
+
+def _parse_aircraft(ac, ref_time: float) -> _Sample | None:
+    """Validate and coerce one aircraft.json entry; None = skip it.
+
+    Pure: no DB access and no module state, so a failure here leaves nothing
+    to undo."""
+    # BE-6: a non-dict entry (string/None/int from a corrupt feed)
+    # would raise on the first `ac.get(...)` — skip it per-entry.
+    if not isinstance(ac, dict):
+        return None
+    # ── Strict-skip fields: any non-numeric / out-of-range value
+    # for lat/lon/seen_pos/hex skips just this aircraft. All
+    # coercion happens here, BEFORE the first DB write, so a
+    # malformed record cannot leave a partial flight behind.
+    # (Audit 2026-05-26: previously a string lat raised TypeError
+    # at the `<=` comparison, swallowed by the outer except,
+    # aborting the entire poll cycle.)
+    lat = _coerce_float(ac.get("lat"))
+    lon = _coerce_float(ac.get("lon"))
+    if lat is None or lon is None:
+        return None
+    if not (-90.0 <= lat <= 90.0 and -180.0 <= lon <= 180.0):
+        return None
+
+    seen_pos = _coerce_float(ac.get("seen_pos"))
+    if seen_pos is None or seen_pos > config.MAX_SEEN_POS_SEC:
+        return None
+    if seen_pos < 0:
+        if seen_pos < -_SEEN_POS_NEG_TOLERANCE_SEC:
+            return None
+        seen_pos = 0.0
+    pos_ts = int(ref_time - seen_pos)
+
+    raw_hex = ac.get("hex", "")
+    if not isinstance(raw_hex, str):
+        return None
+    is_mlat_hex = raw_hex.startswith("~")
+    icao = raw_hex.lstrip("~").lower()
+    if not _ICAO_RE.fullmatch(icao):
+        return None
+    if icao in ("000000", "ffffff"):  # ADS-B "no transponder" sentinels
+        return None
+
+    # PY-3 (Audit 2026-05-31): coerce to a bounded string before
+    # use. A non-string `type` (dict/list/number) used to raise
+    # sqlite3.ProgrammingError and roll back the whole poll. (v6:
+    # the stored value is now a posenc int code, so oversize can't
+    # bloat the table — unknown strings collapse to OTHER_CODE.)
+    #
+    # Behaviour change (code-review note): for a numeric `type`
+    # value — not produced by stock readsb but possible from a
+    # custom feed — the old path raised and the outer try/except
+    # skipped that aircraft entry. The new path stores
+    # source=NULL and processes the row. Downstream
+    # `_is_adsb(None)` / `_is_mlat(None)` both return False, so
+    # the position is counted as `other` rather than ADS-B or
+    # MLAT. Record-and-degrade beats whole-poll rollback; if a
+    # feed format ever emits numeric `type` codes routinely,
+    # add an explicit mapping here.
+    source_type = clean_short_text(ac.get("type"), 32)
+    if is_mlat_hex and not source_type:
+        source_type = "mlat"
+
+    # ── Flexible fields: bad coercion becomes NULL, the record
+    # still processes. Callsign/registration/squawk are strings
+    # in the feed; non-string trash becomes None.
+    callsign      = (ac.get("flight") or "").strip() or None \
+        if isinstance(ac.get("flight"), str) else None
+    if callsign and "@" in callsign:
+        callsign = None
+    # BE-8: cap every feed-supplied string at ingestion so a corrupt
+    # feed can't store unbounded values into the flights row.
+    callsign      = _cap(callsign, 16)
+    registration  = _cap(ac.get("r"), 32)
+    aircraft_type = _cap(ac.get("t"), 16)
+    squawk        = _cap(ac.get("squawk"), 8)
+    category      = _cap(ac.get("category"), 16)
+
+    raw_alt = ac.get("alt_baro")
+    if raw_alt == "ground":
+        alt_baro = 0
+    else:
+        alt_baro = _coerce_int(raw_alt)
+    alt_geom  = _coerce_int(ac.get("alt_geom"))
+    gs        = _coerce_float(ac.get("gs"))
+    track     = _coerce_float(ac.get("track"))
+    baro_rate = _coerce_int(ac.get("baro_rate"))
+    rssi      = _coerce_float(ac.get("rssi"))
+
+    # Range-clamp numeric fields to physically plausible bounds.
+    # Schema v6 stores these as (scaled) INTEGERs; a corrupt feed value
+    # like 1e300 produces an int that overflows SQLite's 64-bit column at
+    # bind time. Since A2611-02 (v2.34.2) that would only skip this aircraft
+    # (per-aircraft SAVEPOINT), but nulling the field keeps its position.
+    if track is not None and not (0.0 <= track <= 360.0):
+        log.debug("Out-of-range track nulled for %s: %r", icao, track)
+        track = None
+    if rssi is not None and not (-200.0 <= rssi <= 100.0):
+        log.debug("Out-of-range rssi nulled for %s: %r", icao, rssi)
+        rssi = None
+    if alt_baro is not None and not (_ALT_MIN_FT <= alt_baro <= _ALT_MAX_FT):
+        log.debug("Out-of-range alt_baro nulled for %s: %r", icao, alt_baro)
+        alt_baro = None
+    if alt_geom is not None and not (_ALT_MIN_FT <= alt_geom <= _ALT_MAX_FT):
+        log.debug("Out-of-range alt_geom nulled for %s: %r", icao, alt_geom)
+        alt_geom = None
+    if baro_rate is not None and abs(baro_rate) > _BARO_RATE_MAX_FPM:
+        log.debug("Out-of-range baro_rate nulled for %s: %r", icao, baro_rate)
+        baro_rate = None
+    # The upper bound is the civil/military gs_limit in _ingest_aircraft
+    # (it needs the aircraft_db flags); negative is never valid.
+    if gs is not None and gs < 0:
+        log.debug("Negative gs nulled for %s: %r", icao, gs)
+        gs = None
+
+    return _Sample(
+        icao, pos_ts, lat, lon, source_type, callsign, registration,
+        aircraft_type, squawk, category, alt_baro, alt_geom, gs, track,
+        baro_rate, rssi,
+    )
+
+
+def _ingest_aircraft(
+    conn: sqlite3.Connection,
+    s: _Sample,
+    watchlist: list,
+    tg: bool,
+    pending: list[tuple],
+    notified_added: list[str],
+) -> tuple | None:
+    """Apply one parsed sample: flight open/gap-close, ghost/GS filters,
+    position insert, aggregates, alert queueing.
+
+    Runs inside the per-aircraft SAVEPOINT (`_ingest_isolated`). Returns the
+    rollup sample ``(pos_ts, lat, lon, distance_nm, bearing)`` for the caller
+    to add to the accumulator only after the savepoint is released, or None
+    when the sample is dropped. Every `_notified_icao` addition is also
+    appended to *notified_added* so a poll-level rollback can undo it."""
+    icao, pos_ts, lat, lon = s.icao, s.pos_ts, s.lat, s.lon
+    source_type, callsign, squawk, category = (
+        s.source_type, s.callsign, s.squawk, s.category)
+    alt_baro, alt_geom, gs = s.alt_baro, s.alt_geom, s.gs
+    track, baro_rate, rssi = s.track, s.baro_rate, s.rssi
+
+    state = _active.get(icao)
+    # Strict `<` (not `<=`): equal pos_ts is permitted here; the ghost
+    # filter further down (`if dt <= 0: return None`) rejects it once we
+    # know the prior fix — avoids divide-by-zero in implied-kts and
+    # drops no-new-fix samples that readsb sometimes re-reports.
+    # See _open_flight's last_pos_ts invariant.
+    if state is not None and pos_ts < state["last_pos_ts"]:
+        return None
+
+    # Enrich with local aircraft_db (cached); always called to get flags
+    registration, aircraft_type, type_desc, flags, found_in_db = _enrich(
+        conn, icao, s.registration, s.aircraft_type
+    )
+
+    # Null impossible GS values; civil aircraft use a tighter limit than
+    # military or unknown (not in aircraft_db) aircraft.
+    if gs is not None:
+        is_military = bool(flags & config.FLAG_MILITARY)
+        gs_limit = (
+            config.MAX_GS_MILITARY_KTS
+            if (is_military or not found_in_db)
+            else config.MAX_GS_CIVIL_KTS
+        )
+        if gs > gs_limit:
+            log.debug(
+                "Implausible GS nulled for %s: %.0f kts > %d kts limit",
+                icao, gs, gs_limit,
+            )
+            gs = None
+
+    # Distance and bearing from receiver
+    distance_nm = haversine_nm(
+        config.RECEIVER_LAT, config.RECEIVER_LON, lat, lon
+    )
+    distance_bearing = geo.bearing(
+        config.RECEIVER_LAT, config.RECEIVER_LON, lat, lon
+    )
+    if distance_nm > config.RECEIVER_MAX_RANGE:
+        return None
+
+    # ----------------------------------------------------------------
+    # Flight detection
+    # ----------------------------------------------------------------
+    is_new_flight = False
+    if state is None:
+        flight_id = _open_flight(
+            conn, icao, pos_ts, callsign, registration, aircraft_type,
+            squawk, category, lat, lon, alt_baro, gs, source_type,
+            distance_nm, distance_bearing,
+        )
+        is_new_flight = True
+    else:
+        gap = pos_ts - state["last_seen"]
+        if gap > config.FLIGHT_GAP_SEC:
+            _close_flight(conn, icao)
+            flight_id = _open_flight(
+                conn, icao, pos_ts, callsign, registration, aircraft_type,
+                squawk, category, lat, lon, alt_baro, gs, source_type,
+                distance_nm, distance_bearing,
+            )
+            is_new_flight = True
+        else:
+            flight_id = state["flight_id"]
+
+    # ----------------------------------------------------------------
+    # Ghost-position filter: reject teleporting ADS-B outliers
+    # Audit 2026-05-25: filters MUST run before the notification block
+    # so a rejected sample cannot queue an alert or mutate the dedupe
+    # sets (`_notified_icao`, `_squawk_notified`). Previously a ghost
+    # ADS-B jump carrying squawk 7x00 produced an emergency alert for
+    # a position the collector then discarded, and locked the flight
+    # out of future legitimate squawk alerts.
+    # ----------------------------------------------------------------
+    if not is_new_flight:
+        prev_lat = state.get("last_lat")
+        prev_lon = state.get("last_lon")
+        dt = pos_ts - state["last_pos_ts"]
+        if prev_lat is not None and prev_lon is not None:
+            if dt <= 0:
+                return None
+            jump_nm = haversine_nm(prev_lat, prev_lon, lat, lon)
+            implied_kts = jump_nm / (dt / 3600.0)
+            if implied_kts > config.MAX_SPEED_KTS:
+                log.debug(
+                    "Ghost position rejected for %s: %.0f kts implied "
+                    "(%.1f nm in %ds)",
+                    icao, implied_kts, jump_nm, dt,
+                )
+                return None
+
+            # Cross-validate reported GS against position-derived speed.
+            # Only when dt is long enough (≥30s) to make the comparison
+            # meaningful; shorter intervals have too much position noise.
+            if (gs is not None and dt >= 30
+                    and abs(gs - implied_kts) > config.MAX_GS_DEVIATION_KTS):
+                log.debug(
+                    "Implausible GS nulled for %s: reported %.0f kts vs "
+                    "%.0f kts position-derived (%.0f kts apart)",
+                    icao, gs, implied_kts, abs(gs - implied_kts),
+                )
+                gs = None
+
+    # ----------------------------------------------------------------
+    # MLAT GS acceleration filter: null single-sample spikes
+    # ----------------------------------------------------------------
+    if (gs is not None and _is_mlat(source_type)
+            and not is_new_flight):
+        prev_gs = state.get("last_gs")
+        if prev_gs is not None:
+            # Audit 17: measure acceleration over the interval since the
+            # last *valid* GS, not the last sample. last_gs retains the
+            # last trusted value across nulled samples, so pairing it
+            # with last_pos_ts (which advances on every sample) would
+            # divide a multi-interval gs-delta by a one-interval dt and
+            # inflate accel. Fall back to last_pos_ts for pre-upgrade
+            # state dicts that predate last_gs_ts.
+            dt_gs = pos_ts - state.get("last_gs_ts", state["last_pos_ts"])
+            if dt_gs > 0:
+                accel = abs(gs - prev_gs) / dt_gs
+                if accel > config.MAX_GS_ACCEL_KTS_S:
+                    log.debug(
+                        "MLAT GS spike nulled for %s: %.0f→%.0f kts "
+                        "in %ds (%.1f kts/s > %.1f limit)",
+                        icao, prev_gs, gs, dt_gs,
+                        accel, config.MAX_GS_ACCEL_KTS_S,
+                    )
+                    gs = None
+
+    # ----------------------------------------------------------------
+    # Insert position and update aggregates
+    # ----------------------------------------------------------------
+    _insert_position(
+        conn, flight_id, pos_ts,
+        lat, lon, alt_baro, alt_geom,
+        gs, track, baro_rate, rssi, source_type,
+    )
+    _update_flight_agg(
+        conn, flight_id, icao, pos_ts,
+        callsign, registration, aircraft_type, squawk,
+        lat, lon, alt_baro, gs, rssi, source_type,
+        distance_nm, distance_bearing,
+        category=category,
+    )
+    _active[icao]["last_pos_ts"] = pos_ts
+    _active[icao]["last_lat"] = lat
+    _active[icao]["last_lon"] = lon
+    if gs is not None:
+        _active[icao]["last_gs"] = gs
+        _active[icao]["last_gs_ts"] = pos_ts
+
+    # ----------------------------------------------------------------
+    # Queue notifications (sent after transaction commits).
+    # Runs AFTER the ghost/GS filters and the position write so a
+    # rejected sample cannot produce a spurious alert or poison the
+    # dedupe sets.
+    # ----------------------------------------------------------------
+    if tg:
+        # Military / interesting / anonymous: only on first-ever sighting of this ICAO.
+        # Also fires mid-flight when ADSBx enricher confirms military status
+        # (late-discovery: ADSBx polls every ~60s, may arrive after flight opens).
+        # Precedence (highest first): military > interesting > anonymous. A
+        # single ICAO gets at most one alert kind per first sighting.
+        interest_mask = config.FLAG_MILITARY | config.FLAG_INTERESTING
+        if config.TELEGRAM_ANONYMOUS_ALERT:
+            interest_mask |= config.FLAG_ANONYMOUS
+        if (flags & interest_mask) and icao not in _notified_icao:
+            prev = conn.execute(
+                "SELECT COUNT(*) FROM flights WHERE icao_hex = ? AND id != ?",
+                (icao, flight_id),
+            ).fetchone()[0]
+            if prev == 0:
+                if flags & config.FLAG_MILITARY:
+                    kind = "mil"
+                elif flags & config.FLAG_INTERESTING:
+                    kind = "int"
+                else:
+                    kind = "anon"
+                pending.append(
+                    (kind, icao, registration, callsign, type_desc, aircraft_type, distance_nm)
+                )
+            _notified_icao.add(icao)
+            notified_added.append(icao)
+
+        # Emergency squawk: once per flight
+        if squawk in notifier.EMERGENCY_SQUAWKS and flight_id not in _squawk_notified:
+            _squawk_notified.add(flight_id)
+            pending.append(("sqk", icao, registration, callsign, squawk, distance_nm))
+
+        # Watchlist: once per flight (deduped via is_new_flight check)
+        if is_new_flight and watchlist:
+            hit = False
+            hit_label = None
+            for entry in watchlist:
+                mt, val, lbl = entry["match_type"], entry["value"], entry["label"]
+                if mt == "icao" and val == icao:
+                    hit, hit_label = True, lbl; break
+                elif mt == "registration" and val == (registration or "").lower():
+                    hit, hit_label = True, lbl; break
+                elif mt == "callsign_prefix" and (callsign or "").lower().startswith(val):
+                    hit, hit_label = True, lbl; break
+            if hit:
+                pending.append(
+                    ("wl", icao, registration, callsign, type_desc, aircraft_type,
+                     distance_nm, hit_label, flight_id)
+                )
+
+    return (pos_ts, lat, lon, distance_nm, distance_bearing)
+
+
+def _restore_icao_state(icao: str, prev: dict | None, prev_in_sqk: bool) -> None:
+    """Put `_active[icao]` and its `_squawk_notified` membership back to the
+    snapshot taken before a rolled-back savepoint."""
+    cur = _active.get(icao)
+    prev_fid = prev["flight_id"] if prev is not None else None
+    if cur is not None and cur["flight_id"] != prev_fid:
+        _squawk_notified.discard(cur["flight_id"])   # flight opened, then undone
+    if prev is None:
+        _active.pop(icao, None)
+        return
+    _active[icao] = prev
+    if prev_in_sqk:
+        _squawk_notified.add(prev_fid)       # discarded by an undone close
+    else:
+        _squawk_notified.discard(prev_fid)   # added by an undone squawk alert
+
+
+def _rollback_savepoint(conn: sqlite3.Connection, exc: Exception) -> None:
+    """Undo the current per-aircraft savepoint, or re-raise *exc* when it
+    must abort the whole poll: an environment error, or SQLite already rolled
+    back the entire transaction (IOERR/FULL/NOMEM — carrying on would let the
+    next write open a fresh implicit transaction and break poll atomicity)."""
+    if _is_env_db_error(exc) or not conn.in_transaction:
+        raise exc
+    conn.execute(f"ROLLBACK TO {_SAVEPOINT}")
+    conn.execute(f"RELEASE {_SAVEPOINT}")
+
+
+def _ingest_isolated(
+    conn: sqlite3.Connection,
+    s: _Sample,
+    watchlist: list,
+    tg: bool,
+    pending: list[tuple],
+    notified_added: list[str],
+) -> tuple[bool, tuple | None]:
+    """`_ingest_aircraft` inside a SAVEPOINT. Returns ``(ok, sample)``; on a
+    data/code error the aircraft's DB writes, `_active` entry, dedupe-set
+    changes and queued alerts are rolled back and ``(False, None)`` returned."""
+    icao = s.icao
+    prev = _active.get(icao)
+    prev = dict(prev) if prev is not None else None
+    prev_in_sqk = prev is not None and prev["flight_id"] in _squawk_notified
+    was_notified = icao in _notified_icao
+    n_pending = len(pending)
+    conn.execute(f"SAVEPOINT {_SAVEPOINT}")
+    try:
+        sample = _ingest_aircraft(conn, s, watchlist, tg, pending, notified_added)
+        conn.execute(f"RELEASE {_SAVEPOINT}")
+        return True, sample
+    except Exception as exc:
+        _rollback_savepoint(conn, exc)
+        _restore_icao_state(icao, prev, prev_in_sqk)
+        if not was_notified:
+            _notified_icao.discard(icao)
+        del pending[n_pending:]
+        _log_ingest_error(icao, "Ingest error")
+        return False, None
+
+
+def _close_isolated(conn: sqlite3.Connection, icao: str) -> bool:
+    """Expiry close inside a SAVEPOINT. On a data/code error the flight stays
+    open (DB and `_active`) and is retried next poll; returns False."""
+    prev = _active.get(icao)
+    prev = dict(prev) if prev is not None else None
+    prev_in_sqk = prev is not None and prev["flight_id"] in _squawk_notified
+    conn.execute(f"SAVEPOINT {_SAVEPOINT}")
+    try:
+        _close_flight(conn, icao)
+        conn.execute(f"RELEASE {_SAVEPOINT}")
+        return True
+    except Exception as exc:
+        _rollback_savepoint(conn, exc)
+        _restore_icao_state(icao, prev, prev_in_sqk)
+        _log_ingest_error(icao, "Close error")
+        return False
+
+
 def _poll(conn: sqlite3.Connection) -> None:
     data = _read_aircraft_json()
     if data is None:
@@ -723,6 +1251,10 @@ def _poll(conn: sqlite3.Connection) -> None:
         return
 
     ref_time = _coerce_float(data.get("now"))
+    if ref_time is not None and not (0 < ref_time < _FEED_NOW_MAX):
+        log.warning("aircraft.json 'now' is implausible (%r) — using the wall clock",
+                    ref_time)
+        ref_time = None
     if ref_time is None:
         ref_time = time.time()
     aircraft_list = data.get("aircraft", [])
@@ -733,332 +1265,87 @@ def _poll(conn: sqlite3.Connection) -> None:
     now_epoch = int(time.time())
     # Notifications are queued here and sent after the transaction commits,
     # so network I/O never blocks or extends a DB write lock.
-    _tg = notifier.telegram_enabled()
-    _pending: list[tuple] = []
+    tg = notifier.telegram_enabled()
+    pending: list[tuple] = []
 
     # Load watchlist once per poll cycle (tiny table, negligible overhead)
     watchlist = conn.execute(
         "SELECT match_type, value, label FROM watchlist"
-    ).fetchall() if _tg else []
+    ).fetchall() if tg else []
 
     acc = rollups.RollupAccumulator()
-    with conn:
-        for ac in aircraft_list:
-            # BE-6: a non-dict entry (string/None/int from a corrupt feed)
-            # would raise on the first `ac.get(...)` — skip it per-entry.
-            if not isinstance(ac, dict):
-                continue
-            # ── Strict-skip fields: any non-numeric / out-of-range value
-            # for lat/lon/seen_pos/hex skips just this aircraft. All
-            # coercion happens here, BEFORE the first DB write, so a
-            # malformed record cannot leave a partial flight behind.
-            # (Audit 2026-05-26: previously a string lat raised TypeError
-            # at the `<=` comparison, swallowed by the outer except,
-            # aborting the entire poll cycle.)
-            lat = _coerce_float(ac.get("lat"))
-            lon = _coerce_float(ac.get("lon"))
-            if lat is None or lon is None:
-                continue
-            if not (-90.0 <= lat <= 90.0 and -180.0 <= lon <= 180.0):
-                continue
+    # A2611-01: the in-memory state must roll back with the transaction —
+    # otherwise `_active` keeps flight ids the rollback just removed, and
+    # AUTOINCREMENT hands them out again (one aircraft's fixes land in
+    # another's flight, or every poll fails on the FK until the gap passes).
+    # The inner dicts hold scalars only, so a one-level copy is a snapshot.
+    snap_active = {k: dict(v) for k, v in _active.items()}
+    snap_sqk = set(_squawk_notified)
+    notified_added: list[str] = []
+    skipped = 0
+    try:
+        with conn:
+            # Explicit outer transaction: in Python's legacy transaction mode
+            # no implicit BEGIN precedes a SAVEPOINT, so the first per-aircraft
+            # savepoint would itself be the outermost transaction and its
+            # RELEASE would COMMIT that aircraft on its own.
+            # IMMEDIATE, not deferred: under a deferred BEGIN the cache-miss
+            # reads in _enrich open a read transaction, and the first INSERT's
+            # read→write upgrade fails at once with "database is locked" when
+            # another connection (enrichers, metrics, web watchlist) is
+            # writing — SQLite skips the busy handler for that upgrade. Taking
+            # the write lock up front waits out busy_timeout instead.
+            if not conn.in_transaction:
+                conn.execute("BEGIN IMMEDIATE")
+            for ac in aircraft_list:
+                try:
+                    s = _parse_aircraft(ac, ref_time)
+                except Exception:
+                    skipped += 1
+                    _log_ingest_error(_entry_key(ac), "Parse error")
+                    continue
+                if s is None:
+                    continue
+                ok, sample = _ingest_isolated(
+                    conn, s, watchlist, tg, pending, notified_added)
+                if not ok:
+                    skipped += 1
+                elif sample is not None:
+                    acc.add(*sample)
 
-            seen_pos = _coerce_float(ac.get("seen_pos"))
-            if seen_pos is None or seen_pos > config.MAX_SEEN_POS_SEC:
-                continue
-            pos_ts = int(ref_time - seen_pos)
-
-            raw_hex = ac.get("hex", "")
-            if not isinstance(raw_hex, str):
-                continue
-            is_mlat_hex = raw_hex.startswith("~")
-            icao = raw_hex.lstrip("~").lower()
-            if not _ICAO_RE.fullmatch(icao):
-                continue
-            if icao in ("000000", "ffffff"):  # ADS-B "no transponder" sentinels
-                continue
-
-            # PY-3 (Audit 2026-05-31): coerce to a bounded string before
-            # use. A non-string `type` (dict/list/number) used to raise
-            # sqlite3.ProgrammingError and roll back the whole poll. (v6:
-            # the stored value is now a posenc int code, so oversize can't
-            # bloat the table — unknown strings collapse to OTHER_CODE.)
-            #
-            # Behaviour change (code-review note): for a numeric `type`
-            # value — not produced by stock readsb but possible from a
-            # custom feed — the old path raised and the outer try/except
-            # skipped that aircraft entry. The new path stores
-            # source=NULL and processes the row. Downstream
-            # `_is_adsb(None)` / `_is_mlat(None)` both return False, so
-            # the position is counted as `other` rather than ADS-B or
-            # MLAT. Record-and-degrade beats whole-poll rollback; if a
-            # feed format ever emits numeric `type` codes routinely,
-            # add an explicit mapping here.
-            source_type = clean_short_text(ac.get("type"), 32)
-            if is_mlat_hex and not source_type:
-                source_type = "mlat"
-
-            state = _active.get(icao)
-            # Strict `<` (not `<=`): equal pos_ts is permitted here; the ghost
-            # filter further down (`if dt <= 0: continue`) rejects it once we
-            # know the prior fix — avoids divide-by-zero in implied-kts and
-            # drops no-new-fix samples that readsb sometimes re-reports.
-            # See _open_flight's last_pos_ts invariant.
-            if state is not None and pos_ts < state["last_pos_ts"]:
-                continue
-
-            # ── Flexible fields: bad coercion becomes NULL, the record
-            # still processes. Callsign/registration/squawk are strings
-            # in the feed; non-string trash becomes None.
-            callsign      = (ac.get("flight") or "").strip() or None \
-                if isinstance(ac.get("flight"), str) else None
-            if callsign and "@" in callsign:
-                callsign = None
-            # BE-8: cap every feed-supplied string at ingestion so a corrupt
-            # feed can't store unbounded values into the flights row.
-            callsign      = _cap(callsign, 16)
-            registration  = _cap(ac.get("r"), 32)
-            aircraft_type = _cap(ac.get("t"), 16)
-            squawk        = _cap(ac.get("squawk"), 8)
-            category      = _cap(ac.get("category"), 16)
-
-            raw_alt = ac.get("alt_baro")
-            if raw_alt == "ground":
-                alt_baro = 0
-            else:
-                alt_baro = _coerce_int(raw_alt)
-            alt_geom  = _coerce_int(ac.get("alt_geom"))
-            gs        = _coerce_float(ac.get("gs"))
-            track     = _coerce_float(ac.get("track"))
-            baro_rate = _coerce_int(ac.get("baro_rate"))
-            rssi      = _coerce_float(ac.get("rssi"))
-
-            # Range-clamp track and rssi to physically plausible bounds.
-            # Schema v6 stores these as scaled INTEGERs (posenc.enc1); a
-            # corrupt feed value like 1e300 produces an int that overflows
-            # SQLite's 64-bit column at bind time, rolling back the entire
-            # poll transaction.  v5 REAL columns tolerated any finite float.
-            if track is not None and not (0.0 <= track <= 360.0):
-                log.debug("Out-of-range track nulled for %s: %r", icao, track)
-                track = None
-            if rssi is not None and not (-200.0 <= rssi <= 100.0):
-                log.debug("Out-of-range rssi nulled for %s: %r", icao, rssi)
-                rssi = None
-
-            # Enrich with local aircraft_db (cached); always called to get flags
-            registration, aircraft_type, type_desc, flags, found_in_db = _enrich(
-                conn, icao, registration, aircraft_type
-            )
-
-            # Null impossible GS values; civil aircraft use a tighter limit than
-            # military or unknown (not in aircraft_db) aircraft.
-            if gs is not None:
-                is_military = bool(flags & config.FLAG_MILITARY)
-                gs_limit = (
-                    config.MAX_GS_MILITARY_KTS
-                    if (is_military or not found_in_db)
-                    else config.MAX_GS_CIVIL_KTS
-                )
-                if gs > gs_limit:
-                    log.debug(
-                        "Implausible GS nulled for %s: %.0f kts > %d kts limit",
-                        icao, gs, gs_limit,
-                    )
-                    gs = None
-
-            # Distance and bearing from receiver
-            distance_nm = haversine_nm(
-                config.RECEIVER_LAT, config.RECEIVER_LON, lat, lon
-            )
-            distance_bearing = geo.bearing(
-                config.RECEIVER_LAT, config.RECEIVER_LON, lat, lon
-            )
-            if distance_nm > config.RECEIVER_MAX_RANGE:
-                continue
-
-            # ----------------------------------------------------------------
-            # Flight detection
-            # ----------------------------------------------------------------
-            is_new_flight = False
-            if state is None:
-                flight_id = _open_flight(
-                    conn, icao, pos_ts, callsign, registration, aircraft_type,
-                    squawk, category, lat, lon, alt_baro, gs, source_type,
-                    distance_nm, distance_bearing,
-                )
-                is_new_flight = True
-            else:
-                gap = pos_ts - state["last_seen"]
-                if gap > config.FLIGHT_GAP_SEC:
-                    _close_flight(conn, icao)
-                    flight_id = _open_flight(
-                        conn, icao, pos_ts, callsign, registration, aircraft_type,
-                        squawk, category, lat, lon, alt_baro, gs, source_type,
-                        distance_nm, distance_bearing,
-                    )
-                    is_new_flight = True
+            # Close flights that have gone silent
+            expired = [
+                h for h, st in _active.items()
+                if (now_epoch - st["last_seen"]) > config.FLIGHT_GAP_SEC
+            ]
+            closed = 0
+            for icao in expired:
+                if _close_isolated(conn, icao):
+                    closed += 1
                 else:
-                    flight_id = state["flight_id"]
+                    skipped += 1
+            if closed:
+                log.debug("Closed %d expired flight(s)", closed)
+            # Whole-poll on purpose: rollups and positions commit together.
+            rollups.flush(conn, acc)
+    except BaseException:
+        _active.clear()
+        _active.update(snap_active)
+        _squawk_notified.clear()
+        _squawk_notified.update(snap_sqk)
+        _notified_icao.difference_update(notified_added)
+        raise
 
-            # ----------------------------------------------------------------
-            # Ghost-position filter: reject teleporting ADS-B outliers
-            # Audit 2026-05-25: filters MUST run before the notification block
-            # so a rejected sample cannot queue an alert or mutate the dedupe
-            # sets (`_notified_icao`, `_squawk_notified`). Previously a ghost
-            # ADS-B jump carrying squawk 7x00 produced an emergency alert for
-            # a position the collector then discarded, and locked the flight
-            # out of future legitimate squawk alerts.
-            # ----------------------------------------------------------------
-            if not is_new_flight:
-                prev_lat = state.get("last_lat")
-                prev_lon = state.get("last_lon")
-                dt = pos_ts - state["last_pos_ts"]
-                if prev_lat is not None and prev_lon is not None:
-                    if dt <= 0:
-                        continue
-                    jump_nm = haversine_nm(prev_lat, prev_lon, lat, lon)
-                    implied_kts = jump_nm / (dt / 3600.0)
-                    if implied_kts > config.MAX_SPEED_KTS:
-                        log.debug(
-                            "Ghost position rejected for %s: %.0f kts implied "
-                            "(%.1f nm in %ds)",
-                            icao, implied_kts, jump_nm, dt,
-                        )
-                        continue
-
-                    # Cross-validate reported GS against position-derived speed.
-                    # Only when dt is long enough (≥30s) to make the comparison
-                    # meaningful; shorter intervals have too much position noise.
-                    if (gs is not None and dt >= 30
-                            and abs(gs - implied_kts) > config.MAX_GS_DEVIATION_KTS):
-                        log.debug(
-                            "Implausible GS nulled for %s: reported %.0f kts vs "
-                            "%.0f kts position-derived (%.0f kts apart)",
-                            icao, gs, implied_kts, abs(gs - implied_kts),
-                        )
-                        gs = None
-
-            # ----------------------------------------------------------------
-            # MLAT GS acceleration filter: null single-sample spikes
-            # ----------------------------------------------------------------
-            if (gs is not None and _is_mlat(source_type)
-                    and not is_new_flight):
-                prev_gs = state.get("last_gs")
-                if prev_gs is not None:
-                    # Audit 17: measure acceleration over the interval since the
-                    # last *valid* GS, not the last sample. last_gs retains the
-                    # last trusted value across nulled samples, so pairing it
-                    # with last_pos_ts (which advances on every sample) would
-                    # divide a multi-interval gs-delta by a one-interval dt and
-                    # inflate accel. Fall back to last_pos_ts for pre-upgrade
-                    # state dicts that predate last_gs_ts.
-                    dt_gs = pos_ts - state.get("last_gs_ts", state["last_pos_ts"])
-                    if dt_gs > 0:
-                        accel = abs(gs - prev_gs) / dt_gs
-                        if accel > config.MAX_GS_ACCEL_KTS_S:
-                            log.debug(
-                                "MLAT GS spike nulled for %s: %.0f→%.0f kts "
-                                "in %ds (%.1f kts/s > %.1f limit)",
-                                icao, prev_gs, gs, dt_gs,
-                                accel, config.MAX_GS_ACCEL_KTS_S,
-                            )
-                            gs = None
-
-            # ----------------------------------------------------------------
-            # Insert position and update aggregates
-            # ----------------------------------------------------------------
-            _insert_position(
-                conn, flight_id, pos_ts,
-                lat, lon, alt_baro, alt_geom,
-                gs, track, baro_rate, rssi, source_type,
-            )
-            acc.add(pos_ts, lat, lon, distance_nm, distance_bearing)
-            _update_flight_agg(
-                conn, flight_id, icao, pos_ts,
-                callsign, registration, aircraft_type, squawk,
-                lat, lon, alt_baro, gs, rssi, source_type,
-                distance_nm, distance_bearing,
-                category=category,
-            )
-            _active[icao]["last_pos_ts"] = pos_ts
-            _active[icao]["last_lat"] = lat
-            _active[icao]["last_lon"] = lon
-            if gs is not None:
-                _active[icao]["last_gs"] = gs
-                _active[icao]["last_gs_ts"] = pos_ts
-
-            # ----------------------------------------------------------------
-            # Queue notifications (sent after transaction commits).
-            # Runs AFTER the ghost/GS filters and the position write so a
-            # rejected sample cannot produce a spurious alert or poison the
-            # dedupe sets.
-            # ----------------------------------------------------------------
-            if _tg:
-                # Military / interesting / anonymous: only on first-ever sighting of this ICAO.
-                # Also fires mid-flight when ADSBx enricher confirms military status
-                # (late-discovery: ADSBx polls every ~60s, may arrive after flight opens).
-                # Precedence (highest first): military > interesting > anonymous. A
-                # single ICAO gets at most one alert kind per first sighting.
-                interest_mask = config.FLAG_MILITARY | config.FLAG_INTERESTING
-                if config.TELEGRAM_ANONYMOUS_ALERT:
-                    interest_mask |= config.FLAG_ANONYMOUS
-                if (flags & interest_mask) and icao not in _notified_icao:
-                    prev = conn.execute(
-                        "SELECT COUNT(*) FROM flights WHERE icao_hex = ? AND id != ?",
-                        (icao, flight_id),
-                    ).fetchone()[0]
-                    if prev == 0:
-                        if flags & config.FLAG_MILITARY:
-                            kind = "mil"
-                        elif flags & config.FLAG_INTERESTING:
-                            kind = "int"
-                        else:
-                            kind = "anon"
-                        _pending.append(
-                            (kind, icao, registration, callsign, type_desc, aircraft_type, distance_nm)
-                        )
-                    _notified_icao.add(icao)
-
-                # Emergency squawk: once per flight
-                if squawk in notifier.EMERGENCY_SQUAWKS and flight_id not in _squawk_notified:
-                    _squawk_notified.add(flight_id)
-                    _pending.append(("sqk", icao, registration, callsign, squawk, distance_nm))
-
-                # Watchlist: once per flight (deduped via is_new_flight check)
-                if is_new_flight and watchlist:
-                    hit = False
-                    hit_label = None
-                    for entry in watchlist:
-                        mt, val, lbl = entry["match_type"], entry["value"], entry["label"]
-                        if mt == "icao" and val == icao:
-                            hit, hit_label = True, lbl; break
-                        elif mt == "registration" and val == (registration or "").lower():
-                            hit, hit_label = True, lbl; break
-                        elif mt == "callsign_prefix" and (callsign or "").lower().startswith(val):
-                            hit, hit_label = True, lbl; break
-                    if hit:
-                        _pending.append(
-                            ("wl", icao, registration, callsign, type_desc, aircraft_type,
-                             distance_nm, hit_label, flight_id)
-                        )
-
-        # Close flights that have gone silent
-        expired = [
-            h for h, s in _active.items()
-            if (now_epoch - s["last_seen"]) > config.FLIGHT_GAP_SEC
-        ]
-        for icao in expired:
-            _close_flight(conn, icao)
-        if expired:
-            log.debug("Closed %d expired flight(s)", len(expired))
-        rollups.flush(conn, acc)
+    if skipped:
+        _log_skip_summary(skipped, len(aircraft_list))
 
     # Enqueue alerts for the dispatch consumer.  Lazily start the consumer if
     # it isn't already running (production starts it in main(); tests may
     # invoke _poll without going through main()).
-    if _pending:
+    if pending:
         if _consumer_thread is None or not _consumer_thread.is_alive():
             start_notification_consumer()
-        for item in _pending:
+        for item in pending:
             _enqueue_alert(item)
 
 
