@@ -386,8 +386,13 @@ class TestApiFlights:
         assert r.status_code == 400
 
     def test_sql_injection_in_filters(self, client, db_conn):
-        """SQL injection payloads in filter params must not crash or leak data."""
+        """SQL injection payloads in filter params are bound as plain values:
+        each matches nothing (total == 0), none crashes, and the table is intact."""
         insert_flight(db_conn, icao="aa0001")
+        insert_flight(db_conn, icao="aa0002", callsign="BAW456",
+                      registration="G-ABCD", aircraft_type="A320")
+        insert_flight(db_conn, icao="aa0003", callsign="DLH789",
+                      registration="D-WXYZ", aircraft_type="E190", squawk="7700")
         payloads = [
             "'; DROP TABLE flights; --",
             "' OR '1'='1",
@@ -396,12 +401,13 @@ class TestApiFlights:
         ]
         for payload in payloads:
             for param in ("icao", "callsign", "registration", "aircraft_type", "squawk"):
-                r = client.get(f"/api/flights?{param}={payload}")
+                r = client.get("/api/flights", params={param: payload})
                 assert r.status_code == 200, f"Unexpected status for {param}={payload!r}"
-                # Injection should not return all rows
-                assert r.json()["total"] <= 1, f"Injection leaked rows via {param}"
-        # Verify flights table still exists and has data
-        assert db_conn.execute("SELECT COUNT(*) FROM flights").fetchone()[0] == 1
+                body = r.json()
+                assert body["total"] == 0, f"Injection leaked rows via {param}={payload!r}"
+                assert body["flights"] == []
+        # Verify flights table still exists and has all its data
+        assert db_conn.execute("SELECT COUNT(*) FROM flights").fetchone()[0] == 3
 
     def test_sql_injection_in_sort_by(self, client, db_conn):
         insert_flight(db_conn)
@@ -3115,10 +3121,16 @@ class TestEnrichmentParity:
 
 class TestApiStatsPolarCacheAndData:
     def test_second_call_hits_cache(self, client, db_conn):
+        """The second call is served from the cache: a flight inserted between
+        the calls must not show up in it."""
         cache._cache.pop("polar", None)
         r1 = client.get("/api/stats/polar")
+        assert cache._get_cache("polar") is not None
+        assert all(b["max_dist_nm"] == 0 for b in r1.json()["buckets"])
+        # ~300 nm north: would fill bucket 0 if the second call recomputed
+        insert_flight(db_conn, max_distance_nm=300.0, max_distance_bearing=2.5)
         r2 = client.get("/api/stats/polar")
-        assert r1.json() == r2.json()
+        assert r2.json() == r1.json()
 
     def test_with_flights_fills_buckets(self, client, db_conn):
         cache._cache.pop("polar", None)
@@ -4431,18 +4443,22 @@ class TestMapHeatmap:
         assert r_all.json()["count"] == 2
 
     def test_fine_grid_aggregation_24h(self, client, db_conn):
-        """24h/7d uses precision=2 (~1 km cells); two points 0.003° apart share a cell."""
+        """24h/7d uses precision=2 (~1 km cells): two points 0.003° apart share
+        a cell, while a third 0.02° away stays in its own cell (it would merge
+        at the 0.1° precision of the 30d/all windows)."""
         now = int(time.time())
         fid = insert_flight(db_conn)
         # round(52.101, 2) = 52.1  and  round(52.104, 2) = 52.1 → same cell
         # round(21.001, 2) = 21.0  and  round(21.004, 2) = 21.0 → same cell
         self._insert_position(db_conn, lat=52.101, lon=21.001, ts=now - 100, flight_id=fid)
         self._insert_position(db_conn, lat=52.104, lon=21.004, ts=now - 200, flight_id=fid)
+        # round(52.12, 2) = 52.12 → separate cell; round(52.12, 1) = 52.1 → would merge
+        self._insert_position(db_conn, lat=52.12, lon=21.0, ts=now - 300, flight_id=fid)
         r = client.get("/api/map/heatmap?window=24h")
         assert r.status_code == 200
         data = r.json()
-        assert len(data["points"]) == 1   # aggregated into one cell
-        assert data["count"] == 2          # two raw samples
+        assert len(data["points"]) == 2   # first two aggregated, third apart
+        assert data["count"] == 3          # three raw samples
 
     def test_null_positions_excluded(self, client, db_conn):
         """Positions with NULL lat or lon must not appear in heatmap."""
@@ -5620,21 +5636,16 @@ class TestRedirectLive:
         # Default test fixture uses root_path="" → location is /map.
         assert r.headers["location"].endswith("/map")
 
-    def test_root_path_prepended(self, client, monkeypatch):
-        # Simulate the production reverse-proxy case where root_path="/stats".
-        # We hit the TestClient with a request whose ASGI scope carries the
-        # root_path; FastAPI's redirect builds against it.
-        r = client.get(
-            "/live",
-            follow_redirects=False,
-            headers={"x-forwarded-prefix": "/stats"},
-        )
-        # The default handler reads scope["root_path"], not the header — so
-        # without an explicit ASGI scope override the redirect still ends in
-        # /map. The point of this test is just to confirm the endpoint is
-        # well-formed under any header set.
+    def test_root_path_prepended(self, db_conn, monkeypatch):
+        """With RSBS_ROOT_PATH=/stats (the reverse-proxy install) /live must
+        redirect to /stats/map."""
+        monkeypatch.setattr(_deps, "_db", db_conn)
+        monkeypatch.setattr(config, "PREWARM_MAP_CACHE", False)
+        monkeypatch.setattr(config, "ROOT_PATH", "/stats")
+        with TestClient(web.app) as c:
+            r = c.get("/live", follow_redirects=False)
         assert r.status_code == 302
-        assert "/map" in r.headers["location"]
+        assert r.headers["location"] == "/stats/map"
 
     def test_no_open_redirect_via_absolute_url(self, client):
         # The redirect target is hard-coded as `<root>/map`; there is no
