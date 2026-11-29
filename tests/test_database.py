@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from readsbstats import database, posenc
+from readsbstats import config, database, geo, posenc
 from tests._helpers import insert_position
 
 
@@ -820,7 +820,10 @@ class TestBackgroundMigrationsConcurrency:
             "SELECT max_distance_bearing FROM flights WHERE id = ?", (bad_fid,)
         ).fetchone()[0]
         check.close()
-        assert sane_b is not None and 0.0 <= sane_b < 360.0
+        # The sane flight keeps its own bearing (a range check alone could not
+        # tell it from the bad flight's ~359.4 deg).
+        assert sane_b == pytest.approx(geo.bearing(
+            config.RECEIVER_LAT, config.RECEIVER_LON, 53.0, 21.0))
         # Out-of-range bearing must still be a finite number in [0, 360); we
         # don't pin a specific value because the result is meaningless, but it
         # must not be NaN/inf and must not have crashed the query.
