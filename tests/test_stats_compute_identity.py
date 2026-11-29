@@ -59,7 +59,7 @@ def _seed(conn) -> None:
     _flight(conn, "48400b", "RYR66",  "EI-DAB", "B738", "7600", T - 5 * _DAY,    T - 5 * _DAY + 900, 25000, 400, 300.9, 200, 80, 80, 0, "adsb")
     _flight(conn, "400abc", "BAW12",  "G-ABCD", "A319", None,   T - 20 * _DAY,   T - 20 * _DAY + 900, 41000, 480, 250.0, 270, 200, 200, 0, "adsb")
     _flight(conn, "a12345", "UAL99",  "N12345", "B772", "7500", T - 40 * _DAY,   T - 40 * _DAY + 900, 38000, 500, 199.0, 300, 300, 300, 0, "adsb")
-    _flight(conn, "f00001", "TEST1",  None,     None,   None,   T - 3 * _DAY,    T - 3 * _DAY + 900, 1500, 100, 5.0,   5,   10,  0,  10, "mlat")
+    _flight(conn, "f10001", "TEST1",  None,     None,   None,   T - 3 * _DAY,    T - 3 * _DAY + 900, 1500, 100, 5.0,   5,   10,  0,  10, "mlat")
 
     conn.execute("INSERT INTO aircraft_db (icao_hex,registration,type_code,type_desc,flags) VALUES (?,?,?,?,?)",
                  ("3c6444", "D-AIAA", "A320", "Airbus A320", 0))
