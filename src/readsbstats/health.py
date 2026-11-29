@@ -1,11 +1,16 @@
 """
 readsbstats — receiver health dashboard.
 
-Runs rule-based checks over the ``receiver_stats`` time-series and returns an
-overall status plus per-check details.  Phase 1 ships hard rules only:
-heartbeat, aircraft visibility, noise floor, demod CPU saturation.
+Runs nine rule-based checks over the ``receiver_stats`` time-series and
+returns an overall status plus per-check details (``compute_health()``, served
+by ``/api/metrics/health``):
 
-Baseline-aware checks, gain hints, and Telegram alerting land in later phases.
+* hard rules: heartbeat, aircraft visibility, noise floor, demod CPU saturation
+* baseline-aware (same hour-of-week over prior weeks): message rate, signal
+  drop, aircraft drop
+* gain hints: gain saturation (strong-signal share), range degradation
+
+There is no health alerting; the report is read-only and shown in the SPA.
 """
 from __future__ import annotations
 
@@ -394,7 +399,7 @@ def _check_gain_saturation(conn: sqlite3.Connection, now: int) -> Check:
     """
     Warn if the strong-signal ratio (signals > -3 dBFS) exceeds the threshold —
     a known indicator that gain is set too high, causing decode errors and MLAT
-    sync issues.  See `internal_docs/internal/gain-tuning-log.md` for context.
+    sync issues.
     """
     window = 600
     row = conn.execute(

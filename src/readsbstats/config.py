@@ -235,10 +235,11 @@ STATS_JSON       = os.getenv(*_register("stats_json",   "RSBS_STATS_JSON", "/run
 # VDL2 / ACARS (opt-in, SEPARATE DB) — disabled by default
 # ---------------------------------------------------------------------------
 # Optional feature: ingest VDL Mode 2 / ACARS messages decoded by an external
-# decoder (vdlm2dec, consume-only) into a SEPARATE SQLite DB. The core app is
-# fully unaffected when RSBS_VDL2_ENABLED is false — no router, no nav item,
-# no ingest, no schema creation. history.db is never touched.
-# See internal_docs/features/vdl2-research.md + vdl2-ui-integration.md.
+# decoder (dumpvdl2 by default, vdlm2dec legacy; consume-only) into a SEPARATE
+# SQLite DB. The core app is fully unaffected when RSBS_VDL2_ENABLED is false —
+# no router, no nav item, no ingest, no schema creation. history.db is never
+# written by VDL2.
+# See docs/decisions/0013-* and docs/api.md for the design and schema.
 VDL2_ENABLED        = _bool(*_register("vdl2_enabled",  "RSBS_VDL2_ENABLED", False, "VDL2_ENABLED"))
 VDL2_DB_PATH        = os.getenv(*_register("vdl2_db_path", "RSBS_VDL2_DB_PATH",
                                 os.path.join(DATA_DIR, "vdl2.db"), "VDL2_DB_PATH", secret=True))
@@ -334,8 +335,9 @@ MAP_HISTORY_HOURS  = _int(*_register("map_history_hours", "RSBS_MAP_HISTORY_HOUR
 # SQLite materialises the whole partition just to return the first
 # `trail_count` (50) — gratuitous full-table scan.
 # Default 3600s = 1h trail, vs the live-view _MAP_WINDOW_SEC=600s
-# activity bound (6× headroom). For replay of a historical `at`, the
-# trail just shows the last hour of motion up to that point.
+# activity bound (6× headroom). Applies to the live view only; historical
+# replay (is_live=False) skips the lower bound and ranks every position up
+# to `at`, returning the last `trail_count` points.
 MAP_TRAIL_WINDOW_SECONDS = _int(
     *_register("map_trail_window_seconds", "RSBS_MAP_TRAIL_WINDOW_SECONDS",
                "3600", "MAP_TRAIL_WINDOW_SECONDS")

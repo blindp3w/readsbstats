@@ -37,9 +37,9 @@ _cache: "_OrderedDict[str, tuple[float, object]]" = _OrderedDict()
 _CACHE_LOCK = threading.RLock()
 # Serializes computation of the expensive all-time /api/stats payload so a
 # cold-cache thundering herd ("All time" clicked by several users at once) and
-# the hourly prewarmer don't all run the ~15-query scan in parallel. Filtered
-# stats keys are cheap (index-scoped) and quantized by the SPA, so they stay
-# lock-free.
+# the hourly prewarmer don't all run the ~15-query scan in parallel. Cold
+# computes of filtered stats:{from}:{to} keys take the same lock (see
+# api/stats.py); warm-cache hits never reach it.
 _stats_compute_lock = threading.Lock()
 _CACHE_MAX_ENTRIES = 256
 _CACHE_TTLS: dict[str, int] = {

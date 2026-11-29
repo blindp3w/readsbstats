@@ -10,7 +10,7 @@
 //
 //   [expanded panel — existing per-check list, shown when ▾ toggled]
 //
-// Implements M2.3 + M2.4 from internal_docs/uiux/CLAUDE_DESIGN_BRIEF.md.
+// Implements the Metrics page health stripe + expandable per-check list.
 // Data comes verbatim from /api/metrics/health; check.message is already
 // human-readable so the inline summaries just render it.
 

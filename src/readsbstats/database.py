@@ -222,10 +222,11 @@ CREATE TABLE IF NOT EXISTS positions (
 
 CREATE INDEX IF NOT EXISTS idx_positions_ts     ON positions(ts);
 -- Audit 2026-05-26: composite for the hot `WHERE flight_id=? ORDER BY ts`
--- pattern used by flight-detail rendering and the purge scripts. Built
--- once per fresh install via DDL; existing DBs get it via
--- run_background_migrations() because the index build is too slow for
--- _migrate() on a millions-row positions table.
+-- pattern used by flight-detail rendering and the purge scripts. init_db()
+-- runs this whole DDL on every start, so a DB that lacks the index gets it
+-- here (CREATE INDEX IF NOT EXISTS is a no-op once present).
+-- _build_positions_indexes() (run_background_migrations()) repeats the same
+-- statement before dropping the redundant indexes it replaces.
 CREATE INDEX IF NOT EXISTS idx_positions_flight_ts ON positions(flight_id, ts);
 
 -- Persists currently open flights across collector restarts
@@ -632,9 +633,11 @@ def _build_positions_indexes(path: str = config.DB_PATH) -> None:
         # Audit 2026-05-26: composite covering `WHERE flight_id=? ORDER BY ts`
         # used by /api/flights/{id} positions, purge_ghosts, purge_bad_gs.
         # NOTE (Audit 17): this index is ALSO declared in the top-level DDL
-        # (search `idx_positions_flight_ts`) so a fresh install gets it while
-        # `positions` is still empty (cheap). Keep BOTH definitions byte-for-byte
-        # identical — they are the single logical source for this index.
+        # (search `idx_positions_flight_ts`), which init_db() runs on every
+        # start, so it normally exists already and this statement is a no-op
+        # kept as a safety net before the drops below. Keep BOTH definitions
+        # byte-for-byte identical — they are the single logical source for
+        # this index.
         conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_positions_flight_ts "
             "ON positions(flight_id, ts)"
@@ -740,7 +743,7 @@ def _backfill_flights_enrichment(path: str = config.DB_PATH) -> None:
     "updated" to NULL on every collector start (never converging).
 
     Uses correlated subqueries (not ``UPDATE ... FROM ...``) to avoid
-    the SQLite "ambiguous column name" error documented in CLAUDE.md.
+    the SQLite "ambiguous column name" error (both tables have a `registration` column).
     """
     _log = logging.getLogger(__name__)
     conn: sqlite3.Connection | None = None

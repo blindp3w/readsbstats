@@ -393,11 +393,10 @@ def api_map_snapshot(
         # live-view activity window.
         #
         # Historical replay (is_live=False) skips the lower bound — the
-        # user is reviewing past activity and expects to see the whole
-        # flight track up to `at`, not just the last hour of it.
-        # `trail_count` (capped at 50) is itself a cap on partition
-        # materialisation, so historical replay can't pathologically
-        # scan more than 50 × |flight_ids| rows.
+        # user is reviewing past activity and expects the track up to `at`
+        # rather than only the last hour of it. `trail_count` (capped at 50)
+        # only limits the rows RETURNED (rn <= ?); without the lower bound
+        # the CTE still ranks every position of each flight up to `at`.
         if is_live:
             trail_lo_sql = "AND ts >= ?"
             trail_lo_params = [at - config.MAP_TRAIL_WINDOW_SECONDS]

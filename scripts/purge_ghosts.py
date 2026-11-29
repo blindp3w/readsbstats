@@ -158,8 +158,8 @@ def _farthest_after_purge(
 
     The bearing is the receiver→point initial bearing of the position that set
     the max distance — keeping the two ``flights`` columns in lockstep exactly as
-    the collector does (``collector.py:866`` on insert and ``:1149-1154`` in the
-    ``_purge`` crossing recompute). The ``lat/lon IS NOT NULL`` filter also avoids
+    the collector does (``collector._open_flight`` / the per-sample flight update on insert and the
+    crossing recompute in ``collector._purge``). The ``lat/lon IS NOT NULL`` filter also avoids
     a ``haversine_nm(None, …)`` crash on a coordinate-less position row.
     """
     # SQLite accepts `NOT IN ()` but the standard SQL grammar forbids it —

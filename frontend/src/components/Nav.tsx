@@ -60,7 +60,7 @@ const OVERFLOW_LINKS: NavItem[] = [
 
 // Opt-in VDL2/ACARS tab. Inserted into the overflow set only when the backend
 // reports the feature is enabled (RSBS_VDL2_ENABLED). Kept before Settings so
-// Settings stays last. See internal_docs/features/vdl2-ui-integration.md.
+// Settings stays last.
 const VDL2_LINK: NavItem = { to: '/vdl2', label: 'VDL2' };
 
 // Reads the capability flag from the shared ['settings'] query (App.tsx seeds

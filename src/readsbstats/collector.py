@@ -382,11 +382,11 @@ def _open_flight(
     _active[icao] = {
         "flight_id": flight_id,
         "last_seen": pos_ts,
-        # Invariant: paired with the strict `<` skip in the poll loop —
-        # equal timestamps are processed as new observations; only
-        # strictly-backward `pos_ts < last_pos_ts` is rejected. Keeps the
-        # collector resilient to NTP backward-steps without dropping
-        # legitimate same-second samples.
+        # Invariant: paired with the strict `<` skip in _ingest_aircraft —
+        # only strictly-backward `pos_ts < last_pos_ts` is skipped up front,
+        # so the collector tolerates NTP backward-steps. An equal timestamp
+        # passes that check but is then dropped by the ghost filter's
+        # `dt <= 0` once a prior fix (last_lat/last_lon) exists.
         "last_pos_ts": pos_ts,
         "last_lat": lat,
         "last_lon": lon,
@@ -1014,7 +1014,7 @@ def _ingest_aircraft(
 
     state = _active.get(icao)
     # Strict `<` (not `<=`): equal pos_ts is permitted here; the ghost
-    # filter further down (`if dt <= 0: return None`) rejects it once we
+    # filter further down (`if dt <= 0: return out`) rejects it once we
     # know the prior fix — avoids divide-by-zero in implied-kts and
     # drops no-new-fix samples that readsb sometimes re-reports.
     # See _open_flight's last_pos_ts invariant.

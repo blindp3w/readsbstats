@@ -10,7 +10,7 @@ Downloads and imports:
 Also backfills the flights table with missing registration/aircraft_type values.
 
 Run manually or via systemd timer (readsbstats-updater.timer):
-    /opt/readsbstats/venv/bin/python /opt/readsbstats/db_updater.py
+    /opt/readsbstats/venv/bin/python -m readsbstats.db_updater
 """
 
 import csv
