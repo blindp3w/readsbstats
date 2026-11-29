@@ -74,10 +74,14 @@ class TestFlightsDateDst:
         _insert(self.conn, "aa0002", _local(2026, 3, 30, 0, 30))
         assert _icaos(self.client.get("/api/flights?date_to=2026-03-29")) == []
 
-    @pytest.mark.parametrize("param", ["date", "date_to"])
-    def test_max_date_is_not_a_server_error(self, param):
-        """`9999-12-31` + 1 day overflows `datetime`; with +86400 it used to
-        work, so the next-local-midnight change must not turn it into a 500."""
-        r = self.client.get(f"/api/flights?{param}=9999-12-31")
+    @pytest.mark.parametrize("param,value", [
+        ("date", "9999-12-31"), ("date_to", "9999-12-31"),
+        ("date", "0001-01-01"), ("date_from", "0001-01-01"),
+    ])
+    def test_out_of_range_date_is_not_a_server_error(self, param, value):
+        """`9999-12-31` + 1 day overflows `datetime`, and year 1's local
+        midnight has no epoch (`datetime(1,1,1).timestamp()` raises): both
+        must be a 400, not a 500."""
+        r = self.client.get(f"/api/flights?{param}={value}")
         assert r.status_code == 400, r.text
         assert "out of range" in r.json()["detail"]

@@ -417,12 +417,16 @@ def _build_date_filter(
     return conditions, params
 
 
-def _next_local_midnight(day: datetime, param: str) -> int:
-    """Epoch of the local midnight after naive-local *day* (DST-correct: a
-    local day is 23 or 25 hours long on transition days, so not +86400).
-    400 instead of a 500 when the next day overflows (``9999-12-31``)."""
+def _local_midnight(day: datetime, param: str, *, next_day: bool = False) -> int:
+    """Epoch of naive-local *day*'s midnight, or of the following local
+    midnight with *next_day* (DST-correct: a local day is 23 or 25 hours long
+    on transition days, so never ``+86400``). A 400 instead of a 500 when the
+    date has no epoch (``0001-01-01``) or the next day overflows
+    (``9999-12-31``)."""
     try:
-        return int((day + timedelta(days=1)).timestamp())
+        if next_day:
+            day = day + timedelta(days=1)
+        return int(day.timestamp())
     except (OverflowError, OSError, ValueError):
         raise HTTPException(400, f"{param} is out of range") from None
 
@@ -465,8 +469,8 @@ def _build_flight_filter(
             day = datetime.strptime(date, "%Y-%m-%d")
         except ValueError:
             raise HTTPException(400, "date must be YYYY-MM-DD")
-        day_start = int(day.timestamp())
-        day_end = _next_local_midnight(day, "date")
+        day_start = _local_midnight(day, "date")
+        day_end = _local_midnight(day, "date", next_day=True)
         conditions.append("f.first_seen >= ? AND f.first_seen < ?")
         params += [day_start, day_end]
     elif from_ts is not None or to_ts is not None:
@@ -480,7 +484,7 @@ def _build_flight_filter(
             except ValueError:
                 raise HTTPException(400, "date_from must be YYYY-MM-DD")
             conditions.append("f.first_seen >= ?")
-            params.append(int(lo_day.timestamp()))
+            params.append(_local_midnight(lo_day, "date_from"))
         if date_to:
             try:
                 hi_day = datetime.strptime(date_to, "%Y-%m-%d")
@@ -489,7 +493,7 @@ def _build_flight_filter(
             # End of day inclusive: up to (but not including) the next LOCAL
             # midnight (not +86400: DST days are 23 or 25 hours long).
             conditions.append("f.first_seen < ?")
-            params.append(_next_local_midnight(hi_day, "date_to"))
+            params.append(_local_midnight(hi_day, "date_to", next_day=True))
 
     if icao:
         conditions.append("f.icao_hex = ?")
