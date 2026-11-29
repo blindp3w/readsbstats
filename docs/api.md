@@ -34,7 +34,7 @@ The web server exposes a JSON API at `http://YOUR_PI_IP/stats/api/`.
 
 | Method | Path | Description |
 |---|---|---|
-| GET | `/api/live` | Currently tracked aircraft (used by nav badge) |
+| GET | `/api/live` | Currently tracked aircraft (used by nav badge). Lists only flights whose latest position is within `RSBS_FLIGHT_GAP` (default 1800 s), so rows frozen while the collector is stopped are hidden. `last_seen` and `seconds_ago` use the latest position, not the time the flight opened, and the list is ordered by that. |
 | GET | `/api/map/snapshot` | Aircraft snapshot at a given timestamp — powers live map and rewind. `at` (Unix epoch; default now = live mode) must not be more than 60 s in the future nor older than `RSBS_MAP_HISTORY_HOURS` (default 24, min 1), else 400. `trail` = trail positions per aircraft (default 10, capped at 50; `0` disables). |
 | GET | `/api/map/heatmap` | Position density grid for heatmap overlay. `window`: `24h`/`7d`/`30d`/`all` (default `7d`; any other value → 400). GZip-compressed; per-window cache (5 min–6 h). `7d`/`30d`/`all` are served from the daily rollup tables and are UTC-day-quantized (last N full days + today-so-far); `24h` is an exact rolling window over raw positions. |
 | GET | `/api/map/basemap` | Basemap raster tile URL templates for the SPA map: `{"tiles": [...], "keyed": bool}`. With `RSBS_CARTO_API_KEY` set, one keyed `https://basemaps.cartocdn.com/rastertiles/dark_all/{z}/{x}/{y}.png?key=…` URL; otherwise the four legacy keyless `{a-d}.basemaps.cartocdn.com/dark_all` URLs. `Cache-Control: private`. |
@@ -121,8 +121,8 @@ Current schema version: **6** (stored in the internal `schema_version` table). T
 |---|---|
 | `flights` | One row per flight: ICAO, callsign, reg, type, timestamps, aggregates (max alt, max speed, max distance, ADS-B/MLAT position counts, origin/dest ICAO) |
 | `positions` | Raw position samples, stored as scaled integers since v6: lat/lon ×10⁵ (~1 m), ground speed/track/RSSI ×10 (0.1 kt / 0.1° / 0.1 dB), altitudes and climb rate plain integers, source type as a small integer code. The API decodes everything back to floats and the `source_type` string — response payloads are identical to v5. |
-| `grid_daily` | Daily heatmap rollup: position count `w` per `(scale, day, lat_b, lon_b)` grid cell. Two scales: `100` (0.01° cells, pruned after `RSBS_GRID_FINE_RETENTION_DAYS`) and `10` (0.1° cells, kept forever). Maintained by the collector inside the poll transaction; backfilled once from history on first run. |
-| `coverage_daily` | Daily coverage rollup: max detection range (nm) per `(day, bearing_b)` — 1° bearing buckets, kept forever. Same maintenance as `grid_daily`. |
+| `grid_daily` | Daily heatmap rollup: position count `w` per `(scale, day, lat_b, lon_b)` grid cell. Two scales: `100` (0.01° cells, pruned after `RSBS_GRID_FINE_RETENTION_DAYS`) and `10` (0.1° cells, kept forever). Maintained by the collector inside the poll transaction; backfilled once from history on first run. Counts only kept flights: a new flight's fixes enter once it has `RSBS_MIN_POSITIONS` positions. |
+| `coverage_daily` | Daily coverage rollup: max detection range (nm) per `(day, bearing_b)` — 1° bearing buckets, kept forever. Same maintenance as `grid_daily`. Counts only kept flights (same rule as `grid_daily`). |
 | `active_flights` | Currently open flights — persists collector state across restarts |
 | `aircraft_db` | Aircraft metadata from tar1090-db (~620k rows) |
 | `airlines` | Airline names from OpenFlights |

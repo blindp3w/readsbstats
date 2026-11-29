@@ -59,7 +59,7 @@ RSBS_AIRCRAFT_JSON=/tmp/rsbs_sim.json RSBS_DB_PATH=./db/history.db \
 ## Running tests
 
 ```bash
-.venv/bin/pytest                                              # 3730 Python tests
+.venv/bin/pytest                                              # 3783 Python tests
 ( cd frontend && npm test )                                   # 801 Vitest tests
 
 # Coverage (CI gates the backend at 93%; frontend report is informational)
@@ -113,6 +113,7 @@ Screenshots saved to `tests/ui/screenshots/` (gitignored).
 | `tests/test_mcp_*.py` | MCP server: auth, client allowlist, limits, output shaping, time parsing, tools, HTTP transport |
 | `tests/test_mcp_token_cli.py` | `scripts/mcp_token.py` (add, new, list, revoke) |
 | `tests/test_rollups.py`, `tests/test_posenc.py`, `tests/test_migrate_v6.py` | Daily rollups, scaled-integer position codecs, schema v5 → v6 migration |
+| `tests/test_rebuild_rollups.py` | `scripts/rebuild_rollups.py`: rebuilding rollup days from `positions` |
 | `tests/test_startup_check.py` | Interruptible startup `quick_check` |
 | `tests/test_deploy_lib.py`, `tests/test_update_script.py` | Deploy helper functions and `scripts/update.sh` |
 | `tests/test_systemd_units.py` | settings env file wiring in the systemd units and `install.sh` |

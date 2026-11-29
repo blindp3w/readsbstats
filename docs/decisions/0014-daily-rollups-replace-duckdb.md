@@ -72,3 +72,11 @@ rollups; the prewarmer no longer risks running expensive raw scans in the backgr
   0.5)` which matches the raw SQLite path exactly (no inter-engine rounding differences
   to manage; the DuckDB banker's-rounding workaround in `analytics.py` is no longer needed).
 - **ADR-0002 is superseded** — that record is left in place for historical context.
+
+## Amendment (v2.35.0): stub flights stay out of the rollups
+
+The rollups counted every accepted position as soon as it arrived. Flights with fewer than `RSBS_MIN_POSITIONS` positions are deleted when they close, so their fixes stayed in `grid_daily` and `coverage_daily`. On the maintainer's receiver that was 10–30 extra fixes per day and ghost coverage peaks; in the all-time coverage polar, 6 bearings were up to 365.7 nm too far.
+
+- The collector now holds a new flight's samples until it has `RSBS_MIN_POSITIONS` positions, or keeps them when the flight is kept at close. Deleted stubs never reach the rollups, so the rollups match the stored positions of kept flights.
+- `scripts/rebuild_rollups.py` repairs existing rows. It rebuilds each UTC day from `positions` where the stored rollups differ. It is a dry run by default; `--apply` writes the replaced rows to a backup CSV first.
+- Rationale: the rollups must agree with the kept positions. The one-time backfill is built from `positions`, so a day built live and a day built by the backfill now agree.

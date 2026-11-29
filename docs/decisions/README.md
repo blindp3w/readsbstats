@@ -22,7 +22,7 @@ a date-stamped **Revision** note (see ADR-0010).
 | [0011](0011-positions-endpoints-split.md) | Split `/api/flights/{id}` positions into three endpoints | Accepted | 2026-05-26 |
 | [0012](0012-coalesce-drop-deferred.md) | Defer COALESCE drop in flight filter SQL | Accepted | 2026-05-26 |
 | [0013](0013-vdl2-timeseries-reuses-metrics-columnar-contract.md) | VDL2 reception charts reuse the `/api/metrics` columnar contract | Accepted | 2026-06-05 |
-| [0014](0014-daily-rollups-replace-duckdb.md) | Daily rollup tables replace the DuckDB accelerator | Accepted | 2026-06-11 |
+| [0014](0014-daily-rollups-replace-duckdb.md) | Daily rollup tables replace the DuckDB accelerator | Accepted (amended v2.35.0) | 2026-06-11 |
 | [0015](0015-scaled-integer-positions-storage.md) | Scaled-integer storage for the positions table (schema v6) | Accepted | 2026-06-11 |
 | [0016](0016-oooi-qseries-parsing.md) | OOOI from Q-series compact reports (and what we deliberately don't parse) | Accepted | 2026-06-12 |
 | [0017](0017-client-side-acars-decoding.md) | Client-side ACARS decoding + server-side `#M1BPOS` positions and filed routes | Accepted | 2026-06-13 |
@@ -32,6 +32,7 @@ a date-stamped **Revision** note (see ADR-0010).
 | [0021](0021-vdl2-frozen.md) | VDL2 frozen at 2.29.0 | Accepted (amended by ADR-0023) | 2026-10-26 |
 | [0022](0022-llm-access-mcp.md) | LLM access through a separate MCP server | Accepted | 2026-10-27 |
 | [0023](0023-vdl2-final-round.md) | VDL2 final round, re-frozen at 2.33.0 | Accepted | 2026-11-23 |
+| [0024](0024-open-flights-survive-restart.md) | Open flights survive a clean collector stop | Accepted | 2026-11-29 |
 
 ## Adding an ADR
 
