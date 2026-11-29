@@ -3,7 +3,7 @@
 // preference, persisted to localStorage; App.tsx seeds it from
 // /api/settings.time_format on first boot ONLY when storage is empty.
 
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import {
   useClockStore,
   getClockFormat,
@@ -19,11 +19,45 @@ beforeEach(() => {
   useClockStore.setState({ clockFormat: '24h' });
 });
 
-describe('clockFormat store', () => {
-  it('defaults to 24h with no localStorage value', () => {
-    useClockStore.setState({ clockFormat: '24h' });
-    expect(getClockFormat()).toBe('24h');
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+// The store captures its initial value at module-import time, so each
+// initial-state case re-imports a fresh module against seeded localStorage.
+async function freshClock() {
+  vi.resetModules();
+  return import('@/store/clockFormat');
+}
+
+describe('clockFormat store — initial value from localStorage', () => {
+  it('defaults to 24h when nothing is stored', async () => {
+    const m = await freshClock();
+    expect(m.getClockFormat()).toBe('24h');
   });
+
+  it('restores a stored 12h value', async () => {
+    localStorage.setItem(CLOCK_FORMAT_KEY, '12h');
+    const m = await freshClock();
+    expect(m.getClockFormat()).toBe('12h');
+  });
+
+  it('falls back to 24h on a garbage stored value', async () => {
+    localStorage.setItem(CLOCK_FORMAT_KEY, '25h');
+    const m = await freshClock();
+    expect(m.getClockFormat()).toBe('24h');
+  });
+
+  it('falls back to 24h when localStorage.getItem throws', async () => {
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+      throw new Error('SecurityError');
+    });
+    const m = await freshClock();
+    expect(m.getClockFormat()).toBe('24h');
+  });
+});
+
+describe('clockFormat store', () => {
 
   it('persists changes to localStorage under the canonical key', () => {
     useClockStore.getState().setClockFormat('12h');
@@ -41,28 +75,21 @@ describe('clockFormat store', () => {
   });
 
   it('does not blow up when localStorage throws (Safari private mode etc.)', () => {
-    const orig = localStorage.setItem;
-    localStorage.setItem = () => {
+    // jsdom's Storage ignores own-property assignment, so spy on the prototype.
+    const spy = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
       throw new Error('QuotaExceeded');
-    };
-    try {
-      expect(() => useClockStore.getState().setClockFormat('12h')).not.toThrow();
-      // In-memory state still flips even if persistence failed.
-      expect(getClockFormat()).toBe('12h');
-    } finally {
-      localStorage.setItem = orig;
-    }
+    });
+    expect(() => useClockStore.getState().setClockFormat('12h')).not.toThrow();
+    expect(spy).toHaveBeenCalled(); // the throwing path was really exercised
+    // In-memory state still flips even if persistence failed.
+    expect(getClockFormat()).toBe('12h');
   });
 
   it('hasStoredClockFormat returns false when localStorage.getItem throws', () => {
-    const orig = localStorage.getItem;
-    localStorage.getItem = () => {
+    const spy = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
       throw new Error('SecurityError');
-    };
-    try {
-      expect(hasStoredClockFormat()).toBe(false);
-    } finally {
-      localStorage.getItem = orig;
-    }
+    });
+    expect(hasStoredClockFormat()).toBe(false);
+    expect(spy).toHaveBeenCalled();
   });
 });

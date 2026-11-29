@@ -18,10 +18,12 @@
  */
 
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { render, waitFor } from '@testing-library/react';
+import { render, waitFor, type RenderResult } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Routes, Route } from 'react-router-dom';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
+import { TooltipProvider } from '@/components/ui/Tooltip';
+import { apiUrl } from '@/lib/api';
 import type { ReactNode } from 'react';
 
 // ---- shared fetch stub ----
@@ -30,7 +32,7 @@ import type { ReactNode } from 'react';
 const FETCH_STUBS: Record<string, unknown> = {
   // /api/stats — field names must match StatsResponse exactly so TopChart normalisation
   // doesn't silently receive undefined for every dataset.
-  '/stats/api/stats': {
+  [apiUrl('stats')]: {
     total_flights: 0, total_positions: 0, unique_aircraft: 0, unique_airlines: 0,
     db_size_bytes: null, oldest_flight: null,
     flights_last_24h: 0, flights_last_7d: 0,
@@ -47,15 +49,15 @@ const FETCH_STUBS: Record<string, unknown> = {
       source_breakdown: { adsb: 0, mlat: 0, other: 0 },
     },
   },
-  '/stats/api/stats/polar': { buckets: [] },
-  '/stats/api/stats/records': { fastest: null, furthest: null, highest: null, longest: null },
+  [apiUrl('stats/polar')]: { buckets: [] },
+  [apiUrl('stats/records')]: { fastest: null, furthest: null, highest: null, longest: null },
   // Shape must match `FlightsResponse` in pages/History.tsx — not just
   // an "empty bag with whatever fields" (audit-12 P8 fix). The old stub
   // returned `{ total, items }` and tests passed only because every page
   // path is null-safe.
-  '/stats/api/flights': { total: 0, limit: 100, offset: 0, flights: [] },
-  '/stats/api/dates': { dates: [] },
-  '/stats/api/settings': {
+  [apiUrl('flights')]: { total: 0, limit: 100, offset: 0, flights: [] },
+  [apiUrl('dates')]: { dates: [] },
+  [apiUrl('settings')]: {
     lat: 52.0, lon: 21.0, max_range: 450, poll_interval: 5, flight_gap: 1800,
     min_positions: 2, max_seen_pos: 60, max_speed_kts: 2000,
     db_path: 'history.db', retention_days: 0, purge_interval: 3600,
@@ -80,31 +82,52 @@ const FETCH_STUBS: Record<string, unknown> = {
     // clockFormat-seeding effect never ran during smoke tests.
     time_format: '24h',
   },
-  '/stats/api/feeders': { feeders: [], has_feeders: false },
-  '/stats/api/watchlist': { entries: [] },
+  [apiUrl('feeders')]: { feeders: [], has_feeders: false },
+  [apiUrl('watchlist')]: { entries: [] },
   // Map endpoints — LiveMap itself is globally mocked (see test/setup.ts),
   // but the surrounding page still issues these fetches.
-  '/stats/api/map/snapshot': {
+  [apiUrl('map/snapshot')]: {
     at: 0,
     is_live: true,
     receiver_lat: null,
     receiver_lon: null,
     aircraft: [],
   },
-  '/stats/api/map/heatmap': { points: [], window: '24h', count: 0 },
-  '/stats/api/map/coverage': { polygon: [], max_range_nm: 0, window: '24h' },
+  [apiUrl('map/heatmap')]: { points: [], window: '24h', count: 0 },
+  [apiUrl('map/coverage')]: { polygon: [], max_range_nm: 0, window: '24h' },
   // Audit-13 A13-100: Gallery.tsx reads `data.aircraft`, not `data.items`.
   // The old `{ total, items }` shape silently fed `undefined.length` into
   // the page, which ErrorBoundary swallowed — masking the page-level break.
-  '/stats/api/aircraft/flagged': { total: 0, aircraft: [] },
+  [apiUrl('aircraft/flagged')]: { total: 0, aircraft: [] },
   // MetricsResp shape: { bucket_seconds, metrics: string[], data: number[][] }
-  '/stats/api/metrics': { bucket_seconds: 60, metrics: [], data: [] },
+  [apiUrl('metrics')]: { bucket_seconds: 60, metrics: [], data: [] },
   // HealthResp shape: { overall, as_of, checks }
-  '/stats/api/metrics/health': { overall: 'ok', as_of: 0, checks: [] },
-  '/stats/api/live': { count: 0, aircraft: [] },
+  [apiUrl('metrics/health')]: { overall: 'ok', as_of: 0, checks: [] },
+  [apiUrl('live')]: { count: 0, aircraft: [] },
   // Gallery uses /api/aircraft/flagged (above); /api/gallery has no
   // consumer in v2 but keep an empty stub in case a legacy path remains.
-  '/stats/api/gallery': { total: 0, aircraft: [] },
+  [apiUrl('gallery')]: { total: 0, aircraft: [] },
+  // Flight page (/flight/1). Shapes match FlightDetail / PositionChartResp /
+  // PositionPageResp / PhotoResp (components/flight/types.ts, pages/Flight.tsx).
+  // Without these the `/api/flights` prefix fallback served a FlightsResponse
+  // to the detail query and the page crashed on `flight.icao_hex`.
+  [apiUrl('flights/1')]: {
+    flight: {
+      id: 1, icao_hex: 'aabbcc', callsign: 'LO281', registration: 'SP-LRF',
+      aircraft_type: 'B789', type_desc: 'Boeing 787-9', flags: 0, squawk: null,
+      primary_source: 'adsb', first_seen: 1_700_000_000, last_seen: 1_700_003_600,
+      duration_sec: 3600, max_alt_baro: null, max_gs: null, max_distance_nm: null,
+      total_positions: 0, adsb_positions: 0, mlat_positions: 0,
+      origin_icao: null, dest_icao: null, origin_name: null, dest_name: null,
+      airline_name: null,
+    },
+    other_flights: [],
+    receiver_lat: 52.0,
+    receiver_lon: 21.0,
+  },
+  [apiUrl('flights/1/positions/chart')]: { total: 0, target: 2000, positions: [] },
+  [apiUrl('flights/1/positions')]: { total: 0, limit: 2000, offset: 0, positions: [] },
+  [apiUrl('flights/1/photo')]: null,
 };
 
 function setupFetchStub() {
@@ -115,7 +138,10 @@ function setupFetchStub() {
     let body = FETCH_STUBS[path];
     if (body === undefined) {
       // Match by suffix to handle photo / aircraft / flight by-id endpoints
-      const match = Object.keys(FETCH_STUBS).find((k) => path.startsWith(k));
+      // Longest matching prefix wins (so /api/stats/polar never falls to /api/stats).
+      const match = Object.keys(FETCH_STUBS)
+        .filter((k) => path.startsWith(k))
+        .sort((a, b) => b.length - a.length)[0];
       body = match ? FETCH_STUBS[match] : { ok: true };
     }
     return new Response(JSON.stringify(body), {
@@ -134,7 +160,9 @@ function wrap(ui: ReactNode, route = '/'): ReactNode {
   return (
     <QueryClientProvider client={qc}>
       <ErrorBoundary>
-        <MemoryRouter initialEntries={[route]}>{ui}</MemoryRouter>
+        <TooltipProvider delayDuration={300} skipDelayDuration={500}>
+          <MemoryRouter initialEntries={[route]}>{ui}</MemoryRouter>
+        </TooltipProvider>
       </ErrorBoundary>
     </QueryClientProvider>
   );
@@ -213,20 +241,26 @@ interface PageCase {
   route: string;
   importPath: string;
   routeTemplate?: string; // e.g. '/aircraft/:icao' if dynamic
+  /** Page-specific element that must be visible once the page has rendered. */
+  marker: (r: RenderResult) => HTMLElement[];
 }
 
+const byText = (t: string | RegExp) => (r: RenderResult) => r.queryAllByText(t);
+const byTestId = (id: string) => (r: RenderResult) => r.queryAllByTestId(id);
+
 const PAGES: PageCase[] = [
-  { name: 'Settings', route: '/settings', importPath: '@/pages/Settings' },
-  { name: 'Feeders', route: '/feeders', importPath: '@/pages/Feeders' },
-  { name: 'Watchlist', route: '/watchlist', importPath: '@/pages/Watchlist' },
-  { name: 'History', route: '/history', importPath: '@/pages/History' },
-  { name: 'Gallery', route: '/gallery', importPath: '@/pages/Gallery' },
-  { name: 'Stats', route: '/', importPath: '@/pages/Stats' },
-  { name: 'Metrics', route: '/metrics', importPath: '@/pages/Metrics' },
-  { name: 'Aircraft', route: '/aircraft/aabbcc', importPath: '@/pages/Aircraft', routeTemplate: '/aircraft/:icao' },
-  { name: 'Flight', route: '/flight/1', importPath: '@/pages/Flight', routeTemplate: '/flight/:id' },
+  { name: 'Settings', route: '/settings', importPath: '@/pages/Settings', marker: byText('history.db') },
+  { name: 'Feeders', route: '/feeders', importPath: '@/pages/Feeders', marker: byText(/No feeders configured/) },
+  { name: 'Watchlist', route: '/watchlist', importPath: '@/pages/Watchlist', marker: byText(/No entries yet/) },
+  { name: 'History', route: '/history', importPath: '@/pages/History', marker: byText('0 flights match') },
+  { name: 'Gallery', route: '/gallery', importPath: '@/pages/Gallery', marker: byText('No matching aircraft.') },
+  { name: 'Stats', route: '/', importPath: '@/pages/Stats', marker: byText('Receiver-wide flight aggregates.') },
+  { name: 'Metrics', route: '/metrics', importPath: '@/pages/Metrics', marker: byText('Receiver metrics') },
+  { name: 'Aircraft', route: '/aircraft/aabbcc', importPath: '@/pages/Aircraft', routeTemplate: '/aircraft/:icao', marker: byText('back to history') },
+  // flight-map-card only renders once the detail query has resolved against the stub.
+  { name: 'Flight', route: '/flight/1', importPath: '@/pages/Flight', routeTemplate: '/flight/:id', marker: byTestId('flight-map-card') },
   // Map: LiveMap is mocked in test/setup.ts so the page is now safe to smoke.
-  { name: 'Map', route: '/map', importPath: '@/pages/Map' },
+  { name: 'Map', route: '/map', importPath: '@/pages/Map', marker: byTestId('map-mode-live') },
 ];
 
 // ---------------------------------------------------------------------------
@@ -315,7 +349,7 @@ describe('Map page — command bar', () => {
       expect(result.queryAllByTestId('map-hist-date-picker').length).toBe(0);
       fireEvent.click(histBtn);
       await waitFor(() => {
-        expect(result.queryAllByTestId('map-hist-date-picker').length).toBeGreaterThan(0);
+        expect(result.queryAllByTestId('map-hist-date-picker').length).toBe(1);
       });
     } finally {
       console.error = orig;
@@ -343,13 +377,16 @@ describe('Page smoke — renders without throwing', () => {
             page.route,
           ),
         );
-        // The component mounted without throwing — that's the smoke check.
-        // Wait once for any pending query to settle so async cleanup
-        // doesn't trip the "act warning" between tests.
-        await waitFor(() => {
-          // No assertion needed — we just want the microtask queue to drain.
-          expect(result.container).toBeTruthy();
-        });
+        // Wait until either the page-specific marker or the ErrorBoundary
+        // fallback shows up, then assert the fallback is absent and the
+        // marker is visible (a crash can no longer pass as "mounted").
+        const crashed = () => result.queryByText('Something went wrong') !== null;
+        await waitFor(
+          () => expect(crashed() || page.marker(result).length > 0).toBe(true),
+          { timeout: 5000 },
+        );
+        expect(crashed(), `${page.name} hit the ErrorBoundary: ${result.container.textContent}`).toBe(false);
+        expect(page.marker(result).length).toBeGreaterThan(0);
       } finally {
         console.error = orig;
       }

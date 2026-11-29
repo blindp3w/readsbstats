@@ -708,9 +708,9 @@ def test_v2_range_picker_reopen_after_preset_reflects_new_window(request, v2_ser
 def test_csrf_required_on_watchlist_post(v2_server):
     """Belt-and-suspenders: a direct fetch without X-Requested-With must 403.
 
-    This proves the api.ts wrapper is the only way mutations work. If a
-    future refactor weakens the wrapper, this test fails — surfacing the
-    regression before it ships.
+    Proves the backend `_csrf_check` rejects header-less POSTs. It exercises
+    the server side only; it does not (and cannot) prove that the frontend
+    api.ts wrapper attaches the header.
     """
     base_url, _ = v2_server
     req = urllib.request.Request(

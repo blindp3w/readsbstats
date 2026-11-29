@@ -19,8 +19,8 @@ describe('rampColor — empty/zero handling', () => {
     expect(rampColor(0, 100)).toBe('transparent');
   });
 
-  it('returns transparent for count=0 even when max=0 (degenerate)', () => {
-    expect(rampColor(0, 0)).toBe('transparent');
+  it('returns transparent for a non-zero count when max=0 (degenerate, no NaN/Infinity bucket)', () => {
+    expect(rampColor(5, 0)).toBe('transparent');
   });
 });
 
