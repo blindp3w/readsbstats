@@ -33,6 +33,15 @@ def client(db_conn, monkeypatch):
         yield c
 
 
+class TestNoPrewarmerInTests:
+    def test_client_does_not_start_map_prewarmer(self, client):
+        """The conftest autouse fixture turns PREWARM_MAP_CACHE off, so the
+        lifespan of a TestClient must not leave a live prewarmer thread."""
+        assert config.PREWARM_MAP_CACHE is False
+        t = cache._prewarmer_thread
+        assert t is None or not t.is_alive()
+
+
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
@@ -147,14 +156,28 @@ class TestHeatmapFromRollups:
 
 class TestCoverageFromRollups:
     def test_rebuckets_1deg_to_10deg(self, client, db_conn):
-        db_conn.execute(
-            "INSERT INTO coverage_daily(day, bearing_b, max_nm) VALUES (100, 123, 80.0)")
-        db_conn.execute(
-            "INSERT INTO coverage_daily(day, bearing_b, max_nm) VALUES (101, 127, 120.0)")
+        """1° rollup buckets 123/127 share 10° bucket 12 (max wins, 120 nm);
+        131 lands alone in bucket 13. Every other bucket collapses to the
+        receiver."""
+        from readsbstats import geo
+        for day, bearing_b, nm in ((100, 123, 80.0), (101, 127, 120.0), (102, 131, 60.0)):
+            db_conn.execute(
+                "INSERT INTO coverage_daily(day, bearing_b, max_nm) VALUES (?, ?, ?)",
+                (day, bearing_b, nm))
         _set_rollups_ready(db_conn)
         db_conn.commit()
         body = client.get("/api/map/coverage?window=all").json()
-        assert body["max_range_nm"] == 120.0   # both 1° buckets → 10° bucket 12
+        assert body["max_range_nm"] == 120.0
+        polygon = body["polygon"]
+        assert len(polygon) == 36
+        assert polygon[12] == pytest.approx(list(geo.destination_point(
+            config.RECEIVER_LAT, config.RECEIVER_LON, 120.0, 120.0)))
+        assert polygon[13] == pytest.approx(list(geo.destination_point(
+            config.RECEIVER_LAT, config.RECEIVER_LON, 130.0, 60.0)))
+        receiver = [config.RECEIVER_LAT, config.RECEIVER_LON]
+        for i, point in enumerate(polygon):
+            if i not in (12, 13):
+                assert point == pytest.approx(receiver)
 
     def test_30d_window_applies_day_cutoff(self, client, db_conn):
         now_day = int(time.time()) // 86400
@@ -418,10 +441,22 @@ class TestMapSnapshot:
         assert data["aircraft"][0]["trail"] == []
 
     def test_trail_capped_at_50(self, client, db_conn):
-        """trail=100 is accepted (no 422) and capped internally to 50."""
-        insert_flight_with_position(db_conn)
+        """trail=100 is accepted (no 422) and capped to the 50 newest positions."""
+        now = int(time.time())
+        fid = insert_flight_with_position(db_conn, ts_offset=-1)  # keeps the flight in the live window
+        db_conn.execute("DELETE FROM positions WHERE flight_id = ?", (fid,))
+        # 60 positions, 9 s apart, all within 590 s of now (live window 600 s)
+        base = now - 590
+        for k in range(60):
+            insert_position(db_conn, fid, base + k * 9, lat=52.0 + k * 0.001, lon=21.0,
+                            alt_baro=35000, gs=450.0, track=90.0)
+        db_conn.commit()
         resp = client.get("/api/map/snapshot?trail=100")
         assert resp.status_code == 200
+        trail = resp.json()["aircraft"][0]["trail"]
+        assert len(trail) == 50
+        expected_ts = [base + k * 9 for k in range(10, 60)]  # the 50 newest, ascending
+        assert [pt[2] for pt in trail] == expected_ts
 
     def test_multiple_aircraft(self, client, db_conn):
         insert_flight_with_position(db_conn, icao="aabbcc")

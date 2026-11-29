@@ -15,6 +15,19 @@ def _reset_notifier_telegram_cache(monkeypatch):
     yield
 
 
+@pytest.fixture(autouse=True)
+def _no_map_prewarmer(monkeypatch):
+    """The ``web`` lifespan starts a map-cache prewarmer thread when
+    ``config.PREWARM_MAP_CACHE`` is true. It scans the shared in-memory test
+    connection from another thread, and teardown then waits in
+    ``_stop_prewarmer``. Turn it off for every test so no ``TestClient`` starts
+    one. Tests that exercise the prewarmer call ``cache._start_prewarmer``
+    directly, which ignores this flag."""
+    from readsbstats import config
+    monkeypatch.setattr(config, "PREWARM_MAP_CACHE", False)
+    yield
+
+
 @pytest.fixture(scope="session", autouse=True)
 def _close_shared_event_loop():
     """Close the loop behind ``tests._helpers.run_async`` at session end so no

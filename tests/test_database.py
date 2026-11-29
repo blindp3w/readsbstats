@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from readsbstats import database, posenc
+from readsbstats import config, database, geo, posenc
 from tests._helpers import insert_position
 
 
@@ -714,29 +714,43 @@ class TestBackgroundMigrationsConcurrency:
         fid = seed.execute(
             "SELECT id FROM flights WHERE icao_hex='aabbcc'"
         ).fetchone()[0]
-        seed.commit()
+        # init_db() already created idx_positions_flight_ts, so the build would
+        # be a no-op. Put the DB into the legacy state the background
+        # migration exists for: composite index missing, old single-column
+        # index present.
+        seed.execute("DROP INDEX idx_positions_flight_ts")
+        seed.execute("CREATE INDEX idx_positions_flight ON positions(flight_id)")
+        # Enough rows that the index build takes real time.
+        n_seed = 20000
+        with seed:
+            for i in range(1, n_seed + 1):
+                insert_position(seed, fid, i, lat=50.0 + (i % 1000) * 0.0001,
+                                lon=20.0 + (i % 1000) * 0.0001)
         seed.close()
 
         stop = threading.Event()
         first_write_done = threading.Event()
         errors: list[BaseException] = []
+        committed = [0]   # rows the writer reports as committed
 
         def writer():
             try:
                 conn = database.connect(db_path)
-                ts = 1
+                ts = n_seed + 1
                 # Synchronisation barrier: the test must observe at least one
                 # successful INSERT before the index build runs, otherwise the
-                # writer thread can be scheduled out for the entire (~µs)
-                # index build on a tiny CI runner and the test sees zero rows.
+                # writer thread can be scheduled out for the entire index build
+                # on a tiny CI runner and the test sees no concurrent writes.
                 insert_position(conn, fid, ts, lat=50.0, lon=20.0)
                 conn.commit()
+                committed[0] += 1
                 first_write_done.set()
                 ts += 1
                 while not stop.is_set():
                     insert_position(conn, fid, ts, lat=50.0 + ts * 0.0001,
                                     lon=20.0 + ts * 0.0001)
                     conn.commit()
+                    committed[0] += 1
                     ts += 1
                 conn.close()
             except BaseException as exc:
@@ -750,16 +764,28 @@ class TestBackgroundMigrationsConcurrency:
         finally:
             stop.set()
             t.join(timeout=10)
+        assert not t.is_alive(), "writer thread did not stop"
         assert not errors, f"writer hit errors: {errors!r}"
         check = database.connect(db_path)
-        n = check.execute("SELECT COUNT(*) FROM positions").fetchone()[0]
-        check.close()
-        assert n >= 1
+        try:
+            indexes = {r[0] for r in check.execute(
+                "SELECT name FROM sqlite_master WHERE type='index' "
+                "AND tbl_name='positions'").fetchall()}
+            n = check.execute("SELECT COUNT(*) FROM positions").fetchone()[0]
+        finally:
+            check.close()
+        # The build really ran: composite index created, legacy one dropped.
+        assert "idx_positions_flight_ts" in indexes
+        assert "idx_positions_flight" not in indexes
+        # No lost writes: every row the writer committed is in the table.
+        assert n == n_seed + committed[0]
 
-    def test_backfill_skips_out_of_range_coords(self, tmp_path):
-        """backfill_bearing must not crash or write nonsense bearings for
-        positions with out-of-range lat/lon.  The query already filters
-        non-NULL coords; this test pins that bad rows don't poison output."""
+    def test_backfill_out_of_range_coords_gives_finite_bearing(self, tmp_path):
+        """backfill_bearing does not skip positions with out-of-range lat/lon:
+        it still computes a bearing for them (the collector drops such fixes
+        before storing, so they never occur in practice).  This pins that the
+        result is a finite number in [0, 360) and that it does not crash or
+        poison the sane flight's bearing."""
         db_path = str(tmp_path / "badcoords.db")
         database.init_db(db_path)
         conn = database.connect(db_path)
@@ -794,7 +820,10 @@ class TestBackgroundMigrationsConcurrency:
             "SELECT max_distance_bearing FROM flights WHERE id = ?", (bad_fid,)
         ).fetchone()[0]
         check.close()
-        assert sane_b is not None and 0.0 <= sane_b < 360.0
+        # The sane flight keeps its own bearing (a range check alone could not
+        # tell it from the bad flight's ~359.4 deg).
+        assert sane_b == pytest.approx(geo.bearing(
+            config.RECEIVER_LAT, config.RECEIVER_LON, 53.0, 21.0))
         # Out-of-range bearing must still be a finite number in [0, 360); we
         # don't pin a specific value because the result is meaningless, but it
         # must not be NaN/inf and must not have crashed the query.

@@ -242,6 +242,110 @@ class TestBackfill:
         finally:
             conn.close()
 
+    # -- resume / crash safety (A2611-32) ---------------------------------
+
+    @staticmethod
+    def _seed_three_days(path, watermark_first=False):
+        """Create a DB with positions on today-4, today-3, today-2 (3, 4 and 5
+        positions respectively) and optionally a backfill watermark at the first
+        day (i.e. day 1 already done). Returns
+        ``[(day, n_positions), ...]`` in ascending order."""
+        conn = database.connect(path)
+        conn.executescript(database.DDL)
+        database._migrate(conn)
+        conn.execute(
+            "INSERT INTO flights (icao_hex, first_seen, last_seen) VALUES ('abc123', 0, 0)")
+        fid = conn.execute("SELECT id FROM flights").fetchone()[0]
+        today = int(time.time()) // 86400
+        plan = [(today - 4, 3), (today - 3, 4), (today - 2, 5)]
+        for day, n in plan:
+            for i in range(n):
+                insert_position(conn, fid, day * 86400 + 3600 + i * 60,
+                                lat=52.20, lon=21.00, source_type="adsb_icao")
+        if watermark_first:
+            conn.execute(
+                "INSERT OR REPLACE INTO meta(key, value) "
+                "VALUES('rollups_backfill_done_through', ?)", (str(plan[0][0]),))
+        conn.commit()
+        conn.close()
+        return plan
+
+    @staticmethod
+    def _day_weight(conn, day):
+        return conn.execute(
+            "SELECT COALESCE(SUM(w), 0) FROM grid_daily WHERE scale = ? AND day = ?",
+            (rollups.FINE_SCALE, day)).fetchone()[0]
+
+    @staticmethod
+    def _watermark(conn):
+        row = conn.execute(
+            "SELECT value FROM meta WHERE key = 'rollups_backfill_done_through'"
+        ).fetchone()
+        return int(row[0]) if row else None
+
+    def test_backfill_resumes_after_watermark(self, tmp_path, monkeypatch):
+        """Days at or before the stored watermark are not rebuilt; the loop
+        resumes at watermark + 1 and finishes the remaining days."""
+        monkeypatch.setattr(rollups.time, "sleep", lambda s: None)
+        path = str(tmp_path / "resume.db")
+        (d1, _), (d2, n2), (d3, n3) = self._seed_three_days(
+            path, watermark_first=True)
+
+        rollups.backfill_and_finalize(path)
+
+        conn = database.connect(path)
+        try:
+            assert self._day_weight(conn, d1) == 0, "day at the watermark was rebuilt"
+            assert self._day_weight(conn, d2) == n2
+            assert self._day_weight(conn, d3) == n3
+            assert self._watermark(conn) == d3
+            assert rollups.ready(conn)
+        finally:
+            conn.close()
+
+    def test_backfill_crash_mid_run_leaves_watermark_and_resumes(
+            self, tmp_path, monkeypatch):
+        """A failure while rebuilding day D2 rolls back D2 together with its
+        watermark write (the watermark stays at D1, rollups are not ready).
+        A rerun resumes at D2 and every day ends up counted exactly once."""
+        monkeypatch.setattr(rollups.time, "sleep", lambda s: None)
+        path = str(tmp_path / "crash.db")
+        (d1, n1), (d2, n2), (d3, n3) = self._seed_three_days(path)
+
+        original = rollups.rebuild_day
+
+        def crashing(conn, day, *a, **kw):
+            original(conn, day, *a, **kw)   # day's rows are written, then...
+            if day == d2:
+                raise RuntimeError("simulated crash mid-backfill")
+
+        monkeypatch.setattr(rollups, "rebuild_day", crashing)
+        rollups.backfill_and_finalize(path)   # swallows + logs the failure
+
+        conn = database.connect(path)
+        try:
+            assert self._watermark(conn) == d1
+            assert self._day_weight(conn, d1) == n1
+            assert self._day_weight(conn, d2) == 0, "failed day was not rolled back"
+            assert self._day_weight(conn, d3) == 0
+            assert not rollups.ready(conn)
+        finally:
+            conn.close()
+
+        monkeypatch.setattr(rollups, "rebuild_day", original)
+        rollups.backfill_and_finalize(path)
+
+        conn = database.connect(path)
+        try:
+            assert self._day_weight(conn, d1) == n1, "D1 double-counted on resume"
+            assert self._day_weight(conn, d2) == n2
+            assert self._day_weight(conn, d3) == n3
+            assert self._watermark(conn) == d3
+            assert rollups.ready(conn)
+        finally:
+            conn.close()
+
+
 class TestPruneFine:
     @pytest.fixture(autouse=True)
     def setup(self):

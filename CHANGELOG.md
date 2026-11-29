@@ -5,6 +5,28 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 2.35.2 — 2026-11-30
+
+A test-only release: tests that could not fail, or did not check what their
+names say, now do. No code, schema or config changes; nothing to deploy.
+
+### Tests
+
+- The map-cache prewarmer no longer starts during tests. Four test files never
+  turned it off, so their test clients ran a background thread against the
+  shared test database. One suite-wide fixture now turns it off.
+- Tests that now fail when the behaviour they name breaks: retention purge
+  batching, the 31-day daily series including today, the map trail cap of 50,
+  coverage rebucketing from 1° to 10°, the `/live` redirect under
+  `RSBS_ROOT_PATH`, the polar cache, the 24h heatmap grid, the SQL-injection
+  filter test, the concurrent positions-index build, and the bad-ground-speed
+  purge skipping fixes without a speed.
+- New tests for the rollup backfill: it resumes from its stored progress
+  marker, and a failure on one day rolls back that day and is redone on the next
+  run without counting any day twice.
+- Notification tests wait for the alert queue to drain instead of a fixed 1 s
+  thread join. The full suite runs in about 17 s instead of 28 s.
+
 ## 2.35.1 — 2026-11-29
 
 A fix release: aircraft page identity, Stats sparklines and links, backfill and
