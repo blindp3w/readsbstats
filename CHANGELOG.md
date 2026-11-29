@@ -5,6 +5,51 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 2.35.0 — 2026-11-29
+
+Heatmap/coverage rollups no longer count deleted stub flights, open flights
+survive a clean collector restart, and a new script repairs existing rollups.
+No schema changes.
+
+### Fixed
+
+- **Heatmap and coverage no longer count deleted ghost flights.** Every
+  accepted position went into the daily rollups at once, but flights with
+  fewer than `RSBS_MIN_POSITIONS` positions are deleted when they close. Their
+  fixes stayed in the 7-day, 30-day and all-time heatmap and coverage: on the
+  maintainer's receiver 10 to 30 extra fixes a day, and in the all-time
+  coverage polar 6 bearings were up to 366 nm too far. The collector now holds
+  a new flight's samples until it has `RSBS_MIN_POSITIONS` positions (or is
+  kept at close as military, interesting or anonymous).
+- **Restarts no longer split flights or repeat alerts.** On every clean stop
+  (deploy, `update.sh`, the weekly updater, reboot) the collector closed all
+  open flights, so each restart split in-view flights in two and re-sent
+  watchlist and emergency-squawk alerts, although the docs said open flights
+  persist. Open flights now stay in `active_flights` and continue after the
+  start; a flight last seen more than `RSBS_FLIGHT_GAP` ago is closed by the
+  first poll, as after a crash ([ADR-0024](docs/decisions/0024-open-flights-survive-restart.md)).
+  The deploy that upgrades to 2.35.0 still splits flights once.
+- **Flights restored after a crash are no longer split.** The restore took
+  `last_seen` from the time the flight opened, so a flight open longer than
+  `RSBS_FLIGHT_GAP` was split on its next position.
+- **`/api/live` reports the latest position.** `last_seen` and `seconds_ago`
+  (also in the MCP `live_aircraft` tool) were the time since the flight
+  opened; they now use the latest position, and the list is ordered by it.
+
+### Added
+
+- **`scripts/rebuild_rollups.py`** rebuilds the daily rollups from `positions`
+  for every day where they differ: rows inflated before this release, and the
+  rollups after `purge_ghosts.py --apply`. Dry run by default; `--apply`
+  backs up the replaced rows to a CSV.gz first and is safe while the
+  collector runs. See [Integrations](docs/integrations.md#rebuilding-the-rollups).
+
+### Changed
+
+- `/api/live` and the watchlist "airborne" flag ignore flights last seen more
+  than `RSBS_FLIGHT_GAP` ago, so a stopped collector's frozen rows are not
+  shown as live.
+
 ## 2.34.4 — 2026-11-29
 
 Country and anonymous-aircraft detection, photo and Telegram fixes, and
