@@ -249,7 +249,20 @@ class TestSearchFlights:
     def test_explicit_dates(self, mcp):
         day = time.strftime("%Y-%m-%d", time.localtime(NOW - 30 * 3600))
         out = mcp.call("search_flights", {"period": day})
+        assert out["total"] >= 1
+        assert "LOT122" in {f["callsign"] for f in out["flights"]}
         assert all(f["first_seen"].startswith(day) for f in out["flights"])
+
+    def test_relative_window_not_snapped_finds_just_seen_flight(self, mcp, db):
+        """The fixture's newest flight is NOW-900, which hides window snapping:
+        a flight first seen seconds ago must be inside period=1h (A2611-17)."""
+        add_flight(db, icao="abc123", callsign="FRESH1", first_seen=int(time.time()) - 5)
+        out = mcp.call("search_flights", {"period": "1h"})
+        assert "FRESH1" in {f["callsign"] for f in out["flights"]}
+
+    def test_out_of_range_date_is_validation_message(self, mcp):
+        msg = mcp.err("search_flights", {"period": "9999-12-31"})
+        assert "out of range" in msg and "internal error" not in msg
 
     @pytest.mark.parametrize("args", [
         {"period": "banana"}, {"period": "9999d"}, {"limit": 51}, {"limit": 0}, {"offset": 10001},

@@ -197,6 +197,58 @@ class TestResolvePeriod:
         assert to - frm == 3600 and to <= time.time()
 
 
+class TestResolvePeriodNoSnap:
+    """snap=False: relative windows end just after *now* so a flight seen
+    seconds ago is inside the half-open [from, to) window (A2611-17)."""
+
+    def test_short_window_ends_after_now(self):
+        now = local(2026, 6, 10, 12, 7, 31)
+        frm, to = resolve_period("1h", now=now, snap=False)
+        assert to == now + 1 and to - frm == 3600
+
+    def test_long_window_ends_after_now(self):
+        now = local(2026, 6, 10, 12, 47, 5)
+        frm, to = resolve_period("30d", now=now, snap=False)
+        assert to == now + 1 and to - frm == 30 * 86400
+
+    def test_float_now_truncated_then_plus_one(self):
+        now = local(2026, 6, 10, 12, 7, 31)
+        assert resolve_period("24h", now=now + 0.9, snap=False)[1] == now + 1
+
+    def test_default_still_snaps(self):
+        now = local(2026, 6, 10, 12, 7, 31)
+        assert resolve_period("1h", now=now)[1] == local(2026, 6, 10, 12, 0, 0)
+
+    def test_calendar_periods_unaffected(self):
+        assert resolve_period("2026-03-29", now=local(2026, 6, 1), snap=False) == \
+            day_bounds(date(2026, 3, 29))
+
+
+class TestOutOfRangeDates:
+    """Dates python can build but the host clock cannot (A2611-40) are
+    validation errors, not OverflowError / OSError."""
+
+    def test_max_date_single_day(self):
+        with pytest.raises(ValueError, match="out of range"):
+            resolve_period("9999-12-31")
+
+    def test_max_date_in_range(self):
+        with pytest.raises(ValueError, match="out of range"):
+            resolve_period("2026-01-01..9999-12-31")
+
+    def test_day_bounds_max_date(self):
+        with pytest.raises(ValueError, match="out of range"):
+            day_bounds(date(9999, 12, 31))
+
+    def test_min_date_timestamp_failure(self):
+        # datetime(1, 1, 1).timestamp() fails in a TZ west of UTC / east of it
+        # alike ("year 0 is out of range"); the message must name the date.
+        with pytest.raises(ValueError, match=r"date 0001-01-01 is out of range"):
+            resolve_period("0001-01-01", now=local(2026, 6, 1))
+        with pytest.raises(ValueError, match=r"date 0001-01-01 is out of range"):
+            parse_instant("0001-01-01")
+
+
 class TestToLocalIso:
     def test_summer(self):
         assert to_local_iso(local(2026, 6, 10, 14, 5, 6)) == "2026-06-10T14:05:06+02:00"
