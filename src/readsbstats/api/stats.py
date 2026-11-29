@@ -666,7 +666,8 @@ def api_stats_records() -> dict:
     # Audit-13 A13-050: parameterise MAX_GS_* numerics (previously f-stringed).
     fastest  = _top1(
         "max_gs",
-        "AND f.max_gs <= CASE WHEN (COALESCE(adb.flags, 0) | COALESCE(axo.flags, 0)) & 1 != 0"
+        "AND f.max_gs <= CASE WHEN (COALESCE(adb.flags, 0) | COALESCE(axo.flags, 0)) "
+        f"& {config.FLAG_MILITARY} != 0"
         " THEN ? ELSE ? END",
         (config.MAX_GS_MILITARY_KTS, config.MAX_GS_CIVIL_KTS),
     )

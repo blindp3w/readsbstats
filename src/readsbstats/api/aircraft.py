@@ -115,13 +115,14 @@ def api_aircraft_flagged(
     conn = _deps.db()
 
     flag_expr = _deps._FLAGS_EXPR_F
+    _MIL, _INT, _ANON = config.FLAG_MILITARY, config.FLAG_INTERESTING, config.FLAG_ANONYMOUS
     if flags == "military":
-        flag_filter = f"({flag_expr} & 1) = 1"
+        flag_filter = f"({flag_expr} & {_MIL}) = {_MIL}"
     elif flags == "interesting":
-        flag_filter = f"({flag_expr} & 2) = 2 AND ({flag_expr} & 1) = 0"
+        flag_filter = f"({flag_expr} & {_INT}) = {_INT} AND ({flag_expr} & {_MIL}) = 0"
     elif flags == "anonymous":
         # Same precedence rule as the history filter — surface anon-only here.
-        flag_filter = f"({flag_expr} & 16) = 16 AND ({flag_expr} & 3) = 0"
+        flag_filter = f"({flag_expr} & {_ANON}) = {_ANON} AND ({flag_expr} & {_MIL | _INT}) = 0"
     else:
         # Default "all" tab: military | interesting | anonymous
         flag_filter = (
