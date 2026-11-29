@@ -12,7 +12,7 @@ import {
   unixToISO,
 } from '@/lib/mapTime';
 
-const PLAYBACK_TICK_MS = 1000; // 1 s real time per tick
+export const PLAYBACK_TICK_MS = 1000; // 1 s real time per tick
 
 // HIST default time-of-day when the user picks a date without touching the
 // time picker. Noon catches the busy mid-day window for most receivers.

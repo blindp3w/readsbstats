@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { apiJson } from '@/lib/api';
 import { type MapWindow } from '@/components/map/MapCommandBar';
 import { type Mode } from '@/components/map/MapModeControl';
+import { PLAYBACK_TICK_MS } from '@/hooks/useMapPlaybackState';
 import { useVdl2Available } from '@/hooks/useVdl2Enabled';
 import type { Vdl2ActiveResponse, Vdl2PositionsResponse } from '@/lib/types';
 import { VDL2_MAP_WINDOW_MIN } from '@/lib/vdl2Points';
@@ -56,6 +57,8 @@ export interface MapDataPlayback {
   mode: Mode;
   rewindOffsetSec: number;
   histAt: number | null;
+  playing: boolean;
+  speed: number;
 }
 
 export interface MapDataQueries {
@@ -83,7 +86,7 @@ export interface MapDataQueries {
 // verbatim from pages/Map.tsx. Takes `playback` because the snapshot query
 // key + queryFn derive from mode/rewindOffsetSec/histAt.
 export function useMapDataQueries(playback: MapDataPlayback): MapDataQueries {
-  const { mode, rewindOffsetSec, histAt } = playback;
+  const { mode, rewindOffsetSec, histAt, playing, speed } = playback;
 
   // ── overlays ──────────────────────────────────────────────────────────
   const [showHeatmap, setShowHeatmap] = useState(false);
@@ -117,7 +120,16 @@ export function useMapDataQueries(playback: MapDataPlayback): MapDataQueries {
       if (at != null) qs.set('at', String(at));
       return apiJson<SnapshotResp>(`map/snapshot?${qs.toString()}`);
     },
-    refetchInterval: mode === 'live' ? 10_000 : false,
+    // Rewind at 1x keeps a constant offset (viewed time = now - offset), so
+    // the key never changes and nothing would refetch: poll at the playback
+    // tick so the viewed time advances. At >1x the offset (hence the key)
+    // changes every tick, which already triggers a fetch — no timer there.
+    refetchInterval:
+      mode === 'live'
+        ? 10_000
+        : mode === 'rewind' && playing && speed === 1
+          ? PLAYBACK_TICK_MS
+          : false,
     refetchIntervalInBackground: false,
     // Only fall back to stale data in Live mode (smooth 10s polling). In
     // Rewind / HIST modes the queryKey changes on every scrub, and

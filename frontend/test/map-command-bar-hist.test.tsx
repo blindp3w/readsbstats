@@ -8,9 +8,9 @@
 import { describe, it, expect, afterEach } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import { TooltipProvider } from '@/components/ui/Tooltip';
-import { MapCommandBar } from '@/components/map/MapCommandBar';
+import { MapCommandBar, BELOW_SM_QUERY } from '@/components/map/MapCommandBar';
 
-const BELOW_SM = '(max-width: 639px)';
+const BELOW_SM = BELOW_SM_QUERY;
 const realMatchMedia = window.matchMedia;
 
 function stubMatchMedia(belowSm: boolean) {
@@ -102,6 +102,12 @@ describe.each([
     // in hist shows the chip on desktop only; never more than one.
     expect(screen.queryAllByTestId('map-hist-date-picker').length).toBeLessThanOrEqual(1);
     if (!belowSm) expect(screen.getAllByTestId('map-hist-date-picker')).toHaveLength(1);
+  });
+});
+
+describe('BELOW_SM_QUERY', () => {
+  it('uses rem, like the bar\'s Tailwind sm: variants (--breakpoint-sm: 40rem)', () => {
+    expect(BELOW_SM_QUERY).toBe('(max-width: 39.99rem)');
   });
 });
 

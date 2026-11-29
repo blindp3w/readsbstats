@@ -54,6 +54,8 @@ describe('useMapPlaybackState rewind playback tick', () => {
     return hook;
   }
 
+  // The offset staying put is correct; that the VIEWED time still advances (the
+  // snapshot refetches each tick) is covered in map-data-rewind-refetch.test.tsx.
   it('1x: 10 s of playback leaves the offset unchanged (constant lag)', () => {
     vi.useFakeTimers();
     const { result } = startRewind(600, 1);
