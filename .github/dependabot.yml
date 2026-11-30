@@ -17,6 +17,10 @@ updates:
   # Python: FastAPI / uvicorn / httpx / jinja2 / aiofiles + dev
   # tooling. Bundled weekly so CVE fixes for the whole stack land in one
   # PR; we still bump major versions case-by-case.
+  # `playwright==` (ui-tests extra) needs no manual follow-up: the CI `ui`
+  # job reads its container image tag from that pin. Dependabot cannot bump
+  # a workflow `container:` image itself (the github-actions ecosystem only
+  # tracks `uses:`), hence the derived tag.
   - package-ecosystem: pip
     directory: /
     schedule:

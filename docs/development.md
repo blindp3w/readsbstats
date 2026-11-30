@@ -84,7 +84,9 @@ RSBS_RECORD_GOLDEN=1 .venv/bin/pytest tests/test_stats_compute_identity.py
 
 The full suite runs in CI on every PR as a separate `ui` job, inside the
 `mcr.microsoft.com/playwright/python` container image (WebKit + Chromium
-preinstalled); run it locally before pushing UI changes.
+preinstalled); run it locally before pushing UI changes. The image tag is read
+from the exact `playwright==` pin in `pyproject.toml`, so bumping the pin (by
+hand or by Dependabot) also moves the CI image.
 
 ```bash
 # One-time setup

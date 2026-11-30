@@ -125,15 +125,31 @@ jobs:
   # install --with-deps` on the bare runner went through the Azure apt mirror,
   # which was sometimes slow enough (~85 KB/s) to time the job out, and the
   # retry around it could not work: the timed-out apt-get ran as root and kept
-  # the dpkg lock. The image tag must equal the exact `playwright==` pin in
-  # pyproject.toml (tests/test_ci_workflow.py); bump both together.
+  # the dpkg lock. The image tag comes from the exact `playwright==` pin in
+  # pyproject.toml via the playwright-version job, so a Dependabot bump of the
+  # pin moves the image with it (tests/test_ci_workflow.py). If a new release's
+  # image is not on MCR yet, the container pull fails; re-run the job later.
   # `--user 1001` = the runner user, as in Playwright's CI docs, so the
   # setup-* actions and the workspace stay writable.
+  playwright-version:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.pin.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: pin
+        name: Read the Playwright pin from pyproject.toml
+        run: |
+          version=$(python3 .github/scripts/playwright_version.py)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
   ui:
+    needs: playwright-version
     runs-on: ubuntu-latest
     timeout-minutes: 12
     container:
-      image: mcr.microsoft.com/playwright/python:v1.65.2-noble
+      image: mcr.microsoft.com/playwright/python:v${{ needs.playwright-version.outputs.version }}-noble
       options: --user 1001
 
     steps:
