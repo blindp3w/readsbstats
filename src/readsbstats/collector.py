@@ -1311,17 +1311,29 @@ def _close_isolated(conn: sqlite3.Connection, icao: str) -> tuple[bool, tuple]:
         return False, ()
 
 
+# (match_type, value) pairs of skipped watchlist rows already logged, so a
+# dead row is reported once per process rather than on every poll.
+_watchlist_skip_logged: set[tuple] = set()
+
+
 def _load_watchlist(conn) -> list[tuple[str, str, str | None]]:
     """Watchlist rows as ``(match_type, value, label)``, values re-normalised
     with the same rules as the API and the Telegram ``/watch`` command
     (A26-FU-1). Rows stored before validation existed that can never match
-    (or, like an empty callsign prefix, would match everything) are skipped."""
+    (or, like an empty callsign prefix, would match everything) are skipped
+    and logged once."""
     out = []
     for row in conn.execute("SELECT match_type, value, label FROM watchlist"):
-        val = cleaners.valid_watch_value(row["match_type"], row["value"])
+        mt, raw = row["match_type"], row["value"]
+        val = cleaners.valid_watch_value(mt, raw)
         if val is not None:
-            out.append((row["match_type"], val, row["label"]))
+            out.append((mt, val, row["label"]))
+        elif (mt, raw) not in _watchlist_skip_logged:
+            _watchlist_skip_logged.add((mt, raw))
+            log.warning("Watchlist entry skipped, it can never match: %s=%r "
+                        "(delete it and add a valid one)", mt, raw)
     return out
+
 
 def _poll(conn: sqlite3.Connection) -> None:
     data = _read_aircraft_json()

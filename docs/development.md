@@ -59,7 +59,7 @@ RSBS_AIRCRAFT_JSON=/tmp/rsbs_sim.json RSBS_DB_PATH=./db/history.db \
 ## Running tests
 
 ```bash
-.venv/bin/pytest                                              # 3861 Python tests
+.venv/bin/pytest                                              # 3862 Python tests
 ( cd frontend && npm test )                                   # 823 Vitest tests
 
 # Coverage (CI gates the backend at 93%; frontend report is informational)
@@ -129,7 +129,7 @@ Screenshots saved to `tests/ui/screenshots/` (gitignored).
 
 | Workflow | Runs on | What it does |
 |---|---|---|
-| `test.yml` (Tests) | push to `main`, every PR | pytest on Python 3.10–3.12 (the 3.12 leg adds coverage, the SPA build, ESLint and Vitest), then `playwright-version` and the `ui` job |
+| `test.yml` (Tests) | push to `main`, every PR | pytest on Python 3.10–3.12 (the 3.12 leg adds coverage, the SPA build, ESLint and Vitest); in parallel, `playwright-version` and the `ui` job that depends on it |
 | `shellcheck.yml` | push/PR touching `scripts/**.sh` | `shellcheck scripts/*.sh`; run it locally before changing a deploy script |
 | `codeql.yml` (CodeQL) | push to `main`, every PR, weekly (Sunday 06:00 UTC) | CodeQL security scan of Python and JavaScript/TypeScript, one job per language |
 

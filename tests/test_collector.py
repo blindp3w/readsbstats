@@ -35,6 +35,7 @@ def _reset_collector_state():
     # rate-limit state of the per-aircraft error log (A2611-01)
     collector._ingest_err_logged.clear()
     collector._skip_summary_logged_at = None
+    collector._watchlist_skip_logged.clear()
     _flush_notification_queue()
 
 
@@ -4841,13 +4842,28 @@ class TestWatchlistAlerts:
         self._add_raw_watchlist("callsign_prefix", "")
         self._add_raw_watchlist("registration", "a<b")
         self._write_json([
-            {"hex": "aabbcc", "lat": 52.0, "lon": 21.0, "seen_pos": 0, "flight": "LOT123"},
+            {"hex": "aabbcc", "lat": 52.0, "lon": 21.0, "seen_pos": 0,
+             "flight": "LOT123", "r": "A<B"},
             {"hex": "ddeeff", "lat": 52.0, "lon": 21.0, "seen_pos": 0, "flight": "WZZ1"},
         ])
         self._add_watchlist("icao", "ddeeff")
         self._poll_and_join()
         collector._drain_notifications(timeout=2.0)
         assert [c[0] for c in self.wl_calls] == ["ddeeff"]
+
+    def test_skipped_row_logged_once(self, caplog):
+        """A skipped row is logged once per process, not on every poll."""
+        from readsbstats.collector import _poll
+        self._add_raw_watchlist("callsign_prefix", "")
+        self._write_json([{"hex": "aabbcc", "lat": 52.0, "lon": 21.0, "seen_pos": 0}])
+        with caplog.at_level("WARNING", logger="collector"):
+            _poll(self.conn)
+            self._write_json([{"hex": "aabbcc", "lat": 52.0, "lon": 21.0,
+                               "seen_pos": 0}], time.time() + 5)
+            _poll(self.conn)
+        skipped = [r for r in caplog.records if "Watchlist entry skipped" in r.getMessage()]
+        assert len(skipped) == 1
+        assert "callsign_prefix" in skipped[0].getMessage()
 
     def test_empty_watchlist_no_alert(self):
         from readsbstats.collector import _poll
