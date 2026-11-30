@@ -5,6 +5,22 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 2.35.10 — 2026-11-30
+
+Dependabot updates plus a 14-day cooldown for frontend bumps. The shipped
+bundle changes (MapLibre), so rebuild and deploy as usual.
+
+### Changed
+
+- **Frontend dependencies** (#135): MapLibre GL 6.20.0 (pulls geojson-vt
+  7.0.1, style-spec 26.11.0, pbf 5.2.0; drops `resolve-protobuf-schema`) and
+  `@rolldown/plugin-babel` 0.3.2.
+- **CI actions** (#134): `create-github-app-token` v3.4.0 and `setup-uv`
+  v10.4.0 in the Dependabot relock workflow.
+- **Dependabot npm updates wait 14 days** after a release
+  (`cooldown: default-days: 14`), the same rule as pip. Security updates are
+  not delayed.
+
 ## 2.35.9 — 2026-11-30
 
 Dependabot pip PRs now complete without a human step. CI only; the app and

@@ -103,7 +103,7 @@ RSBS_AIRCRAFT_JSON=/tmp/rsbs_sim.json RSBS_DB_PATH=./db/history.db \
 ## Running tests
 
 ```bash
-.venv/bin/pytest                                              # 3903 Python tests
+.venv/bin/pytest                                              # 3904 Python tests
 ( cd frontend && npm test )                                   # 823 Vitest tests
 
 # Coverage (CI gates the backend at 93%; frontend report is informational)
@@ -167,7 +167,7 @@ Screenshots saved to `tests/ui/screenshots/` (gitignored).
 | `tests/test_deploy_lib.py`, `tests/test_update_script.py` | Deploy helper functions and `scripts/update.sh` |
 | `tests/test_systemd_units.py` | settings env file wiring in the systemd units and `install.sh` |
 | `tests/test_ci_workflow.py` | CI workflow: the Playwright image tag follows the `pyproject.toml` pin |
-| `tests/test_requirements_lock.py`, `tests/test_dependabot_lock_workflow.py` | `requirements.lock` agrees with the pins; `lock_requirements.sh`; the Dependabot relock workflow's safety properties and the pip cooldown |
+| `tests/test_requirements_lock.py`, `tests/test_dependabot_lock_workflow.py` | `requirements.lock` agrees with the pins; `lock_requirements.sh`; the Dependabot relock workflow's safety properties and the pip/npm cooldown |
 | `tests/ui/test_mobile_smoke.py` | Playwright: 84 tests across all pages and viewports |
 
 ### CI workflows
