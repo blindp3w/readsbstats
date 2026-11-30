@@ -21,6 +21,15 @@ log = logging.getLogger("web")
 router = APIRouter()
 
 
+# Heat of the densest 0.1° cell. Weights are normalised against the densest
+# 0.1° cell for every window (fine 0.01° cells are summed into 0.1° first), so
+# a coarse point carries the same total weight as the ~100 fine points it
+# replaces and MapLibre's additive kernel renders 7d and 30d/all alike.
+# 10 ≈ 100 × (densest 0.01° cell / densest 0.1° cell) on the Pi's 7d data
+# (10.5 on 2026-11-30), which keeps the 7d look of the old per-grid max.
+_HEATMAP_GAIN = 10.0
+
+
 def _compute_heatmap_sync(window: str) -> dict:
     """Heatmap grid — call via run_in_executor to avoid blocking the event loop.
 
@@ -83,9 +92,16 @@ def _compute_heatmap_sync(window: str) -> dict:
     if not rows:
         return {"points": [], "window": window, "count": 0}
 
-    max_w = max(r[2] for r in rows)
+    # Densest 0.1° cell. A fine bucket b maps to coarse bucket
+    # FLOOR(b/f + 0.5) = (b + f//2) // f — the rollups' rounding rule.
+    f = scale // rollups.COARSE_SCALE
+    coarse: dict[tuple[int, int], int] = {}
+    for lat, lon, w in rows:
+        key = ((round(lat * scale) + f // 2) // f, (round(lon * scale) + f // 2) // f)
+        coarse[key] = coarse.get(key, 0) + w
+    k = _HEATMAP_GAIN / max(coarse.values())
     return {
-        "points": [[r[0], r[1], r[2] / max_w] for r in rows],
+        "points": [[r[0], r[1], r[2] * k] for r in rows],
         "window": window,
         "count": sum(r[2] for r in rows),
     }
@@ -95,8 +111,9 @@ def _compute_heatmap_sync(window: str) -> dict:
 async def api_map_heatmap(window: str = Query("7d")) -> dict:
     """Return position density grid for the map's MapLibre heatmap layer.
 
-    Intensities are normalised so the densest cell = 1.0.
-    Fine grid (0.01°) for 24h/7d; coarse grid (0.1°) for 30d/all.
+    Intensities are normalised against the densest 0.1° cell (= _HEATMAP_GAIN),
+    so summed heat is comparable across grids. Fine grid (0.01°) for 24h/7d;
+    coarse grid (0.1°) for 30d/all.
     """
     if window not in _deps._HEATMAP_WINDOWS:
         raise HTTPException(

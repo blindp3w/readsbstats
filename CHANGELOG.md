@@ -5,6 +5,23 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 2.35.11 — 2026-11-30
+
+The 30d and all-time map heatmaps were drawn about 9× fainter than 7d. No
+schema or config changes; deploy as usual.
+
+### Fixed
+
+- **30d/all heatmaps show their full coverage.** 24h and 7d are drawn from
+  0.01° cells and 30d/all from 0.1° cells, and each grid was scaled to its own
+  densest cell. The map adds up neighbouring points, and the fine grid has
+  100× more of them per area, so a 30d or all-time heatmap covering more
+  ground than 7d looked smaller and dimmer. Every window is now scaled against
+  its densest 0.1° cell, so a 0.1° point carries the same heat as the 0.01°
+  points it replaces. 7d looks the same as before; 30d and all are about as
+  bright as 7d and show their wider reach. Heatmap weights in
+  `/api/map/heatmap` are no longer capped at 1.0 (densest 0.1° cell = 10).
+
 ## 2.35.10 — 2026-11-30
 
 Dependabot updates plus a 14-day cooldown for frontend bumps. The shipped

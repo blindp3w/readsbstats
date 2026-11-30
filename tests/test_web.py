@@ -4396,19 +4396,19 @@ class TestMapHeatmap:
         assert r.status_code == 200
         assert r.json()["count"] == 1
 
-    def test_max_intensity_is_one(self, client, db_conn):
+    def test_max_intensity_is_gain(self, client, db_conn):
+        from readsbstats.api import map as api_map
         now = int(time.time())
         fid = insert_flight(db_conn)
-        # 3 points in one cell, 1 in another — max cell gets intensity 1.0
+        # 3 points in one 0.1° cell, 1 in another — max cell gets the gain
         for _ in range(3):
             self._insert_position(db_conn, lat=52.101, lon=21.001, ts=now, flight_id=fid)
         self._insert_position(db_conn, lat=52.201, lon=21.101, ts=now, flight_id=fid)
         r = client.get("/api/map/heatmap?window=all")
         assert r.status_code == 200
         intensities = [pt[2] for pt in r.json()["points"]]
-        assert max(intensities) == pytest.approx(1.0)
-        assert min(intensities) > 0.0
-        assert min(intensities) < 1.0
+        assert max(intensities) == pytest.approx(api_map._HEATMAP_GAIN)
+        assert min(intensities) == pytest.approx(api_map._HEATMAP_GAIN / 3)
 
     def test_nearby_points_aggregated_to_same_cell(self, client, db_conn):
         now = int(time.time())
