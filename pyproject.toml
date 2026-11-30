@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "readsbstats"
-version = "2.35.3"
+version = "2.35.4"
 requires-python = ">=3.10"
 dependencies = [
     "fastapi==0.162.5",
@@ -20,8 +20,8 @@ where = ["src"]
 
 [project.optional-dependencies]
 ui-tests = [
-    # Exact pin: must equal the Playwright image tag in .github/workflows/test.yml
-    # (tests/test_ci_workflow.py enforces it).
+    # Exact pin: the CI `ui` job derives its Playwright image tag from it
+    # (.github/scripts/playwright_version.py; tests/test_ci_workflow.py).
     "playwright==1.65.2",
     "pytest-playwright>=0.10.0",
 ]
