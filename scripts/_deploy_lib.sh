@@ -227,3 +227,74 @@ ensure_nginx_group() {
     fi
     return 0
 }
+
+# check_frontend_dist SRC_DIR — refuse to ship a missing or stale SPA build.
+# The React SPA is built on the dev machine; the Pi never installs Node, so
+# install.sh / update.sh copy frontend/dist as is. Without this check,
+# "git pull && bash update.sh" silently ships yesterday's dist whenever the
+# developer forgot to rebuild, and an install without any dist serves no UI.
+# Compares every build input (src/, public/, index.html, vite.config.ts,
+# package.json, tsconfig*.json) and package-lock.json against
+# frontend/dist/index.html. A tree with dist but no frontend/src (a shipped
+# build without sources) has nothing to compare and passes.
+# Returns 1 with the reason on stderr; callers use `check_frontend_dist … || exit 1`
+# so the ERR trap does not replace the message with a generic line.
+check_frontend_dist() {
+  local fe="${1-}/frontend" stale=""
+  if [[ ! -f "$fe/dist/index.html" ]]; then
+    echo "ERROR: $fe/dist not built — run 'cd frontend && npm ci && npm run build' first" >&2
+    return 1
+  fi
+  [[ -d "$fe/src" ]] || return 0
+  # Two finds in sequence, not `{ …; } | head -n 1`: under pipefail the second
+  # find dies with SIGPIPE once head exits, the assignment fails and set -e
+  # aborts (exit 141) before the "rebuild first" message below is printed.
+  stale="$(find "$fe/src" "$fe/public" \
+    -newer "$fe/dist/index.html" -print -quit 2>/dev/null || true)"
+  if [[ -z "$stale" ]]; then
+    stale="$(find "$fe" -maxdepth 1 -type f \
+      \( -name index.html -o -name vite.config.ts -o -name package.json \
+         -o -name 'tsconfig*.json' \) \
+      -newer "$fe/dist/index.html" -print -quit 2>/dev/null || true)"
+  fi
+  if [[ -n "$stale" ]]; then
+    echo "ERROR: ${stale#"${1-}"/} is newer than frontend/dist — rebuild first:" >&2
+    echo "       cd frontend && npm run build" >&2
+    return 1
+  fi
+  if [[ -f "$fe/package-lock.json" && "$fe/package-lock.json" -nt "$fe/dist/index.html" ]]; then
+    echo "ERROR: frontend/package-lock.json is newer than frontend/dist — reinstall + rebuild:" >&2
+    echo "       cd frontend && npm ci && npm run build" >&2
+    return 1
+  fi
+  return 0
+}
+
+# wait_for_web_health — poll the web service's /api/health (directly on the
+# uvicorn port, bypassing nginx) until it reports "status":"ok". The web unit
+# is Type=simple, so `systemctl is-active` right after a restart only says the
+# process exists, not that it imports, opens the DB and serves.
+# "degraded" (DB unreachable) counts as unhealthy. HEALTH_URL / HEALTH_TRIES /
+# HEALTH_INTERVAL override the defaults (tests). Without curl it only warns:
+# the check is a safety net, not a dependency. Returns 1 when never healthy.
+wait_for_web_health() {
+  local url="${HEALTH_URL:-http://127.0.0.1:8080/api/health}"
+  local tries="${HEALTH_TRIES:-30}" interval="${HEALTH_INTERVAL:-1}"
+  local i=0 body=""
+  if ! command -v curl >/dev/null 2>&1; then
+    echo "WARNING: curl not found; skipping the web health check ($url)" >&2
+    return 0
+  fi
+  while (( i < tries )); do
+    i=$((i + 1))
+    body="$(curl -fsS -m 3 "$url" 2>/dev/null || true)"
+    if [[ "$body" == *'"status":"ok"'* ]]; then
+      echo "==> Web healthy ($url)"
+      return 0
+    fi
+    if (( i < tries )); then sleep "$interval"; fi
+  done
+  echo "ERROR: web not healthy after $tries attempts ($url): ${body:-no answer}" >&2
+  echo "       journalctl -u readsbstats-web -n 50" >&2
+  return 1
+}

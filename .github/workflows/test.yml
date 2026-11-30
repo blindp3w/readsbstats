@@ -31,10 +31,15 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
           cache: pip
-          cache-dependency-path: requirements-dev.txt
+          cache-dependency-path: |
+            requirements.lock
+            requirements-dev.txt
 
       - name: Install dependencies
         run: |
+          # The hashed lock first, so CI tests the exact set the Pi installs
+          # (install.sh / update.sh); requirements-dev.txt then adds pytest.
+          pip install --require-hashes -r requirements.lock
           pip install -r requirements-dev.txt
           pip install -e .
 
@@ -165,6 +170,7 @@ jobs:
           python3 --version
           python3 -m virtualenv "$RUNNER_TEMP/venv"
           echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/venv/bin/pip" install --require-hashes -r requirements.lock
           "$RUNNER_TEMP/venv/bin/pip" install -r requirements-dev.txt
           "$RUNNER_TEMP/venv/bin/pip" install -e ".[ui-tests]"
 

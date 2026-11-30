@@ -383,3 +383,75 @@ def test_update_uses_keep_backups_helpers():
     assert 'KEEP_BACKUPS="$(keep_backups_value)"' in text
     assert 'prune_backups "$DB_FILE" "$KEEP_BACKUPS"' in text
     assert "-printf" not in text
+
+
+# ---- wait_for_web_health -------------------------------------------------------
+
+def _fake_curl(tmp_path, responses: list[str]) -> Path:
+    """A `curl` that answers call N with responses[N] (the last one repeats).
+    "FAIL" exits 7 (connection refused) with no body."""
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    (tmp_path / "responses").write_text("\n".join(responses) + "\n")
+    (tmp_path / "calls").write_text("0")
+    curl = bindir / "curl"
+    curl.write_text(f"""#!/usr/bin/env bash
+n=$(cat '{tmp_path}/calls'); echo $((n + 1)) > '{tmp_path}/calls'
+echo "$@" >> '{tmp_path}/args'
+total=$(wc -l < '{tmp_path}/responses')
+idx=$(( n + 1 > total ? total : n + 1 ))
+line=$(sed -n "${{idx}}p" '{tmp_path}/responses')
+if [[ "$line" == FAIL ]]; then exit 7; fi
+printf '%s' "$line"
+""")
+    curl.chmod(0o755)
+    return bindir
+
+
+def _wait(tmp_path, responses, tries=3):
+    bindir = _fake_curl(tmp_path, responses)
+    return _run(tmp_path, "wait_for_web_health", extra_env={
+        "PATH": f"{bindir}:{os.environ['PATH']}",
+        "HEALTH_TRIES": str(tries), "HEALTH_INTERVAL": "0",
+    })[0]
+
+
+class TestWaitForWebHealth:
+    def test_ok_on_first_answer(self, tmp_path):
+        proc = _wait(tmp_path, ['{"status":"ok","vdl2":null}'])
+        assert proc.returncode == 0, proc.stderr
+        assert (tmp_path / "calls").read_text().strip() == "1"
+        args = (tmp_path / "args").read_text()
+        assert "http://127.0.0.1:8080/api/health" in args
+
+    def test_retries_until_the_server_answers(self, tmp_path):
+        proc = _wait(tmp_path, ["FAIL", "FAIL", '{"status":"ok"}'], tries=5)
+        assert proc.returncode == 0, proc.stderr
+        assert (tmp_path / "calls").read_text().strip() == "3"
+
+    def test_fails_when_it_never_answers(self, tmp_path):
+        proc = _wait(tmp_path, ["FAIL"], tries=3)
+        assert proc.returncode == 1
+        assert (tmp_path / "calls").read_text().strip() == "3"
+        assert "journalctl -u readsbstats-web" in proc.stderr
+
+    def test_degraded_is_not_healthy(self, tmp_path):
+        """/api/health answers 200 with status "degraded" when the DB is
+        unreachable: the web process is up but the deploy is not fine."""
+        proc = _wait(tmp_path, ['{"status":"degraded","vdl2":null}'], tries=2)
+        assert proc.returncode == 1
+        assert "degraded" in proc.stderr
+
+    def test_without_curl_it_warns_and_passes(self, tmp_path):
+        """The check is a safety net, not a dependency: a host without curl
+        gets a warning instead of a failed deploy."""
+        bindir = tmp_path / "bin"
+        bindir.mkdir()
+        for tool in ("bash", "sleep", "cat"):
+            src = shutil.which(tool)
+            if src:
+                (bindir / tool).symlink_to(src)
+        proc = _run(tmp_path, "wait_for_web_health",
+                    extra_env={"PATH": str(bindir), "HEALTH_INTERVAL": "0"})[0]
+        assert proc.returncode == 0, proc.stderr
+        assert "WARNING" in proc.stderr and "curl" in proc.stderr

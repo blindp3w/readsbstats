@@ -4,10 +4,29 @@
 
 ```bash
 python3 -m venv .venv
-.venv/bin/pip install -r requirements.txt
+.venv/bin/pip install --require-hashes -r requirements.lock   # same set as the Pi
+.venv/bin/pip install -r requirements-dev.txt                 # pytest, coverage
 .venv/bin/pip install -e .
-.venv/bin/pip install -r requirements-dev.txt   # pytest, coverage
 ```
+
+### Dependencies and the lock file
+
+`requirements.txt` (mirrored in `pyproject.toml`) holds the hand-reviewed
+top-level pins. `requirements.lock` pins every transitive dependency with
+sha256 hashes for all platforms and Python 3.10+; `install.sh` / `update.sh`
+install it with `pip install --require-hashes`, then the package with
+`--no-deps`, then run `pip check`. CI installs from the lock too.
+
+After changing a pin in `requirements.txt` (and `pyproject.toml`), regenerate
+the lock (needs [uv](https://docs.astral.sh/uv/)):
+
+```bash
+scripts/lock_requirements.sh
+```
+
+Transitive packages resolve only from releases at least 14 days old; the
+top-level pins are exempt (they are reviewed by hand).
+`tests/test_requirements_lock.py` fails while the three files disagree.
 
 Snapshot `history.db` from the Pi for real data locally:
 
