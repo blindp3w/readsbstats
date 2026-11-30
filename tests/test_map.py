@@ -94,11 +94,11 @@ class TestHeatmapFromRollups:
         assert r.status_code == 200
         body = r.json()
         assert body["count"] == 10
-        assert body["points"] == [[52.2, 21.0, 1.0]]   # 10/10 normalised
+        assert body["points"] == [[52.2, 21.0, 10.0]]   # gain × 10/10
 
     def test_two_cells_normalised_against_densest(self, client, db_conn):
         """Two cells with different summed weights → intensities scale
-        against the densest cell (10 → 1.0, 5 → 0.5)."""
+        against the densest cell (10 → gain, 5 → gain/2)."""
         # cell A: 8 + 2 across two days = 10
         db_conn.execute(
             "INSERT INTO grid_daily(scale, day, lat_b, lon_b, w) VALUES (10, 100, 522, 210, 8)")
@@ -112,7 +112,7 @@ class TestHeatmapFromRollups:
         body = client.get("/api/map/heatmap?window=all").json()
         assert body["count"] == 15
         points = sorted(body["points"], key=lambda p: p[2])
-        assert points == [[52.3, 21.1, 0.5], [52.2, 21.0, 1.0]]
+        assert points == [[52.3, 21.1, 5.0], [52.2, 21.0, 10.0]]
 
     def test_7d_window_uses_fine_scale_and_day_cutoff(self, client, db_conn):
         now_day = int(time.time()) // 86400
@@ -152,6 +152,66 @@ class TestHeatmapFromRollups:
         db_conn.commit()
         body = client.get("/api/map/heatmap?window=24h").json()
         assert body["count"] == 1
+
+
+class TestHeatmapGridIndependentWeights:
+    """Weights are normalised against the densest 0.1° cell for every window,
+    scaled by _HEATMAP_GAIN, so a coarse 0.1° point carries the same heat as
+    the fine 0.01° points it replaces. Before, each grid was normalised to its
+    own densest cell and the 30d/all heatmap rendered ~9x fainter than 7d."""
+
+    # One 0.1° cell (522/210) split into fine cells 6 + 4, a second one with 5.
+    FINE = [(5220, 2100, 6), (5221, 2101, 4), (5240, 2120, 5)]
+    COARSE = [(522, 210, 10), (524, 212, 5)]
+
+    def _seed(self, conn, scale, cells):
+        day = int(time.time()) // 86400
+        for lat_b, lon_b, w in cells:
+            conn.execute(
+                "INSERT INTO grid_daily(scale, day, lat_b, lon_b, w) VALUES (?, ?, ?, ?, ?)",
+                (scale, day, lat_b, lon_b, w))
+        _set_rollups_ready(conn)
+        conn.commit()
+
+    def test_coarse_densest_cell_gets_gain(self, client, db_conn):
+        from readsbstats.api import map as api_map
+        self._seed(db_conn, 10, self.COARSE)
+        body = client.get("/api/map/heatmap?window=30d").json()
+        w = sorted(p[2] for p in body["points"])
+        assert w == pytest.approx([api_map._HEATMAP_GAIN / 2, api_map._HEATMAP_GAIN])
+
+    def test_fine_cells_normalised_against_coarse_max(self, client, db_conn):
+        from readsbstats.api import map as api_map
+        self._seed(db_conn, 100, self.FINE)
+        body = client.get("/api/map/heatmap?window=7d").json()
+        got = {(p[0], p[1]): p[2] for p in body["points"]}
+        g = api_map._HEATMAP_GAIN
+        assert got == pytest.approx({
+            (52.2, 21.0): g * 6 / 10, (52.21, 21.01): g * 4 / 10, (52.4, 21.2): g * 5 / 10})
+
+    def test_total_heat_matches_across_grids(self, client, db_conn):
+        """Same samples at both scales → same summed weight (what MapLibre's
+        additive kernel turns into rendered heat)."""
+        self._seed(db_conn, 100, self.FINE)
+        day = int(time.time()) // 86400
+        for lat_b, lon_b, w in self.COARSE:
+            db_conn.execute(
+                "INSERT INTO grid_daily(scale, day, lat_b, lon_b, w) VALUES (10, ?, ?, ?, ?)",
+                (day, lat_b, lon_b, w))
+        db_conn.commit()
+        fine = client.get("/api/map/heatmap?window=7d").json()["points"]
+        coarse = client.get("/api/map/heatmap?window=30d").json()["points"]
+        assert sum(p[2] for p in fine) == pytest.approx(sum(p[2] for p in coarse))
+
+    def test_24h_raw_path_uses_coarse_max(self, client, db_conn):
+        from readsbstats.api import map as api_map
+        # 3 samples in fine cell 52.20/21.00 and 1 in 52.21/21.01: one 0.1° cell of 4
+        for i, (lat, lon) in enumerate([(52.2, 21.0)] * 3 + [(52.21, 21.01)]):
+            insert_flight_with_position(db_conn, icao=f"aa{i:04x}", lat=lat, lon=lon)
+        body = client.get("/api/map/heatmap?window=24h").json()
+        got = sorted(p[2] for p in body["points"])
+        g = api_map._HEATMAP_GAIN
+        assert got == pytest.approx([g * 1 / 4, g * 3 / 4])
 
 
 class TestCoverageFromRollups:
