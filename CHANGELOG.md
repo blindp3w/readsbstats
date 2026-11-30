@@ -5,6 +5,33 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 2.35.9 — 2026-11-30
+
+Dependabot pip PRs now complete without a human step. CI only; the app and
+the deploy scripts are unchanged, so there is nothing to deploy.
+
+### Added
+
+- **Dependabot PRs relock themselves.** New workflow `dependabot-lock.yml`
+  regenerates `requirements.lock` on each Dependabot pip PR (with main's
+  `lock_requirements.sh`) and pushes it with a GitHub App token, so CI
+  re-runs on the final commit. It runs only for Dependabot's own PRs, keeps
+  no credentials on disk while uv compiles, and commits nothing but the lock.
+  Needs a one-time App setup (Client ID and private key as Dependabot
+  secrets; see `docs/development.md`). Without it the old manual relock
+  still works.
+- **`LOCK_EXEMPT`** for `scripts/lock_requirements.sh`: exempt named packages
+  from the 14-day cutoff, for an urgent fix in an indirect dependency
+  (GitHub's dependency graph does not read the lock, so Dependabot opens no
+  PRs or alerts for those). The script also takes an optional repository
+  root argument.
+
+### Changed
+
+- **Dependabot pip updates wait 14 days** after a release
+  (`cooldown: default-days: 14`), the same rule as the hand-set pins and the
+  lock's transitive cutoff. Security updates are not delayed.
+
 ## 2.35.8 — 2026-11-30
 
 Install and update hardening. No schema or config changes; the app itself is
