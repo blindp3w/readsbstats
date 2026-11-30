@@ -5,6 +5,41 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 2.35.8 — 2026-11-30
+
+Install and update hardening. No schema or config changes; the app itself is
+unchanged. Deploy as usual (`update.sh` now needs `requirements.lock`, which
+ships with the source).
+
+### Fixed
+
+- **First install no longer races the collector.** `install.sh` started the
+  collector and then imported the aircraft/airline databases next to it, the
+  combination `update.sh` avoids because it gives "database is locked". The
+  import now runs through `readsbstats-updater.service` (stops the collector,
+  imports, starts it) before the services start.
+- **`install.sh` refuses a missing or stale `frontend/dist`**, as `update.sh`
+  already did; before, an install without a build served no UI. A missing
+  dist is now an error in `update.sh` too. The check lives in
+  `_deploy_lib.sh` (`check_frontend_dist`).
+
+### Changed
+
+- **Reproducible Python installs.** New `requirements.lock` pins every
+  transitive dependency (starlette, pydantic, anyio, …) with sha256 hashes;
+  before, only the top-level packages were pinned and the rest floated to
+  whatever PyPI had on deploy day. Both scripts install it with
+  `--require-hashes`, then the package with `--no-deps`, then run `pip check`.
+  CI installs from the lock as well. Regenerate with
+  `scripts/lock_requirements.sh` (uv; transitive releases at least 14 days
+  old); `tests/test_requirements_lock.py` keeps `requirements.txt`,
+  `pyproject.toml` and the lock in agreement.
+- **Health check after start.** `install.sh` and `update.sh` wait (up to
+  ~30 s) for `/api/health` on `127.0.0.1:8080` to report `ok` and fail the run
+  otherwise, instead of `sleep 2` + `systemctl is-active` (the web unit is
+  `Type=simple`, so "active" did not mean "serving"). Needs `curl`; without it
+  the check is skipped with a warning.
+
 ## 2.35.7 — 2026-11-30
 
 Watchlist matching in the collector now follows the same rules as the web
