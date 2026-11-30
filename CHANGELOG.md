@@ -5,6 +5,31 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 2.35.7 — 2026-11-30
+
+Watchlist matching in the collector now follows the same rules as the web
+API and the Telegram `/watch` command, plus small documentation fixes. No
+schema or config changes. Deploy to pick up the collector change.
+
+### Fixed
+
+- **Watchlist matching uses the shared rules** (A26-FU-1). The collector
+  re-normalises stored entries (lowercase, no surrounding spaces) and ignores
+  case and surrounding spaces on the aircraft side too, so an entry saved by an
+  older version with stray spaces or capitals, or a feed registration with a
+  trailing space, now matches. Entries that can never match are skipped with
+  one warning in the collector log; before, an empty callsign prefix matched
+  every flight.
+
+### Changed
+
+- **Docs:** the rsync example in the README and `docs/development.md` now
+  uses the full deploy exclude list (all `CLAUDE*.md`, notes, test caches and
+  screenshots, `--delete-excluded` on the staging dir); a CI workflows table
+  (Tests, shellcheck, CodeQL); `RSBS_AIRCRAFT_DB_MIN_RATIO` /
+  `RSBS_AIRLINES_DB_MIN_RATIO` minimum 0 (0 disables the guard); operations
+  links ADR-0024.
+
 ## 2.35.6 — 2026-11-30
 
 Documentation plus one test fix. No code, schema or config changes; no deploy
