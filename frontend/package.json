@@ -29,7 +29,7 @@
     "@tanstack/react-query": "^5.108.4",
     "@tanstack/react-virtual": "^3.14.28",
     "echarts": "^6.1.0",
-    "maplibre-gl": "^6.19.0",
+    "maplibre-gl": "^6.20.0",
     "react": "^19.3.1",
     "react-day-picker": "^10.0.2",
     "react-dom": "^19.3.1",
@@ -40,7 +40,7 @@
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
-    "@rolldown/plugin-babel": "^0.3.1",
+    "@rolldown/plugin-babel": "^0.3.2",
     "@tailwindcss/vite": "^4.3.5",
     "@testing-library/jest-dom": "^8.0.0",
     "@testing-library/react": "^16.3.3",
