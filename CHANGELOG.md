@@ -7,7 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## 2.35.6 — 2026-11-30
 
-Documentation only. No code, schema or config changes; no deploy needed.
+Documentation plus one test fix. No code, schema or config changes; no deploy
+needed.
 
 ### Changed
 
@@ -19,6 +20,13 @@ Documentation only. No code, schema or config changes; no deploy needed.
   `readsbstats-mcp` only when they are running. The README no longer implies
   that photo URLs are always host-filtered before caching (only with
   `RSBS_PHOTO_HOST_ENFORCE=1`); test counts and the ADR index are updated.
+
+### Fixed
+
+- **Flaky emergency-squawk collector test.** The test reset collector state
+  between polls, and the reset (since 2.35.5) empties the notification queue,
+  so a slow dispatcher dropped alerts that were still queued. It now waits for
+  each alert before the next reset.
 
 ## 2.35.5 — 2026-11-30
 
