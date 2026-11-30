@@ -47,42 +47,11 @@ if [[ -f "$UNIT_DEST/readsbstats-collector.service" && ! -f "$DB_FILE" ]]; then
   exit 1
 fi
 
-# ---- Validate frontend build freshness (if frontend/ exists) ----------------
-# The React SPA is built on the dev machine; the Pi never installs Node. We
-# ship the dist/ tree via rsync. Without a freshness check, "git pull && bash
-# update.sh" silently ships yesterday's dist whenever the developer forgot to
-# rebuild. Compare mtimes of every build input (src/, public/, index.html,
-# vite.config.ts, package.json, tsconfig*.json) and package-lock.json against
-# frontend/dist/index.html and abort if anything's newer.
+# ---- Validate frontend build freshness ---------------------------------------
+# Missing or stale frontend/dist aborts before anything is touched
+# (check_frontend_dist in _deploy_lib.sh, shared with install.sh).
 FRONTEND_DIR="$SRC_DIR/frontend"
-if [[ -d "$FRONTEND_DIR/src" ]]; then
-  if [[ ! -f "$FRONTEND_DIR/dist/index.html" ]]; then
-    echo "ERROR: $FRONTEND_DIR/dist not built — run 'cd frontend && npm run build' first" >&2
-    exit 1
-  fi
-  # Two finds in sequence, not `{ …; } | head -n 1`: under pipefail the second
-  # find dies with SIGPIPE once head exits, the assignment fails and set -e
-  # aborts (exit 141) before the "rebuild first" message below is printed.
-  STALE_INPUT="$(find "$FRONTEND_DIR/src" "$FRONTEND_DIR/public" \
-    -newer "$FRONTEND_DIR/dist/index.html" -print -quit 2>/dev/null || true)"
-  if [[ -z "$STALE_INPUT" ]]; then
-    STALE_INPUT="$(find "$FRONTEND_DIR" -maxdepth 1 -type f \
-      \( -name index.html -o -name vite.config.ts -o -name package.json \
-         -o -name 'tsconfig*.json' \) \
-      -newer "$FRONTEND_DIR/dist/index.html" -print -quit 2>/dev/null || true)"
-  fi
-  if [[ -n "$STALE_INPUT" ]]; then
-    echo "ERROR: ${STALE_INPUT#"$SRC_DIR"/} is newer than frontend/dist — rebuild first:" >&2
-    echo "       cd frontend && npm run build" >&2
-    exit 1
-  fi
-  if [[ -f "$FRONTEND_DIR/package-lock.json" \
-     && "$FRONTEND_DIR/package-lock.json" -nt "$FRONTEND_DIR/dist/index.html" ]]; then
-    echo "ERROR: frontend/package-lock.json is newer than frontend/dist — reinstall + rebuild:" >&2
-    echo "       cd frontend && npm ci && npm run build" >&2
-    exit 1
-  fi
-fi
+check_frontend_dist "$SRC_DIR" || exit 1
 
 # ---- Backup database before any changes --------------------------------------
 if [[ -f "$DB_FILE" ]]; then
@@ -119,7 +88,7 @@ rsync -a --delete \
   --exclude='frontend/dist' \
   "$SRC_DIR/" "$APP_DIR/"
 
-# Atomic frontend dist deploy (only when frontend/dist exists on the source).
+# Atomic frontend dist deploy (check_frontend_dist guaranteed it exists).
 if [[ -d "$FRONTEND_DIR/dist" ]]; then
   echo "==> Syncing frontend/dist → $APP_DIR/frontend/dist (atomic swap)"
   mkdir -p "$APP_DIR/frontend"
@@ -142,12 +111,16 @@ chmod -R u=rwX,g=rX,o= "$APP_DIR"
 ensure_nginx_group "$SERVICE_USER"
 
 echo "==> Installing Python dependencies"
-# One invocation so pip resolves the new requirements.txt pins together with
-# the package's own (pyproject) pins. Two calls made the first one's
-# post-install check compare the new pins against the still-installed old
-# package metadata and print a spurious "readsbstats requires fastapi==<old>"
-# conflict on every deploy that bumped a pin.
-"$APP_DIR/venv/bin/pip" install -q -r "$APP_DIR/requirements.txt" -e "$APP_DIR"
+# requirements.lock pins every transitive dependency with hashes
+# (scripts/lock_requirements.sh), so each deploy installs the same set. The
+# package itself goes in with --no-deps: it can pull nothing outside the lock.
+# --no-warn-conflicts on the lock step: the still-installed OLD readsbstats
+# metadata pins the old versions and would print a spurious
+# "readsbstats requires fastapi==<old>" on every bump. `pip check` after the
+# package install is the real consistency check (lock vs pyproject pins).
+"$APP_DIR/venv/bin/pip" install -q --require-hashes --no-warn-conflicts -r "$APP_DIR/requirements.lock"
+"$APP_DIR/venv/bin/pip" install -q --no-deps -e "$APP_DIR"
+"$APP_DIR/venv/bin/pip" check
 
 # ---- One-shot schema v6 migration (positions slimming) ----------------------
 # Detects a pre-v6 DB and rebuilds it offline. Runs in EVERY mode: the code
@@ -205,9 +178,9 @@ if [[ "$MODE" == "code" || "$MODE" == "full" ]]; then
   if systemctl is-active --quiet readsbstats-mcp; then
     systemctl restart readsbstats-mcp
   fi
-  sleep 2
   echo "==> Service status"
   systemctl is-active readsbstats-collector readsbstats-web
+  wait_for_web_health || exit 1
 fi
 
 # ---- Update aircraft/airline database (db + full mode) ----------------------

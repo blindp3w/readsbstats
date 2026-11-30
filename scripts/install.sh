@@ -37,6 +37,11 @@ if [[ ! -f "$SRC_DIR/src/readsbstats/collector.py" || ! -f "$SRC_DIR/src/readsbs
   exit 1
 fi
 
+# ---- Frontend build -----------------------------------------------------------
+# The SPA is built on the dev machine (the Pi never installs Node). Without a
+# current frontend/dist the install would serve no UI.
+check_frontend_dist "$SRC_DIR" || exit 1
+
 # ---- Data directory (RSBS_DATA_DIR; default /var/lib/readsbstats) ----------
 # Taken from /etc/readsbstats/readsbstats.env, else migrated from an installed
 # unit, else the default. The systemd units are rendered from it below.
@@ -91,8 +96,11 @@ if [[ ! -f "$APP_DIR/venv/bin/activate" ]]; then
   $PYTHON -m venv "$APP_DIR/venv"
 fi
 "$APP_DIR/venv/bin/pip" install -q --upgrade pip
-"$APP_DIR/venv/bin/pip" install -q -r "$APP_DIR/requirements.txt"
-"$APP_DIR/venv/bin/pip" install -q -e "$APP_DIR"
+# Hashed, fully pinned set (scripts/lock_requirements.sh), then the package
+# without deps, then a consistency check — the same sequence as update.sh.
+"$APP_DIR/venv/bin/pip" install -q --require-hashes --no-warn-conflicts -r "$APP_DIR/requirements.lock"
+"$APP_DIR/venv/bin/pip" install -q --no-deps -e "$APP_DIR"
+"$APP_DIR/venv/bin/pip" check
 echo "Python dependencies installed"
 
 # ---- Read access to /run/readsb/ ---------------------------------------------
@@ -136,12 +144,35 @@ if [ ! -f /etc/readsbstats/readsbstats.env ]; then
     chown root:root /etc/readsbstats/readsbstats.env
 fi
 systemctl daemon-reload
-systemctl enable --now readsbstats-collector.service
-systemctl enable --now readsbstats-web.service
+systemctl enable readsbstats-collector.service readsbstats-web.service
 systemctl enable --now readsbstats-updater.timer
 systemctl enable --now readsbstats-dbcheck.timer
 systemctl enable --now readsbstats-dbcheck-full.timer
-echo "Services enabled and started"
+echo "Services enabled"
+
+# ---- Initial database download -----------------------------------------------
+# Through the updater unit, not a direct db_updater run: the import swaps a
+# ~620k-row table in one write transaction and must not run next to a live
+# collector ("database is locked"). The unit stops the collector, imports, and
+# starts it again (ExecStopPost) — also right on a re-run over a running
+# install. Type=oneshot, so this blocks until the import is done.
+echo ""
+echo "Downloading aircraft & airline databases (~30 s)…"
+if systemctl start readsbstats-updater.service; then
+  echo "Database downloaded and imported"
+else
+  echo "WARNING: initial database import failed — see 'journalctl -u readsbstats-updater';"
+  echo "         retry with: systemctl start readsbstats-updater.service"
+fi
+
+# ---- Start services ------------------------------------------------------------
+# The updater's ExecStopPost already started the collector (with --no-block);
+# `start` waits for that job or starts it if the import never ran. The web
+# service is restarted so a re-run picks up the freshly copied code.
+systemctl start readsbstats-collector.service
+systemctl restart readsbstats-web.service
+wait_for_web_health || exit 1
+echo "Services started"
 
 # ---- nginx -------------------------------------------------------------------
 echo "nginx proxy config: $APP_DIR/nginx-readsbstats.conf"
@@ -149,14 +180,6 @@ if ! grep -qr "readsbstats" /etc/nginx/ 2>/dev/null; then
   echo "Add to your nginx server {} block:"
   echo "  include /opt/readsbstats/nginx-readsbstats.conf;"
 fi
-
-# ---- Initial database download -----------------------------------------------
-echo ""
-echo "Downloading aircraft & airline databases (~30 s)…"
-# runuser does not read readsbstats.env: hand over the resolved data dir.
-runuser -u "$SERVICE_USER" -- env RSBS_DATA_DIR="$DATA_DIR" "$APP_DIR/venv/bin/python" -m readsbstats.db_updater \
-  && echo "Database downloaded and imported" \
-  || echo "WARNING: db_updater failed — run manually: bash scripts/update.sh --db-only"
 
 # ---- Done --------------------------------------------------------------------
 LAN_IP=$(hostname -I | awk '{print $1}')

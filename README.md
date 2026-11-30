@@ -71,6 +71,7 @@ readsb and tar1090 give you a great live view — readsbstats adds the other hal
 - [readsb by wiedehopf](https://github.com/wiedehopf/readsb) writing JSON to `/run/readsb/`
 - Python 3.10+
 - nginx (for the `/stats/` reverse proxy)
+- `rsync`, `sqlite3` (pre-update backup) and `curl` (post-start health check) on the Pi
 
 ## Installation
 
@@ -97,7 +98,7 @@ ssh pi@your-pi
 sudo bash /tmp/readsbstats/scripts/install.sh
 ```
 
-The installer creates a `readsbstats` system user, sets up `/opt/readsbstats/` with a Python virtualenv, creates the SQLite database in the data directory (`RSBS_DATA_DIR`, default `/var/lib/readsbstats`; see [Operations](docs/operations.md#data-directory)), and installs systemd services.
+The installer refuses to run without a current `frontend/dist` (step 0), creates a `readsbstats` system user, sets up `/opt/readsbstats/` with a Python virtualenv installed from the hashed `requirements.lock` (every transitive dependency pinned), imports the aircraft and airline databases before the collector first starts, creates the SQLite database in the data directory (`RSBS_DATA_DIR`, default `/var/lib/readsbstats`; see [Operations](docs/operations.md#data-directory)), and installs systemd services. It finishes only once `/api/health` answers `ok`; `scripts/update.sh` runs the same check after every restart.
 
 After installation, set your receiver coordinates in the single settings file, `/etc/readsbstats/readsbstats.env` (read by `readsbstats-collector`, `readsbstats-web` and `notify-telegram@`). The installer creates it from `systemd/readsbstats.env.example` (mode 0600, root:root) with the common options commented out (the full list is in [Configuration](docs/configuration.md)):
 
@@ -217,11 +218,12 @@ readsbstats/
 │       ├── h1route.py          # Dep/dest city pairs from H1 formats (R64/ABS/B44/FST01)
 │       └── adsc.py             # ADS-C positions from dumpvdl2 raw JSON
 ├── scripts/
-│   ├── _deploy_lib.sh          # Shared by install.sh/update.sh: data dir, unit rendering, backup pruning
+│   ├── _deploy_lib.sh          # Shared by install.sh/update.sh: data dir, unit rendering, backup pruning, dist check, health wait
 │   ├── _purge_helpers.py       # Shared helpers for the purge_* scripts
 │   ├── dev.sh                  # Local dev server against ./db/history.db
 │   ├── install.sh              # First-time installer
 │   ├── update.sh               # Code sync + restart + optional DB update
+│   ├── lock_requirements.sh    # Dev: regenerate the hashed requirements.lock (uv)
 │   ├── backfill_vdl2_dumpvdl2.py # One-shot: backfill VDL2 rows after dumpvdl2-related upgrades
 │   ├── migrate_v6.py           # One-shot offline migration: schema v5 → v6
 │   ├── check_db.py             # SQLite integrity checker (also run by the systemd timers)
@@ -233,7 +235,7 @@ readsbstats/
 │   ├── purge_bad_gs.py         # One-shot: null implausible gs values
 │   └── purge_mlat_gs_spikes.py # One-shot: null MLAT gs spikes
 ├── frontend/                   # React 19 + Vite 8 SPA (823 Vitest tests)
-├── tests/                      # pytest (3862 tests) + Playwright UI (84 tests)
+├── tests/                      # pytest (3883 tests) + Playwright UI (84 tests)
 ├── static/airspace/            # Bundled airspace GeoJSON
 ├── systemd/                    # Service + timer unit files
 └── docs/                       # Public documentation

@@ -8,6 +8,7 @@ Thanks for your interest in contributing! This guide covers what you need to get
 git clone https://github.com/YOUR_USER/readsbstats.git
 cd readsbstats
 python3 -m venv .venv
+.venv/bin/pip install --require-hashes -r requirements.lock
 .venv/bin/pip install -r requirements-dev.txt
 .venv/bin/pip install -e .        # makes `from readsbstats import ...` resolve in tests
 ```
@@ -77,6 +78,9 @@ version updates only). Before merging:
   `npm ci` (`ERESOLVE`) usually means one package's peer range lags another.
 - Map-related bumps (`maplibre-gl`, `react-map-gl`): unit tests mock the map,
   so check the live map + a flight route map render after deploy.
+- pip bumps: Dependabot edits `requirements.txt` / `pyproject.toml` but not
+  `requirements.lock`, so `tests/test_requirements_lock.py` fails on its PR.
+  Check out the branch, run `scripts/lock_requirements.sh`, and push the lock.
 - TypeScript majors are ignored in `.github/dependabot.yml` until
   typescript-eslint supports them; drop the rule when it does.
 
