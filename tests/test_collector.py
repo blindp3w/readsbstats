@@ -3164,8 +3164,12 @@ class TestPollEdgeCases:
             }))
             _poll(conn)
             conn.close()
-        collector._drain_notifications(timeout=1.0)
-        assert len(self.squawk_calls) == 3
+            # Wait for this poll's alert before the next iteration: the reset
+            # above flushes the notification queue, so an alert still queued
+            # would be dropped and the count would come up short.
+            collector._drain_notifications(timeout=5.0)
+            assert len(self.squawk_calls) == i + 1
+        assert [c[3] for c in self.squawk_calls] == ["7500", "7600", "7700"]
 
     def test_non_emergency_squawk_does_not_notify(self):
         from readsbstats.collector import _poll
