@@ -4730,6 +4730,7 @@ class TestWatchlistAlerts:
         monkeypatch.setattr(notifier, "notify_military",    lambda *a: None)
         monkeypatch.setattr(notifier, "notify_interesting", lambda *a: None)
         monkeypatch.setattr(notifier, "notify_squawk",      lambda *a: None)
+        monkeypatch.setattr(notifier, "notify_anonymous",   lambda *a: None)
         self.wl_calls = []
         monkeypatch.setattr(notifier, "notify_watchlist",
                             lambda *a: self.wl_calls.append(a))
@@ -4808,6 +4809,45 @@ class TestWatchlistAlerts:
         self._poll_and_join()
         # notify_watchlist(icao, reg, callsign, type_desc, aircraft_type, dist, label, flight_id)
         assert self.wl_calls[0][6] == "Neighbour's plane"
+
+    def _add_raw_watchlist(self, match_type, value):
+        """Insert a value as stored by an older version (no normalisation)."""
+        self.conn.execute(
+            "INSERT INTO watchlist (match_type, value, label, created_at) VALUES (?,?,?,?)",
+            (match_type, value, None, int(time.time())),
+        )
+        self.conn.commit()
+
+    def test_legacy_unnormalised_value_still_matches(self):
+        """A26-FU-1: a stored value with case/whitespace drift matches."""
+        self._add_raw_watchlist("registration", "  SP-LRF ")
+        self._write_json([{"hex": "aabbcc", "lat": 52.0, "lon": 21.0,
+                           "seen_pos": 0, "r": "SP-LRF"}])
+        self._poll_and_join()
+        assert len(self.wl_calls) == 1
+
+    def test_feed_registration_with_whitespace_matches(self):
+        """A26-FU-1: the aircraft side is normalised like the stored side."""
+        self._add_watchlist("registration", "sp-lrf")
+        self._write_json([{"hex": "aabbcc", "lat": 52.0, "lon": 21.0,
+                           "seen_pos": 0, "r": "SP-LRF "}])
+        self._poll_and_join()
+        assert len(self.wl_calls) == 1
+
+    def test_invalid_stored_value_is_skipped(self):
+        """A26-FU-1: an empty callsign prefix used to match every flight;
+        invalid rows are skipped and later valid rows still match."""
+        from readsbstats import collector
+        self._add_raw_watchlist("callsign_prefix", "")
+        self._add_raw_watchlist("registration", "a<b")
+        self._write_json([
+            {"hex": "aabbcc", "lat": 52.0, "lon": 21.0, "seen_pos": 0, "flight": "LOT123"},
+            {"hex": "ddeeff", "lat": 52.0, "lon": 21.0, "seen_pos": 0, "flight": "WZZ1"},
+        ])
+        self._add_watchlist("icao", "ddeeff")
+        self._poll_and_join()
+        collector._drain_notifications(timeout=2.0)
+        assert [c[0] for c in self.wl_calls] == ["ddeeff"]
 
     def test_empty_watchlist_no_alert(self):
         from readsbstats.collector import _poll

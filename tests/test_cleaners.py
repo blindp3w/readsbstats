@@ -19,6 +19,7 @@ from readsbstats.cleaners import (
     valid_lat,
     valid_lon,
     valid_watch_value,
+    watch_matches,
 )
 
 
@@ -322,6 +323,36 @@ class TestValidWatchValue:
         assert valid_watch_value("squawk", "7700") is None
         assert valid_watch_value("icao", None) is None
         assert valid_watch_value("icao", 0x4CA8D3) is None
+
+
+# ---------------------------------------------------------------------------
+# watch_matches — collector side of the watchlist rules (A26-FU-1)
+# ---------------------------------------------------------------------------
+
+class TestWatchMatches:
+    def test_icao_exact_case_insensitive(self):
+        assert watch_matches("icao", "aabbcc", icao="aabbcc")
+        assert watch_matches("icao", "aabbcc", icao=" AABBCC ")
+        assert not watch_matches("icao", "aabbcc", icao="aabbcd")
+        assert not watch_matches("icao", "aabbcc", icao=None)
+
+    def test_registration_stripped_and_lowercased(self):
+        assert watch_matches("registration", "sp-lrf", registration="SP-LRF")
+        assert watch_matches("registration", "sp-lrf", registration=" SP-LRF  ")
+        assert not watch_matches("registration", "sp-lrf", registration="SP-LRG")
+        assert not watch_matches("registration", "sp-lrf", registration=None)
+
+    def test_callsign_prefix(self):
+        assert watch_matches("callsign_prefix", "lot", callsign="LOT123  ")
+        assert watch_matches("callsign_prefix", "lot", callsign=" lot")
+        assert not watch_matches("callsign_prefix", "lot", callsign="WZZ123")
+        assert not watch_matches("callsign_prefix", "lot", callsign=None)
+
+    def test_empty_or_unknown_never_matches(self):
+        # An empty prefix would match every callsign via startswith("").
+        assert not watch_matches("callsign_prefix", "", callsign="LOT123")
+        assert not watch_matches("registration", "", registration="")
+        assert not watch_matches("squawk", "7700", callsign="7700")
 
 
 # ---------------------------------------------------------------------------

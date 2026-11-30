@@ -25,7 +25,7 @@ import threading
 import time
 from typing import NamedTuple
 
-from . import adsbx_enricher, config, database, enrichment, geo, icao_ranges, metrics_collector, notifier, posenc, rollups, route_enricher, startup_check
+from . import adsbx_enricher, cleaners, config, database, enrichment, geo, icao_ranges, metrics_collector, notifier, posenc, rollups, route_enricher, startup_check
 from .cleaners import clean_short_text
 
 # 24-bit Mode-S address, lowercase hex. Validated *after* stripping the
@@ -1204,13 +1204,10 @@ def _ingest_aircraft(
         if is_new_flight and watchlist:
             hit = False
             hit_label = None
-            for entry in watchlist:
-                mt, val, lbl = entry["match_type"], entry["value"], entry["label"]
-                if mt == "icao" and val == icao:
-                    hit, hit_label = True, lbl; break
-                elif mt == "registration" and val == (registration or "").lower():
-                    hit, hit_label = True, lbl; break
-                elif mt == "callsign_prefix" and (callsign or "").lower().startswith(val):
+            for mt, val, lbl in watchlist:
+                if cleaners.watch_matches(mt, val, icao=icao,
+                                          registration=registration,
+                                          callsign=callsign):
                     hit, hit_label = True, lbl; break
             if hit:
                 pending.append(
@@ -1314,6 +1311,18 @@ def _close_isolated(conn: sqlite3.Connection, icao: str) -> tuple[bool, tuple]:
         return False, ()
 
 
+def _load_watchlist(conn) -> list[tuple[str, str, str | None]]:
+    """Watchlist rows as ``(match_type, value, label)``, values re-normalised
+    with the same rules as the API and the Telegram ``/watch`` command
+    (A26-FU-1). Rows stored before validation existed that can never match
+    (or, like an empty callsign prefix, would match everything) are skipped."""
+    out = []
+    for row in conn.execute("SELECT match_type, value, label FROM watchlist"):
+        val = cleaners.valid_watch_value(row["match_type"], row["value"])
+        if val is not None:
+            out.append((row["match_type"], val, row["label"]))
+    return out
+
 def _poll(conn: sqlite3.Connection) -> None:
     data = _read_aircraft_json()
     if data is None:
@@ -1347,9 +1356,7 @@ def _poll(conn: sqlite3.Connection) -> None:
     pending: list[tuple] = []
 
     # Load watchlist once per poll cycle (tiny table, negligible overhead)
-    watchlist = conn.execute(
-        "SELECT match_type, value, label FROM watchlist"
-    ).fetchall() if tg else []
+    watchlist = _load_watchlist(conn) if tg else []
 
     acc = rollups.RollupAccumulator()
     # A2611-01: the in-memory state must roll back with the transaction —
