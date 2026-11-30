@@ -9,7 +9,7 @@ requires-python = ">=3.10"
 dependencies = [
     "fastapi==0.162.5",
     "uvicorn==0.54.0",
-    "httpx==0.28.1",
+    "httpx==0.29.0",
     "mcp==2.3.0",
     # Pulled in by mcp; pinned to a release at least two weeks old.
     "httpx2==2.14.0",
