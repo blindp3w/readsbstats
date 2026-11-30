@@ -5,6 +5,21 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 2.35.6 — 2026-11-30
+
+Documentation only. No code, schema or config changes; no deploy needed.
+
+### Changed
+
+- **Docs match the current code.** The `RSBS_FEEDERS` validation rules, the
+  `/api/flights` date errors (400) and DST-exact day bounds, `yesterday` as an
+  MCP `search_flights` period, `RSBS_SUMMARY_TIME=off`, the Telegram photo host
+  check, the `playwright-version` CI job, which inputs `update.sh` checks for a
+  stale frontend build, and that it restarts `readsbstats-vdl2` and
+  `readsbstats-mcp` only when they are running. The README no longer implies
+  that photo URLs are always host-filtered before caching (only with
+  `RSBS_PHOTO_HOST_ENFORCE=1`); test counts and the ADR index are updated.
+
 ## 2.35.5 — 2026-11-30
 
 Dependency updates from Dependabot plus follow-up cleanups. No code, schema or
