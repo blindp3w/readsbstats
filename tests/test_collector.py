@@ -35,6 +35,38 @@ def _reset_collector_state():
     # rate-limit state of the per-aircraft error log (A2611-01)
     collector._ingest_err_logged.clear()
     collector._skip_summary_logged_at = None
+    _flush_notification_queue()
+
+
+def _flush_notification_queue():
+    """Drop alerts left on the module-global queue by an earlier test, without
+    dispatching them (they would reach whatever notifier patches are active
+    now), then wait for the one the consumer may already be dispatching."""
+    import queue
+    from readsbstats import collector
+    while True:
+        try:
+            collector._notification_queue.get_nowait()
+        except queue.Empty:
+            break
+        collector._notification_queue.task_done()
+    collector._drain_notifications(timeout=5.0)
+
+
+class TestResetCollectorState:
+    def test_reset_collector_state_flushes_notification_queue(self):
+        """The notification queue is a module global that outlives each test.
+        An alert one test enqueued but never drained was dispatched during the
+        next test, into that test's patched notifier (flaky
+        test_ghost_position_with_emergency_squawk_does_not_notify). The reset
+        must leave the queue empty with no unfinished work."""
+        from readsbstats import collector
+        collector.stop_notification_consumer()
+        collector._notification_queue.put_nowait(
+            ("sqk", "aa0001", None, None, "7700", 1.0))
+        _reset_collector_state()
+        assert collector._notification_queue.empty()
+        assert collector._notification_queue.unfinished_tasks == 0
 
 
 # ---------------------------------------------------------------------------
@@ -3029,6 +3061,11 @@ class TestPollEdgeCases:
                             lambda *a: self.squawk_calls.append(a))
 
         yield
+        # Dispatch this test's own alerts while its notifier patches are still
+        # active (this teardown runs before monkeypatch undoes them), so none
+        # spill into the next test.
+        from readsbstats import collector
+        collector._drain_notifications(timeout=5.0)
         self.conn.close()
 
     def _write_json(self, aircraft, now=None):

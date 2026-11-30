@@ -3,6 +3,7 @@
 import hashlib
 import os
 import stat
+from pathlib import Path
 
 import pytest
 
@@ -82,18 +83,18 @@ class TestAdd:
     @pytest.mark.parametrize("m", [0o664, 0o646, 0o660])
     def test_writable_file_refused(self, tf, m, capsys):
         run("add", "alice", "--scopes", "read", "--sha256", H1, "--file", tf)
-        before = open(tf).read()
+        before = Path(tf).read_text()
         os.chmod(tf, m)
         assert run("add", "bob", "--scopes", "read", "--sha256", H2, "--file", tf) == 1
         assert "writable" in capsys.readouterr().err
-        assert open(tf).read() == before
+        assert Path(tf).read_text() == before
 
     def test_malformed_existing_file_refused(self, tf):
         with open(tf, "w") as f:
             f.write("garbage\n")
         os.chmod(tf, 0o600)
         assert run("add", "alice", "--scopes", "read", "--sha256", H1, "--file", tf) == 1
-        assert open(tf).read() == "garbage\n"
+        assert Path(tf).read_text() == "garbage\n"
 
     def test_comments_in_existing_file_are_dropped_but_valid(self, tf):
         with open(tf, "w") as f:
@@ -121,7 +122,7 @@ class TestNew:
         toks = auth.load_tokens(tf)
         assert toks[auth.hash_token(token)] == auth.Client("alice", frozenset({"read", "watchlist"}))
         assert mode(tf) == 0o600
-        assert token not in open(tf).read()
+        assert token not in Path(tf).read_text()
 
     def test_two_new_tokens_differ(self, tf, monkeypatch, capsys):
         monkeypatch.setattr("sys.stdout.isatty", lambda: True, raising=False)

@@ -23,7 +23,7 @@ function getAppVersion(): string {
   // a TOML library just for one field would inflate the dev dep surface for
   // no real benefit.
   try {
-    const toml = fs.readFileSync(path.resolve(__dirname, '..', 'pyproject.toml'), 'utf8');
+    const toml = fs.readFileSync(path.resolve(import.meta.dirname, '..', 'pyproject.toml'), 'utf8');
     const m = toml.match(/^version\s*=\s*"([^"]+)"/m);
     return m ? m[1] : 'unknown';
   } catch {
@@ -216,7 +216,7 @@ export default defineConfig(({ command }) => ({
     __APP_VERSION__: JSON.stringify(getAppVersion()),
   },
   resolve: {
-    alias: { '@': path.resolve(__dirname, './src') },
+    alias: { '@': path.resolve(import.meta.dirname, './src') },
   },
   build: {
     outDir: 'dist',

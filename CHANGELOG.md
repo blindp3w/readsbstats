@@ -5,6 +5,40 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 2.35.5 — 2026-11-30
+
+Dependency updates from Dependabot plus follow-up cleanups. No code, schema or
+config changes. Deploy to pick up httpx 0.29.0 on the receiver (`update.sh`
+reinstalls `requirements.txt`).
+
+### Changed
+
+- **httpx 0.28.1 → 0.29.0** (#127). The release only drops Python 3.9 and
+  exports `FunctionAuth`; the code paths `http_safe` relies on (redirects,
+  streaming size cap, timeouts, SNI) are unchanged.
+- **Frontend dependencies** (#128): Vite 8.4.0, typescript-eslint 8.74.0,
+  rollup-plugin-visualizer 7.3.0 and patch updates of TanStack Query/Virtual,
+  React Router, Vitest and type packages.
+- **CodeQL action v4.39.5** (#126).
+
+### Fixed
+
+- **zod 4.6.7 in the frontend lockfile** (GHSA-mrhx-c7xc-m3w5). zod is only a
+  lint-time dependency (via `eslint-plugin-react-hooks`) and never reached the
+  shipped bundle.
+- **No `__dirname` warning from Vite.** The Vite and Vitest configs use
+  `import.meta.dirname`, which Vite 8.4 recommends for its native config
+  loader.
+
+### Tests
+
+- **Collector tests no longer leak Telegram alerts into each other.** An alert
+  one test queued but did not wait for could be dispatched during the next
+  test, which made the ghost-position squawk test fail now and then on slow
+  runs. The test reset now empties the notification queue, and the poll
+  edge-case tests wait for their own alerts before their patches are removed.
+- **MCP token CLI tests close the token file** (8 `ResourceWarning`s gone).
+
 ## 2.35.4 — 2026-11-30
 
 A CI-only release: Dependabot updates of Playwright no longer need a manual
