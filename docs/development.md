@@ -25,8 +25,33 @@ scripts/lock_requirements.sh
 ```
 
 Transitive packages resolve only from releases at least 14 days old; the
-top-level pins are exempt (they are reviewed by hand).
+top-level pins are exempt (they are reviewed by hand, and Dependabot's pip
+`cooldown: default-days: 14` holds its bumps to the same rule).
 `tests/test_requirements_lock.py` fails while the three files disagree.
+
+**Dependabot PRs relock themselves.** Dependabot cannot regenerate the lock, so
+`.github/workflows/dependabot-lock.yml` runs main's `lock_requirements.sh`
+against each Dependabot pip PR and pushes the new `requirements.lock` with a
+GitHub App token (a `GITHUB_TOKEN` push would not re-run CI). One-time setup:
+
+1. GitHub → Settings → Developer settings → GitHub Apps → New GitHub App:
+   webhook **off**, repository permission **Contents: Read and write** only,
+   "Only on this account".
+2. On the App page note the **Client ID**, generate a **private key**, and
+   install the App on this repository only.
+3. Repository → Settings → Secrets and variables → **Dependabot** (not
+   Actions): `RELOCK_CLIENT_ID` and `RELOCK_APP_PRIVATE_KEY` (the whole `.pem`).
+   Delete the local `.pem` afterwards.
+
+Without the secrets the job fails on Dependabot PRs; relock by hand as above.
+
+**Indirect dependencies get no Dependabot PRs or alerts**: GitHub's dependency
+graph does not read `requirements.lock`. For an urgent fix in one (say a
+starlette CVE), exempt it from the 14-day cutoff and relock:
+
+```bash
+LOCK_EXEMPT="starlette" scripts/lock_requirements.sh
+```
 
 Snapshot `history.db` from the Pi for real data locally:
 
@@ -78,7 +103,7 @@ RSBS_AIRCRAFT_JSON=/tmp/rsbs_sim.json RSBS_DB_PATH=./db/history.db \
 ## Running tests
 
 ```bash
-.venv/bin/pytest                                              # 3883 Python tests
+.venv/bin/pytest                                              # 3903 Python tests
 ( cd frontend && npm test )                                   # 823 Vitest tests
 
 # Coverage (CI gates the backend at 93%; frontend report is informational)
@@ -142,6 +167,7 @@ Screenshots saved to `tests/ui/screenshots/` (gitignored).
 | `tests/test_deploy_lib.py`, `tests/test_update_script.py` | Deploy helper functions and `scripts/update.sh` |
 | `tests/test_systemd_units.py` | settings env file wiring in the systemd units and `install.sh` |
 | `tests/test_ci_workflow.py` | CI workflow: the Playwright image tag follows the `pyproject.toml` pin |
+| `tests/test_requirements_lock.py`, `tests/test_dependabot_lock_workflow.py` | `requirements.lock` agrees with the pins; `lock_requirements.sh`; the Dependabot relock workflow's safety properties and the pip cooldown |
 | `tests/ui/test_mobile_smoke.py` | Playwright: 84 tests across all pages and viewports |
 
 ### CI workflows
@@ -150,6 +176,7 @@ Screenshots saved to `tests/ui/screenshots/` (gitignored).
 |---|---|---|
 | `test.yml` (Tests) | push to `main`, every PR | pytest on Python 3.10–3.12 (the 3.12 leg adds coverage, the SPA build, ESLint and Vitest); in parallel, `playwright-version` and the `ui` job that depends on it |
 | `shellcheck.yml` | push/PR touching `scripts/**.sh` | `shellcheck scripts/*.sh`; run it locally before changing a deploy script |
+| `dependabot-lock.yml` (Dependabot lock) | Dependabot PRs touching `requirements.txt` / `pyproject.toml` | regenerates `requirements.lock` with main's `lock_requirements.sh` and pushes it with the relock App's token (skips everyone else) |
 | `codeql.yml` (CodeQL) | push to `main`, every PR, weekly (Sunday 06:00 UTC) | CodeQL security scan of Python and JavaScript/TypeScript, one job per language |
 
 ## Build and deploy to the Pi

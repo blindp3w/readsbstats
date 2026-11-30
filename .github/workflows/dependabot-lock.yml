@@ -1,0 +1,94 @@
+name: Dependabot lock
+
+# Dependabot bumps requirements.txt / pyproject.toml but cannot regenerate the
+# hashed requirements.lock, so tests/test_requirements_lock.py would fail on
+# every pip PR until a human relocked. This job relocks on the PR and pushes
+# the result with a GitHub App token: a push with GITHUB_TOKEN would not
+# re-run CI on the new commit.
+#
+# Safety (pinned by tests/test_dependabot_lock_workflow.py):
+# - runs only for Dependabot's own pushes to its own same-repo PRs; the App's
+#   lock commit arrives as another actor, so the job skips (no loop);
+# - main's copy of lock_requirements.sh runs, never the PR's;
+# - neither checkout keeps credentials, so the uv compile (which may build
+#   third-party sdists) runs with no token on disk or in its env;
+# - the App token (contents: write only) is visible to the push step alone,
+#   which commits requirements.lock and nothing else.
+#
+# Setup: a GitHub App with Contents: read and write, installed on this repo;
+# its Client ID and private key in the Dependabot secrets RELOCK_CLIENT_ID and
+# RELOCK_APP_PRIVATE_KEY (docs/development.md → "Dependencies and the lock file").
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - requirements.txt
+      - pyproject.toml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: relock-${{ github.head_ref }}
+  cancel-in-progress: true
+
+jobs:
+  relock:
+    if: github.actor == 'dependabot[bot]' && github.event.pull_request.user.login == 'dependabot[bot]' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Mint App token
+        id: app-token
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          client-id: ${{ secrets.RELOCK_CLIENT_ID }}
+          private-key: ${{ secrets.RELOCK_APP_PRIVATE_KEY }}
+          permission-contents: write
+
+      - name: Check out the PR branch
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.head_ref }}
+          path: pr
+          persist-credentials: false
+
+      - name: Check out main's lock script
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          path: base
+          sparse-checkout: scripts/lock_requirements.sh
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          version: "0.13.8"
+          enable-cache: false
+
+      - name: Regenerate requirements.lock
+        run: bash base/scripts/lock_requirements.sh "$GITHUB_WORKSPACE/pr"
+
+      - name: Commit and push the lock
+        env:
+          TOKEN: ${{ steps.app-token.outputs.token }}
+          APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
+          HEAD_REF: ${{ github.head_ref }}
+        run: |
+          if git -C pr diff --quiet -- requirements.lock; then
+            echo "requirements.lock already current; nothing to push"
+            exit 0
+          fi
+          git -C pr diff --stat -- requirements.lock
+          BOT_ID="$(GH_TOKEN="$TOKEN" gh api "/users/${APP_SLUG}[bot]" --jq .id)"
+          git -C pr config user.name "${APP_SLUG}[bot]"
+          git -C pr config user.email "${BOT_ID}+${APP_SLUG}[bot]@users.noreply.github.com"
+          git -C pr add requirements.lock
+          git -C pr commit -m "chore(deps): regenerate requirements.lock"
+          AUTH="$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"
+          echo "::add-mask::$AUTH"
+          git -C pr -c http.extraheader="AUTHORIZATION: basic $AUTH" \
+            push origin HEAD:"$HEAD_REF"
