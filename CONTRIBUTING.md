@@ -79,8 +79,14 @@ version updates only). Before merging:
 - Map-related bumps (`maplibre-gl`, `react-map-gl`): unit tests mock the map,
   so check the live map + a flight route map render after deploy.
 - pip bumps: Dependabot edits `requirements.txt` / `pyproject.toml` but not
-  `requirements.lock`, so `tests/test_requirements_lock.py` fails on its PR.
-  Check out the branch, run `scripts/lock_requirements.sh`, and push the lock.
+  `requirements.lock`; the `Dependabot lock` workflow regenerates the lock and
+  pushes it to the PR, and CI re-runs on that commit. If Dependabot then
+  refuses to rebase the PR because of the bot's commit, comment
+  `@dependabot recreate` and the workflow adds the lock again. If the workflow
+  fails (for example the App secrets are missing), check out the branch, run
+  `scripts/lock_requirements.sh`, and push the lock by hand.
+- pip bumps wait 14 days after a release (`cooldown` in
+  `.github/dependabot.yml`); security updates are not delayed.
 - TypeScript majors are ignored in `.github/dependabot.yml` until
   typescript-eslint supports them; drop the rule when it does.
 

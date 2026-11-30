@@ -21,10 +21,17 @@ updates:
   # job reads its container image tag from that pin. Dependabot cannot bump
   # a workflow `container:` image itself (the github-actions ecosystem only
   # tracks `uses:`), hence the derived tag.
+  # cooldown: only propose releases at least 14 days old, the same rule as
+  # the hand-set pins and scripts/lock_requirements.sh's transitive cutoff
+  # (security updates are exempt by design, so CVE fixes still land at once).
+  # requirements.lock is regenerated on each pip PR by
+  # .github/workflows/dependabot-lock.yml.
   - package-ecosystem: pip
     directory: /
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 14
     groups:
       python:
         patterns: ["*"]
