@@ -85,7 +85,7 @@ version updates only). Before merging:
   `@dependabot recreate` and the workflow adds the lock again. If the workflow
   fails (for example the App secrets are missing), check out the branch, run
   `scripts/lock_requirements.sh`, and push the lock by hand.
-- pip bumps wait 14 days after a release (`cooldown` in
+- pip and npm bumps wait 14 days after a release (`cooldown` in
   `.github/dependabot.yml`); security updates are not delayed.
 - TypeScript majors are ignored in `.github/dependabot.yml` until
   typescript-eslint supports them; drop the rule when it does.

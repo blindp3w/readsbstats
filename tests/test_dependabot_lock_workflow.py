@@ -1,4 +1,4 @@
-"""Invariants of .github/workflows/dependabot-lock.yml and the pip cooldown.
+"""Invariants of .github/workflows/dependabot-lock.yml and the pip/npm cooldown.
 
 Dependabot bumps requirements.txt / pyproject.toml but cannot regenerate the
 hashed requirements.lock, so the workflow does it on the PR and pushes the
@@ -165,6 +165,10 @@ def test_pip_updates_wait_14_days():
     assert re.search(r"^    cooldown:\n      default-days: 14$", pip, re.M)
 
 
-def test_cooldown_is_pip_only():
-    for eco in ("npm", "github-actions"):
-        assert not re.search(r"^    cooldown:", _ecosystem_block(eco), re.M)
+def test_npm_updates_wait_14_days():
+    npm = _ecosystem_block("npm")
+    assert re.search(r"^    cooldown:\n      default-days: 14$", npm, re.M)
+
+
+def test_actions_have_no_cooldown():
+    assert not re.search(r"^    cooldown:", _ecosystem_block("github-actions"), re.M)

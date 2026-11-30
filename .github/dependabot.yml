@@ -38,10 +38,13 @@ updates:
 
   # Frontend: React / Vite / ECharts / Radix / TanStack. .npmrc pins the
   # public registry so Dependabot's resolved URLs are reproducible.
+  # cooldown: same 14-day rule as pip (security updates are exempt).
   - package-ecosystem: npm
     directory: /frontend
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 14
     groups:
       frontend:
         patterns: ["*"]
