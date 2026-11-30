@@ -230,7 +230,7 @@ Thresholds for the nine receiver-health checks. All effective values are also re
 
 | Variable | Default | Description |
 |---|---|---|
-| `RSBS_FEEDERS` | _(empty → uses 9-feeder default list)_ | JSON array overriding the built-in feeder list shown on `/feeders`. Each entry needs `name` and `unit`; optional keys: `port`, `status_type` (`readsb`/`fr24`/`piaware`/`mlat`), `status_path`, `status_url`. Malformed JSON or missing keys → warn to stderr, fall back to defaults. |
+| `RSBS_FEEDERS` | _(empty → uses 9-feeder default list)_ | JSON array overriding the built-in feeder list shown on `/feeders`. Each entry needs `name` and `unit`; optional keys: `port`, `status_type` (`readsb`/`fr24`/`piaware`/`mlat`), `status_path`, `status_url`. `port` must be an integer 1–65535; `status_url` must be `http` on a loopback host (`127.0.0.1`, `localhost`, `::1`). Malformed JSON, a non-array value, or a missing/mistyped key → error to stderr, fall back to defaults. More than 64 entries are truncated to the first 64 with a warning. |
 | `RSBS_FEEDER_STATUS_ROOT` | `/run` | Filesystem root that `status_path` entries in `RSBS_FEEDERS` must resolve under — paths escaping the root are rejected (defence-in-depth against path traversal). Override only for testing; production should leave this at the default. |
 
 ### MCP server (opt-in)

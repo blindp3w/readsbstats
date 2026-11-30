@@ -59,7 +59,7 @@ RSBS_AIRCRAFT_JSON=/tmp/rsbs_sim.json RSBS_DB_PATH=./db/history.db \
 ## Running tests
 
 ```bash
-.venv/bin/pytest                                              # 3853 Python tests
+.venv/bin/pytest                                              # 3854 Python tests
 ( cd frontend && npm test )                                   # 823 Vitest tests
 
 # Coverage (CI gates the backend at 93%; frontend report is informational)
@@ -84,9 +84,12 @@ RSBS_RECORD_GOLDEN=1 .venv/bin/pytest tests/test_stats_compute_identity.py
 
 The full suite runs in CI on every PR as a separate `ui` job, inside the
 `mcr.microsoft.com/playwright/python` container image (WebKit + Chromium
-preinstalled); run it locally before pushing UI changes. The image tag is read
-from the exact `playwright==` pin in `pyproject.toml`, so bumping the pin (by
-hand or by Dependabot) also moves the CI image.
+preinstalled); run it locally before pushing UI changes. A small
+`playwright-version` job reads the exact `playwright==` pin in `pyproject.toml`
+(`.github/scripts/playwright_version.py`) and the `ui` job uses it as the image
+tag, so bumping the pin (by hand or by Dependabot) also moves the CI image. If
+the new release's image is not on MCR yet, the image pull fails: re-run the job
+later.
 
 ```bash
 # One-time setup
@@ -119,6 +122,7 @@ Screenshots saved to `tests/ui/screenshots/` (gitignored).
 | `tests/test_startup_check.py` | Interruptible startup `quick_check` |
 | `tests/test_deploy_lib.py`, `tests/test_update_script.py` | Deploy helper functions and `scripts/update.sh` |
 | `tests/test_systemd_units.py` | settings env file wiring in the systemd units and `install.sh` |
+| `tests/test_ci_workflow.py` | CI workflow: the Playwright image tag follows the `pyproject.toml` pin |
 | `tests/ui/test_mobile_smoke.py` | Playwright: 84 tests across all pages and viewports |
 
 ## Build and deploy to the Pi
@@ -139,7 +143,7 @@ rsync -avz --delete \
 ssh your-pi.local sudo bash /tmp/readsbstats/scripts/update.sh
 ```
 
-`update.sh` refuses to run if `frontend/dist/` is missing or stale relative to `frontend/src/`. The rsync goes to `dist.new/` then atomic-renames to `dist/` so a half-finished sync never serves a broken page.
+`update.sh` refuses to run if `frontend/dist/` is missing, or if `frontend/src/`, `frontend/public/`, `index.html`, `vite.config.ts`, `package.json`, a `tsconfig*.json` or `package-lock.json` is newer than the build. It restarts `readsbstats-vdl2` and `readsbstats-mcp` only if they are active. The rsync goes to `dist.new/` then atomic-renames to `dist/` so a half-finished sync never serves a broken page.
 
 ## Frontend notes
 

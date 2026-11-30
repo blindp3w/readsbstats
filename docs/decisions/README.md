@@ -32,7 +32,7 @@ a date-stamped **Revision** note (see ADR-0010).
 | [0021](0021-vdl2-frozen.md) | VDL2 frozen at 2.29.0 | Accepted (amended by ADR-0023) | 2026-10-26 |
 | [0022](0022-llm-access-mcp.md) | LLM access through a separate MCP server | Accepted | 2026-10-27 |
 | [0023](0023-vdl2-final-round.md) | VDL2 final round, re-frozen at 2.33.0 | Accepted | 2026-11-23 |
-| [0024](0024-open-flights-survive-restart.md) | Open flights survive a clean collector stop | Accepted | 2026-11-29 |
+| [0024](0024-open-flights-survive-restart.md) | Open flights survive a clean stop | Accepted | 2026-11-29 |
 
 ## Adding an ADR
 

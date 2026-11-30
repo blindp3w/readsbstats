@@ -108,7 +108,7 @@ The server exposes 19 tools. Each returns JSON.
 
 | Tool | Answers | Key parameters | Scope |
 |---|---|---|---|
-| `search_flights` | Flights by first sighting, filtered by callsign, registration, Mode-S address, type, airports, flag, squawk or position source. Total plus up to 50 rows. | `period` (default `24h`; also `6h`, `7d`, `today`, `YYYY-MM-DD`, `YYYY-MM-DD..YYYY-MM-DD`, `all`), `callsign`, `registration`, `icao_hex`, `aircraft_type`, `origin`, `dest`, `airport`, `flags`, `squawk`, `source`, `sort_by`, `sort_dir`, `limit` (1-50), `offset` | read |
+| `search_flights` | Flights by first sighting, filtered by callsign, registration, Mode-S address, type, airports, flag, squawk or position source. Total plus up to 50 rows. | `period` (default `24h`; also `6h`, `7d`, `today`, `yesterday`, `YYYY-MM-DD`, `YYYY-MM-DD..YYYY-MM-DD`, `all`), `callsign`, `registration`, `icao_hex`, `aircraft_type`, `origin`, `dest`, `airport`, `flags`, `squawk`, `source`, `sort_by`, `sort_dir`, `limit` (1-50), `offset` | read |
 | `get_flight` | One flight in detail, plus up to 10 other recent flights of the same aircraft. | `flight_id` | read |
 | `flight_profile` | Altitude, speed, heading and climb-rate samples along one flight. Downsampled. With the `location` scope, each point also has `lat` and `lon`. | `flight_id`, `points` (2-100, default 50) | read |
 | `aircraft_history` | Everything seen of one aircraft: registration, type, flags, country and its flights, newest first. | `icao_hex`, `limit`, `offset` | read |
