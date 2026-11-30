@@ -141,7 +141,7 @@ readsbstats has **no built-in authentication or authorization**. It is designed 
 
 - **The `X-Requested-With` CSRF header is not authentication.** It only blocks cross-site form posts from a browser; it does not identify or authorize a caller. Do not treat it as an access control.
 - **If you expose the UI beyond a trusted LAN, put an authenticating reverse proxy in front** (HTTP basic auth, an OAuth2 proxy, or a VPN/Tailscale). Do not publish `127.0.0.1:8080` directly to the internet.
-- Outbound HTTP (photo/route enrichment) is SSRF-guarded (`http_safe.py`) and provider photo URLs are host-allowlisted before caching (`RSBS_PHOTO_HOST_ENFORCE`) and at the API response boundary.
+- Outbound HTTP (photo/route enrichment) is SSRF-guarded (`http_safe.py`) and provider photo URLs are host-allowlisted at the API response boundary (and also before caching when `RSBS_PHOTO_HOST_ENFORCE=1`).
 - The optional MCP server ([`readsbstats-mcp`](docs/mcp.md), off by default) has its own per-client bearer tokens (stored as SHA-256 hashes), scopes and rate limits, and reaches the data only through loopback. Bind it to a trusted address and firewall its port.
 
 See [Operations → Deployment security](docs/operations.md#deployment-security) for the full trust model.
@@ -213,6 +213,8 @@ readsbstats/
 │       ├── h1route.py          # Dep/dest city pairs from H1 formats (R64/ABS/B44/FST01)
 │       └── adsc.py             # ADS-C positions from dumpvdl2 raw JSON
 ├── scripts/
+│   ├── _deploy_lib.sh          # Shared by install.sh/update.sh: data dir, unit rendering, backup pruning
+│   ├── _purge_helpers.py       # Shared helpers for the purge_* scripts
 │   ├── dev.sh                  # Local dev server against ./db/history.db
 │   ├── install.sh              # First-time installer
 │   ├── update.sh               # Code sync + restart + optional DB update
@@ -220,13 +222,14 @@ readsbstats/
 │   ├── migrate_v6.py           # One-shot offline migration: schema v5 → v6
 │   ├── check_db.py             # SQLite integrity checker (also run by the systemd timers)
 │   ├── mcp_token.py            # MCP client tokens: add, new, list, revoke
+│   ├── notify-telegram-failure.sh # Telegram alert on systemd unit failure (OnFailure=)
 │   ├── import_rrd.py           # Import graphs1090 RRD history into receiver_stats
 │   ├── purge_ghosts.py         # One-shot: remove ghost positions
 │   ├── rebuild_rollups.py      # One-shot: rebuild daily rollups from positions (dry run by default)
 │   ├── purge_bad_gs.py         # One-shot: null implausible gs values
 │   └── purge_mlat_gs_spikes.py # One-shot: null MLAT gs spikes
 ├── frontend/                   # React 19 + Vite 8 SPA (823 Vitest tests)
-├── tests/                      # pytest (3853 tests) + Playwright UI (84 tests)
+├── tests/                      # pytest (3854 tests) + Playwright UI (84 tests)
 ├── static/airspace/            # Bundled airspace GeoJSON
 ├── systemd/                    # Service + timer unit files
 └── docs/                       # Public documentation

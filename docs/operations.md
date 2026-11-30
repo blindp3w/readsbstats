@@ -17,6 +17,8 @@ bash /opt/readsbstats/scripts/update.sh --full
 
 All three modes sync code first. Only `--db-only` and `--full` trigger a database download (~30 seconds, ~10 MB). The collector is stopped automatically during the download to avoid SQLite write conflicts.
 
+The restart modes (default and `--full`) restart `readsbstats-collector` and `readsbstats-web`, plus `readsbstats-vdl2` and `readsbstats-mcp` only if they are active. `update.sh` refuses to run when `frontend/dist/` is missing or older than its build inputs (see [Development](development.md#build-and-deploy-to-the-pi)).
+
 Every run first snapshots `history.db` with `VACUUM INTO` to
 `history.db.backup.<YYYYMMDD_HHMMSS>` next to the database and keeps the newest
 `RSBS_KEEP_BACKUPS` (default 3; see [Configuration](configuration.md#deploy-script-updatesh)). On a large database this is the slowest step (~10 minutes for 1.6 GB on
