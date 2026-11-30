@@ -59,7 +59,7 @@ RSBS_AIRCRAFT_JSON=/tmp/rsbs_sim.json RSBS_DB_PATH=./db/history.db \
 ## Running tests
 
 ```bash
-.venv/bin/pytest                                              # 3854 Python tests
+.venv/bin/pytest                                              # 3862 Python tests
 ( cd frontend && npm test )                                   # 823 Vitest tests
 
 # Coverage (CI gates the backend at 93%; frontend report is informational)
@@ -125,6 +125,14 @@ Screenshots saved to `tests/ui/screenshots/` (gitignored).
 | `tests/test_ci_workflow.py` | CI workflow: the Playwright image tag follows the `pyproject.toml` pin |
 | `tests/ui/test_mobile_smoke.py` | Playwright: 84 tests across all pages and viewports |
 
+### CI workflows
+
+| Workflow | Runs on | What it does |
+|---|---|---|
+| `test.yml` (Tests) | push to `main`, every PR | pytest on Python 3.10–3.12 (the 3.12 leg adds coverage, the SPA build, ESLint and Vitest); in parallel, `playwright-version` and the `ui` job that depends on it |
+| `shellcheck.yml` | push/PR touching `scripts/**.sh` | `shellcheck scripts/*.sh`; run it locally before changing a deploy script |
+| `codeql.yml` (CodeQL) | push to `main`, every PR, weekly (Sunday 06:00 UTC) | CodeQL security scan of Python and JavaScript/TypeScript, one job per language |
+
 ## Build and deploy to the Pi
 
 ```bash
@@ -132,13 +140,17 @@ Screenshots saved to `tests/ui/screenshots/` (gitignored).
 ( cd frontend && npm ci && npm run build )
 
 # Sync and restart
-rsync -avz --delete \
+rsync -avz --delete --delete-excluded \
   --exclude='.git' --exclude='__pycache__' --exclude='*.pyc' \
   --exclude='.venv' --exclude='*.egg-info' \
   --exclude='docs' --exclude='db' --exclude='.DS_Store' \
   --exclude='*.db' --exclude='*.db-wal' --exclude='*.db-shm' \
   --exclude='frontend/node_modules' --exclude='frontend/.vite' --exclude='frontend/coverage' \
-  --exclude='internal_docs' --exclude='.claude' --exclude='CLAUDE.md' \
+  --exclude='internal_docs' --exclude='NOTES.md' --exclude='scratchpad.md' \
+  --exclude='CLAUDE*.md' --exclude='.claude' --exclude='AGENTS.md' --exclude='GEMINI.md' \
+  --exclude='.mcp.json' --exclude='.playwright-mcp' --exclude='.superpowers' \
+  --exclude='.pytest_cache' --exclude='.coverage' \
+  --exclude='tests/ui/screenshots' --exclude='*.tsbuildinfo' \
   ~/projects/readsbstats/ your-pi.local:/tmp/readsbstats/
 ssh your-pi.local sudo bash /tmp/readsbstats/scripts/update.sh
 ```

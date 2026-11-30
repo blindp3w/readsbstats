@@ -79,13 +79,17 @@ readsb and tar1090 give you a great live view — readsbstats adds the other hal
 ( cd frontend && npm ci && npm run build )
 
 # 1. Sync source to the Pi (from your Mac/PC)
-rsync -avz --delete \
+rsync -avz --delete --delete-excluded \
   --exclude='.git' --exclude='__pycache__' --exclude='*.pyc' \
   --exclude='.venv' --exclude='*.egg-info' \
   --exclude='docs' --exclude='db' --exclude='.DS_Store' \
   --exclude='*.db' --exclude='*.db-wal' --exclude='*.db-shm' \
   --exclude='frontend/node_modules' --exclude='frontend/.vite' --exclude='frontend/coverage' \
-  --exclude='internal_docs' --exclude='.claude' --exclude='CLAUDE.md' \
+  --exclude='internal_docs' --exclude='NOTES.md' --exclude='scratchpad.md' \
+  --exclude='CLAUDE*.md' --exclude='.claude' --exclude='AGENTS.md' --exclude='GEMINI.md' \
+  --exclude='.mcp.json' --exclude='.playwright-mcp' --exclude='.superpowers' \
+  --exclude='.pytest_cache' --exclude='.coverage' \
+  --exclude='tests/ui/screenshots' --exclude='*.tsbuildinfo' \
   /path/to/readsbstats/ pi@your-pi:/tmp/readsbstats/
 
 # 2. SSH into the Pi and run the installer as root
@@ -229,7 +233,7 @@ readsbstats/
 │   ├── purge_bad_gs.py         # One-shot: null implausible gs values
 │   └── purge_mlat_gs_spikes.py # One-shot: null MLAT gs spikes
 ├── frontend/                   # React 19 + Vite 8 SPA (823 Vitest tests)
-├── tests/                      # pytest (3854 tests) + Playwright UI (84 tests)
+├── tests/                      # pytest (3862 tests) + Playwright UI (84 tests)
 ├── static/airspace/            # Bundled airspace GeoJSON
 ├── systemd/                    # Service + timer unit files
 └── docs/                       # Public documentation

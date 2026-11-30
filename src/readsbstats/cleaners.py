@@ -147,9 +147,11 @@ def valid_watch_value(match_type: object, value: object) -> str | None:
 
     ``icao`` = :func:`valid_icao_hex`; ``registration`` = 1-12 of ``[a-z0-9-]``;
     ``callsign_prefix`` = 1-8 of ``[a-z0-9]``; any other match_type is rejected.
-    Single source of truth for the web API (``api/watchlist.py``) and the
-    Telegram ``/watch`` command — values the collector can never match
-    (HTML metacharacters, spaces, over-length) are refused at both doors.
+    Single source of truth for the web API (``api/watchlist.py``), the
+    Telegram ``/watch`` command and the collector, which re-normalises stored
+    rows on load and skips invalid ones (see :func:`watch_matches`) — values
+    the collector can never match (HTML metacharacters, spaces, over-length)
+    are refused at both doors.
     """
     if not isinstance(value, str):
         return None
@@ -160,6 +162,34 @@ def valid_watch_value(match_type: object, value: object) -> str | None:
         return None
     s = value.strip().lower()
     return s if pat.fullmatch(s) else None
+
+
+def watch_matches(
+    match_type: str,
+    value: str,
+    *,
+    icao: object = None,
+    registration: object = None,
+    callsign: object = None,
+) -> bool:
+    """Whether one watchlist entry matches an aircraft (A26-FU-1).
+
+    *value* must already be normalised by :func:`valid_watch_value`; the
+    aircraft side gets the same treatment (stripped, lowercased), so a feed
+    value with stray whitespace or case still matches. ``icao`` and
+    ``registration`` compare exactly, ``callsign_prefix`` by prefix. An empty
+    *value* never matches (``startswith("")`` would match every callsign).
+    """
+    if not value:
+        return False
+    observed = {"icao": icao, "registration": registration,
+                "callsign_prefix": callsign}.get(match_type)
+    if not isinstance(observed, str):
+        return False
+    observed = observed.strip().lower()
+    if match_type == "callsign_prefix":
+        return observed.startswith(value)
+    return observed == value
 
 
 def valid_icao_code(value: object, n: int = 4) -> str | None:

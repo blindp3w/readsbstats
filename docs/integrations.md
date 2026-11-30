@@ -33,7 +33,7 @@ Notifications are disabled when the token or chat ID is not set — fully opt-in
 - **Military aircraft** — once per ICAO hex on first detection; includes a photo (specific aircraft photo, or type-level fallback with a caption note).
 - **Interesting aircraft** — same (government, VIP, air ambulance, special mission per tar1090-db); mutually exclusive with military.
 - **Anonymous aircraft (non-ICAO hex)** — once per ICAO hex on first detection. Fires when the 24-bit Mode-S address falls outside every ICAO state-allocated block. Mute with `RSBS_TELEGRAM_ANONYMOUS_ALERT=0`.
-- **Watchlist hits** — once per flight when a watched aircraft is first detected; includes photo.
+- **Watchlist hits** — once per flight when a watched aircraft is first detected; includes photo. ICAO address and registration must match exactly, a callsign prefix matches the start of the callsign; case and surrounding spaces are ignored on both sides. Entries that can never match (for example an empty callsign prefix stored by an old version) are skipped, with one warning in the collector log per entry.
 - **Emergency squawk** — once per flight when squawk 7500, 7600, or 7700 is detected.
 - **Daily summary** — at `RSBS_SUMMARY_TIME` local time (`off` or an empty value disables it): total flights, unique aircraft, military/interesting/anonymous counts, emergency squawks, furthest/fastest/highest/longest aircraft, busiest hour.
 
