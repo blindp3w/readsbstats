@@ -5,6 +5,22 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 2.35.4 — 2026-11-30
+
+A CI-only release: Dependabot updates of Playwright no longer need a manual
+follow-up. No code, schema or config changes; nothing to deploy.
+
+### Changed
+
+- **The CI UI job reads its Playwright image tag from the `playwright==` pin in
+  `pyproject.toml`.** The pin was kept in two places, and Dependabot can only
+  bump the Python package, not a workflow container image, so every Playwright
+  bump failed CI until the image tag was edited by hand. A small
+  `playwright-version` job now reads the pin
+  (`.github/scripts/playwright_version.py`) and passes it to the UI job's
+  container image. If a new release's image is not yet published, the UI job's
+  image pull fails; re-run it later.
+
 ## 2.35.3 — 2026-11-30
 
 The last fixes from the November audit: VDL2 fix times at midnight and month
