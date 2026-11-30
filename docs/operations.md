@@ -27,7 +27,7 @@ a Pi 4 with a USB disk) and needs free space roughly equal to the DB size.
 After a restart the web server's cache prewarmer rebuilds the map caches, so the
 first heatmap/coverage request can take a while to render — that is not an error.
 
-Open flights continue across a restart. On a clean stop (deploy, `update.sh`, the weekly updater, reboot) the collector leaves in-view flights in `active_flights`, and the next start continues each one under the same flight id instead of splitting it in two. Watchlist and emergency-squawk alerts are not sent again for a continued flight. A flight whose aircraft was last seen more than `RSBS_FLIGHT_GAP` (default 1800 s) before the restart is closed by the first poll after the start, as after a crash. The deploy that upgrades to v2.35.0 still splits flights once, because the older version closes them on shutdown.
+Open flights continue across a restart. On a clean stop (deploy, `update.sh`, the weekly updater, reboot) the collector leaves in-view flights in `active_flights`, and the next start continues each one under the same flight id instead of splitting it in two. Watchlist and emergency-squawk alerts are not sent again for a continued flight. A flight whose aircraft was last seen more than `RSBS_FLIGHT_GAP` (default 1800 s) before the restart is closed by the first poll after the start, as after a crash. The deploy that upgrades to v2.35.0 still splits flights once, because the older version closes them on shutdown. Rationale: [ADR-0024](decisions/0024-open-flights-survive-restart.md).
 
 ## Data directory
 
