@@ -17,23 +17,42 @@ _ANON_SQL_BASE = icao_ranges.anonymous_flag_sql("base.h", config.FLAG_ANONYMOUS)
 # list (_deps._ENRICH_REG / _ENRICH_TYPE / _FLAGS_EXPR_F): the latest flight row
 # carrying a value, then aircraft_db, then adsbx_overrides; flags OR-merge both
 # tables plus the query-time anonymous bit.
+# A2611-R12b: type_desc is paired with the CHOSEN type_code (a description of
+# another type must never ride along): the matching aircraft_db / override
+# description, else any aircraft_db description of that code
+# (idx_aircraft_db_type_code), else NULL.  The list-wide ``_deps._ENRICH_DESC``
+# still uses the cheap unpaired COALESCE (known follow-up, not changed here).
 _IDENTITY_SQL = f"""
     SELECT
         COALESCE(
             (SELECT registration FROM flights
               WHERE icao_hex = base.h AND registration IS NOT NULL
               ORDER BY first_seen DESC LIMIT 1),
-            adb.registration, axo.registration)                 AS registration,
+            base.adb_reg, base.axo_reg)                         AS registration,
+        base.tc                                                 AS type_code,
         COALESCE(
-            (SELECT aircraft_type FROM flights
-              WHERE icao_hex = base.h AND aircraft_type IS NOT NULL
-              ORDER BY first_seen DESC LIMIT 1),
-            adb.type_code, axo.type_code)                       AS type_code,
-        COALESCE(adb.type_desc, axo.type_desc)                  AS type_desc,
-        (COALESCE(adb.flags, 0) | COALESCE(axo.flags, 0) | {_ANON_SQL_BASE}) AS flags
-    FROM (SELECT ? AS h) base
-    LEFT JOIN aircraft_db     adb ON adb.icao_hex = base.h
-    LEFT JOIN adsbx_overrides axo ON axo.icao_hex = base.h
+            CASE WHEN base.adb_tc = base.tc THEN base.adb_td END,
+            CASE WHEN base.axo_tc = base.tc THEN base.axo_td END,
+            (SELECT type_desc FROM aircraft_db
+              WHERE type_code = base.tc AND type_desc IS NOT NULL
+              LIMIT 1))                                         AS type_desc,
+        (COALESCE(base.adb_flags, 0) | COALESCE(base.axo_flags, 0)
+         | {_ANON_SQL_BASE})                                    AS flags
+    FROM (
+        SELECT b.h AS h,
+               adb.registration AS adb_reg, adb.type_code AS adb_tc,
+               adb.type_desc AS adb_td, adb.flags AS adb_flags,
+               axo.registration AS axo_reg, axo.type_code AS axo_tc,
+               axo.type_desc AS axo_td, axo.flags AS axo_flags,
+               COALESCE(
+                   (SELECT aircraft_type FROM flights
+                     WHERE icao_hex = b.h AND aircraft_type IS NOT NULL
+                     ORDER BY first_seen DESC LIMIT 1),
+                   adb.type_code, axo.type_code)                AS tc
+        FROM (SELECT ? AS h) b
+        LEFT JOIN aircraft_db     adb ON adb.icao_hex = b.h
+        LEFT JOIN adsbx_overrides axo ON axo.icao_hex = b.h
+    ) base
 """
 
 

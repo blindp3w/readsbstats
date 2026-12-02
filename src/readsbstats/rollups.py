@@ -4,8 +4,10 @@ The collector accumulates per-poll counts in memory and flushes them inside
 the same transaction as the position inserts. A new flight's samples are held
 back until the flight has ``MIN_POSITIONS_KEEP`` positions (or is kept at
 close), so the rollups match the committed positions of kept flights — stub
-flights that ``_close_flight`` deletes never reach them. The one known
-exception is the backfill/midnight-overlap case (see ``backfill_and_finalize``).
+flights that ``_close_flight`` deletes never reach them. Backfill and live
+flushes no longer share a day (``mark_live_start``, see
+``backfill_and_finalize``); the upsert merge for an overlap is only a safety
+net.
 Heatmap/coverage API windows ≥7d read these tables (thousands of rows)
 instead of scanning the multi-million-row positions table — and the rollups
 survive raw-position retention, so all-time analytics outlive any purge
@@ -262,11 +264,15 @@ def backfill_and_finalize(path: str = config.DB_PATH) -> None:
     mid-day leaves no partial state. The ready flag short-circuits the whole call
     once backfill is complete.
 
-    The grid upsert (ON CONFLICT … DO UPDATE SET w = w + excluded.w) handles the
-    one-poll-overlap case: a collector poll straddling midnight may have already
-    flushed a row for a day the backfill is now processing; the merge double-counts
-    at most that one fix. The watermark (not a ``have`` set) governs resume, so a
-    live-flushed row can never cause an entire day's historical rows to be skipped.
+    Since A2611-38 the backfill stops before ``rollups_live_since_day``
+    (``min(last_day, live_since - 1)``), so backfill and live flushes do not
+    overlap a day. The grid upsert (ON CONFLICT … DO UPDATE SET w = w +
+    excluded.w) is now only a safety net for a live row that still lands on a
+    backfilled day (live samples dated before ``rollups_live_since_day``, e.g. a
+    first poll's seen_pos lag across midnight, or held samples of flights
+    restored from before the upgrade); the merge double-counts at most such a
+    fix. The watermark (not a ``have`` set) governs resume, so a live-flushed row
+    can never cause an entire day's historical rows to be skipped.
     """
     from . import database  # lazy: database.run_background_migrations calls us
 
@@ -293,8 +299,8 @@ def backfill_and_finalize(path: str = config.DB_PATH) -> None:
             for day in range(max(first_day, done_through + 1), last_day + 1):
                 with conn:
                     # replace=False: upsert merge — the watermark governs resume;
-                    # the merge only handles the one-poll-overlap case where the
-                    # live accumulator already flushed a row for this day.
+                    # the merge is a safety net for a live-flushed row that
+                    # still landed on this day (see the docstring).
                     rebuild_day(conn, day, config.RECEIVER_LAT, config.RECEIVER_LON,
                                 replace=False)
                     # Watermark commits atomically with this day's data: if the

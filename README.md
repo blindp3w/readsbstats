@@ -189,7 +189,7 @@ readsbstats/
 │   ├── schemas.py              # Pydantic response contracts for the hot /api/* endpoints
 │   ├── cleaners.py             # Input normalization + lat/lon/ICAO validators
 │   ├── http_safe.py            # SSRF-safe HTTP helpers (HTTPS-only; plain-http loopback for MCP)
-│   ├── photo_sources.py        # Planespotters → airport-data → hexdb → Wikipedia
+│   ├── photo_sources.py        # Planespotters → airport-data → hexdb → Wikipedia; type retry gate
 │   ├── enrichment.py           # In-process caches for aircraft/airline/override lookups
 │   ├── adsbx_enricher.py       # airplanes.live area-poll enricher
 │   ├── route_enricher.py       # Callsign → route via adsbdb.com
@@ -235,7 +235,7 @@ readsbstats/
 │   ├── purge_bad_gs.py         # One-shot: null implausible gs values
 │   └── purge_mlat_gs_spikes.py # One-shot: null MLAT gs spikes
 ├── frontend/                   # React 19 + Vite 8 SPA (855 Vitest tests)
-├── tests/                      # pytest (3941 tests) + Playwright UI (84 tests)
+├── tests/                      # pytest (3973 tests) + Playwright UI (84 tests)
 ├── static/airspace/            # Bundled airspace GeoJSON
 ├── systemd/                    # Service + timer unit files
 └── docs/                       # Public documentation

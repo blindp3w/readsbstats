@@ -2,7 +2,9 @@
 // Inputs are the raw "HHMM" UTC strings from the API (any may be null or
 // malformed). Only known points are emitted; a connector between two points
 // carries a name + duration only when they are the canonical adjacent pair
-// (OUT-OFF taxi out, OFF-ON airborne, ON-IN taxi in) AND the times are in order.
+// (OUT-OFF taxi out, OFF-ON airborne, ON-IN taxi in), both are valid HHMM, and
+// the forward difference (wrapping once across midnight UTC) is within the
+// leg's cap (MAX_AIRBORNE_MIN 18 h, MAX_TAXI_MIN 6 h).
 
 export type OooiKey = 'out' | 'off' | 'on' | 'in';
 

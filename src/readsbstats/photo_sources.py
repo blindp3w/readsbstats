@@ -7,15 +7,23 @@ and append it to SOURCES.
 Network calls go through :func:`http_safe.safe_urlopen` (re-exported here as
 ``_safe_open`` for backwards compat with tests).  See ``http_safe.py`` for
 the full SSRF policy.
+
+A2611-R13: a transient error anywhere in the type ladder (source status
+``"error"`` or a raising Wikipedia hop) writes no negative ``type_photos`` row,
+so :func:`resolve_photo` arms a process-local per-type retry gate
+(``_type_retry``, ``_TYPE_RETRY_SEC``) that bounds the probe + Wikipedia calls
+to one run per type per window.
 """
 from __future__ import annotations
 
 import json
 import logging
 import sqlite3
+import threading
 import time
 import urllib.error
 import urllib.parse
+from collections import OrderedDict
 from dataclasses import dataclass
 from typing import Callable
 
@@ -287,11 +295,13 @@ def _fetch_wikipedia_type(type_desc: str) -> PhotoResult | None:
       2) REST summary — return ``thumbnail`` + ``originalimage`` + article URL.
 
     Returns ``None`` on miss (no opensearch hit, no thumbnail, disambiguation
-    page, malformed response, 400/404/410).  Other HTTP errors propagate to the
-    caller so the broad ``except Exception`` in :func:`resolve_photo` logs
-    them at DEBUG and sets ``chain_errored``: no negative ``type_photos`` row
-    is written for a transient error (a stale positive row is served if one
-    exists).
+    page, wrong-shape JSON, 400/404/410).  Other HTTP errors (429/5xx),
+    timeouts and an undecodable body (``json.loads`` raises ``ValueError``)
+    propagate to the caller, so the broad ``except Exception`` in
+    :func:`resolve_photo` logs them at DEBUG and sets ``chain_errored``: no
+    negative ``type_photos`` row is written for a transient error (a stale
+    positive row is served if one exists) and the per-type retry gate
+    (``_type_retry``) bounds how often the lookup is repeated.
 
     Photo and article URLs are constrained to known Wikimedia hosts
     (``upload.wikimedia.org`` for images, ``en.wikipedia.org`` for the article
@@ -429,6 +439,44 @@ _DEFAULT_FETCH_PHOTO = fetch_photo
 # Default cache horizon, mirrored from config.PHOTO_CACHE_DAYS by callers.
 _DEFAULT_CACHE_SECONDS = 30 * 86400
 
+# ---------------------------------------------------------------------------
+# A2611-R13: type-ladder retry gate.  An errored type ladder (source "error" or
+# a raising Wikipedia hop) deliberately writes no negative row, so without a
+# gate every flight/aircraft/notifier photo lookup that misses the specific
+# photo re-ran the probe ladder (up to 3 source calls) plus 2 Wikipedia calls.
+# ``_type_retry`` maps type_code -> ``time.monotonic()`` retry-after.
+# Process-local (web and collector each have their own); written by executor
+# workers and the tg-dispatch thread, hence its own lock; LRU-capped.
+# ---------------------------------------------------------------------------
+_TYPE_RETRY_SEC = 300
+_TYPE_RETRY_MAX = 4096
+_type_retry: "OrderedDict[str, float]" = OrderedDict()
+_type_retry_lock = threading.Lock()
+
+
+def _type_retry_set(type_code: str, seconds: float = _TYPE_RETRY_SEC) -> None:
+    with _type_retry_lock:
+        _type_retry[type_code] = time.monotonic() + seconds
+        _type_retry.move_to_end(type_code)
+        while len(_type_retry) > _TYPE_RETRY_MAX:
+            _type_retry.popitem(last=False)
+
+
+def _type_retry_clear(type_code: str) -> None:
+    with _type_retry_lock:
+        _type_retry.pop(type_code, None)
+
+
+def _type_retry_active(type_code: str) -> bool:
+    with _type_retry_lock:
+        until = _type_retry.get(type_code)
+        if until is None:
+            return False
+        if until <= time.monotonic():
+            del _type_retry[type_code]
+            return False
+        return True
+
 
 def _row_to_result(row: sqlite3.Row | dict) -> dict:
     return {
@@ -477,6 +525,9 @@ def _write_type(conn: sqlite3.Connection, type_code: str,
             (type_code, now),
         )
     conn.commit()
+    # A2611-R13: a written row (positive or confirmed-negative) answers step 2
+    # from now on, so the error gate has done its job.
+    _type_retry_clear(type_code)
 
 
 def resolve_photo(
@@ -499,6 +550,12 @@ def resolve_photo(
       6. ``_fetch_wikipedia_type(probe_desc)`` — Wikipedia opensearch + REST
          summary keyed on ``aircraft_db.type_desc``.  Gated by
          ``RSBS_WIKIPEDIA_PHOTO`` (default on).
+
+    A2611-R13: when the type ladder errors transiently (source status
+    ``"error"`` or a raising Wikipedia hop) no negative row is written; instead
+    ``_type_retry`` gates steps 5-6 for ``_TYPE_RETRY_SEC`` per type (stale
+    positive type row, else ``(None, False)``).  Steps 1-4 are unaffected.  A
+    ``_write_type`` clears the gate.
 
     Type-only mode: pass ``icao_hex=""`` to skip steps 1 and 4 — used by
     ``api._photos._fetch_type_photo`` so it doesn't pollute ``photos`` with
@@ -631,6 +688,18 @@ def resolve_photo(
 
     # 5. probe one ICAO of the same type
     if type_code:
+        # A2611-R13: a recent errored type ladder — don't re-run the probe +
+        # Wikipedia calls.  Serve the stale positive row if there is one; write
+        # nothing and don't re-arm (the gate expires on its own).
+        if _type_retry_active(type_code):
+            stale = conn.execute(
+                "SELECT thumbnail_url, large_url, link_url, photographer "
+                "FROM type_photos WHERE type_code = ? AND thumbnail_url IS NOT NULL",
+                (type_code,),
+            ).fetchone()
+            if stale:
+                return _row_to_result(stale), True
+            return None, False
         probe_row = conn.execute(
             "SELECT icao_hex, type_desc FROM aircraft_db WHERE type_code = ? LIMIT 1",
             (type_code,),
@@ -684,6 +753,8 @@ def resolve_photo(
             # means we can't tell "type has no photo anywhere" from "we
             # couldn't reach a source this minute". Serve any stale positive
             # type row, or just return None — but don't poison the cache.
+            # A2611-R13: arm the retry gate so the next views don't re-run it.
+            _type_retry_set(type_code)
             stale = conn.execute(
                 "SELECT thumbnail_url, large_url, link_url, photographer "
                 "FROM type_photos WHERE type_code = ? AND thumbnail_url IS NOT NULL",

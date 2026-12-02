@@ -87,7 +87,12 @@ log = logging.getLogger("collector")
 # ---------------------------------------------------------------------------
 # In-memory state (rebuilt from active_flights table on startup)
 # ---------------------------------------------------------------------------
-# { icao_hex: {"flight_id": int, "last_seen": int, "last_pos_ts": int} }
+# { icao_hex: {"flight_id": int, "last_seen": int, "last_pos_ts": int,
+#              "last_lat": float|None, "last_lon": float|None,
+#              "last_gs": float|None, "last_gs_ts": int,
+#              "rollup_hold": tuple[tuple, ...] | None} }
+# `rollup_hold` is an immutable tuple of held (ts, lat, lon, dist_nm, bearing)
+# samples, None once released (see `_open_flight`).
 _active: dict[str, dict] = {}
 
 # ICAOs already notified for mil/interesting (first-sighting); pre-loaded from DB on startup.
@@ -257,7 +262,9 @@ def _load_active(conn: sqlite3.Connection) -> None:
     known squawk). This is a full reload: ``_active`` and ``_squawk_notified``
     are both cleared first; the only caller is ``main()`` at startup, before
     the first poll, so nothing else owns entries in them. A flight that stayed
-    down longer than the gap is closed by the first poll's expiry loop.
+    down longer than the gap is closed by the first poll's expiry loop, and a
+    restored flight stamped ahead of the wall clock (clock stepped back across
+    the restart) is closed by the first poll too (`_CLOCK_STEP_BACK_TOL_SEC`).
     """
     _active.clear()
     _squawk_notified.clear()
@@ -784,9 +791,26 @@ _FEED_NOW_MAX = 2 ** 32       # a feed `now` at/above this is corrupt
 # file — readsb writes `now` from this host's clock) is distrusted too: it would
 # stamp positions in the future, and the strict `pos_ts < last_pos_ts` skip
 # would then drop every real fix until the wall clock caught up. Small skew
-# stays honoured; a past `now` is always accepted. Not covered: a wall-clock
-# step backwards leaves already-stored future `last_pos_ts` in `_active`.
+# stays honoured; a past `now` is always accepted. A wall-clock step backwards
+# leaves already-stored future stamps in `_active`: covered by the poll-start
+# close (`_CLOCK_STEP_BACK_TOL_SEC`).
 _FEED_NOW_FUTURE_TOL_SEC = 120
+# An open flight stamped (`last_pos_ts` / `last_seen`) further ahead of the wall
+# clock than this is closed at the start of the next poll: the clock stepped
+# back (NTP correcting a clock that ran ahead, also seen after a restart via
+# `_load_active`), so the strict skip would drop every real fix and the expiry
+# loop would see a negative age until the clock caught up. Must stay >=
+# `_FEED_NOW_FUTURE_TOL_SEC`: the feed-`now` guard lets a `now` up to wall+120
+# through, so legitimately stored stamps are at most an earlier wall reading
+# +120 and, with the strict `>`, the two guards never fight. The larger
+# tolerance lets a small step heal by itself (fixes dropped for a few seconds,
+# same flight continues) instead of splitting the flight. Accepted: the closed
+# flight keeps its future `flights.last_seen` (`_update_flight_agg` only ever
+# raises it, `MAX(last_seen, ?)`);
+# closing beats re-basing, which would leave `last_seen` in the future forever,
+# put non-monotonic positions into one flight, and misfire the ghost filter
+# (clamped `last_pos_ts` paired with the future fix's lat/lon).
+_CLOCK_STEP_BACK_TOL_SEC = 300
 _FEED_NOW_LOG_INTERVAL_SEC = 600
 
 # ── Per-aircraft isolation (A2611-01) ───────────────────────────────────────
@@ -1422,6 +1446,26 @@ def _poll(conn: sqlite3.Connection) -> None:
             # the write lock up front waits out busy_timeout instead.
             if not conn.in_transaction:
                 conn.execute("BEGIN IMMEDIATE")
+            # Flights stamped ahead of the wall clock (clock stepped back):
+            # close them before ingest so the new fixes open fresh flights.
+            # Samples are kept — they match the stored positions.
+            ahead = [
+                h for h, st in _active.items()
+                if max(st["last_pos_ts"], st["last_seen"])
+                > now_epoch + _CLOCK_STEP_BACK_TOL_SEC
+            ]
+            closed_ahead = 0
+            for icao in ahead:
+                ok, samples = _close_isolated(conn, icao)
+                if ok:
+                    closed_ahead += 1
+                    for sample in samples:
+                        acc.add(*sample)
+                else:
+                    skipped += 1    # stays open; "Close error" logged, retried next poll
+            if closed_ahead:
+                log.warning("%d open flight(s) stamped ahead of the wall clock "
+                            "(clock stepped back?) — closed", closed_ahead)
             for ac in aircraft_list:
                 try:
                     s = _parse_aircraft(ac, ref_time)
