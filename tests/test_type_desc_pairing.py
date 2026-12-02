@@ -212,6 +212,21 @@ class TestAircraftSurfaces:
         a = _get("/api/aircraft/flagged").json()["aircraft"][0]
         assert (a["aircraft_type"], a["type_desc"]) == ("B738", "")
 
+    def test_flagged_gallery_type_photo_follows_shown_type(self):
+        # The card shows B738; its type-photo fallback must be the B738 one,
+        # as on the aircraft page (R12b), not the aircraft_db type's.
+        _flight("aa0001", "B738")
+        _adb("aa0001", "A320", "Airbus A320", flags=config.FLAG_MILITARY)
+        for tc in ("B738", "A320"):
+            _ctx["conn"].execute(
+                "INSERT INTO type_photos VALUES (?,?,?,?,?,?)",
+                (tc, f"https://t.plnspttrs.net/{tc}.jpg", None, None, "Zed", _T))
+        _ctx["conn"].commit()
+        a = _get("/api/aircraft/flagged").json()["aircraft"][0]
+        assert a["aircraft_type"] == "B738"
+        assert a["is_type_photo"] is True
+        assert a["thumbnail_url"] == "https://t.plnspttrs.net/B738.jpg"
+
     def test_flagged_gallery_match_keeps_desc(self):  # no-regression
         _flight("aa0001", "A320")
         _adb("aa0001", "A320", "Airbus A320", flags=config.FLAG_MILITARY)

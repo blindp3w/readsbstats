@@ -182,14 +182,13 @@ def api_aircraft_flagged(
                 COALESCE(f.registration, adb.registration, axo.registration)  AS registration,
                 COALESCE(f.aircraft_type, adb.type_code, axo.type_code)       AS aircraft_type,
                 {_deps._ENRICH_DESC}                                          AS type_desc,
-                COALESCE(adb.type_code, axo.type_code, f.aircraft_type)       AS tp_type,
                 {flag_expr}                                                   AS flags
             {base_joins}
             WHERE {flag_filter}
         ),
         base AS (
             SELECT
-                icao_hex, registration, aircraft_type, type_desc, tp_type, flags,
+                icao_hex, registration, aircraft_type, type_desc, flags,
                 ROW_NUMBER() OVER (
                     PARTITION BY icao_hex ORDER BY last_seen DESC, id DESC
                 ) AS rn
@@ -222,7 +221,9 @@ def api_aircraft_flagged(
         FROM base b
         JOIN agg a ON a.icao_hex = b.icao_hex
         LEFT JOIN photos p      ON p.icao_hex  = b.icao_hex
-        LEFT JOIN type_photos tp ON tp.type_code = b.tp_type
+        -- Type-photo fallback for the type the card shows (A2611-R15; same
+        -- type as the aircraft page's photo), not the aircraft_db type.
+        LEFT JOIN type_photos tp ON tp.type_code = b.aircraft_type
         WHERE b.rn = 1
         ORDER BY {order_col} {order_dir}
         LIMIT ? OFFSET ?
