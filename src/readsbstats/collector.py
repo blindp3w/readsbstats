@@ -316,13 +316,11 @@ def _enrich(conn: sqlite3.Connection, icao: str, registration, aircraft_type):
     Returns (registration, aircraft_type, type_desc, flags, found_in_db).
     """
     db_row = enrichment.lookup_aircraft(conn, icao)
-    type_desc    = None
     flags        = 0
     found_in_db  = db_row is not None
     if db_row:
         registration  = registration  or db_row.get("registration")
         aircraft_type = aircraft_type or db_row.get("type_code")
-        type_desc     = db_row.get("type_desc")
         flags         = db_row.get("flags") or 0
 
     # Merge ADSBexchange overrides (OR-merge flags, fill missing fields)
@@ -331,8 +329,17 @@ def _enrich(conn: sqlite3.Connection, icao: str, registration, aircraft_type):
         flags         = flags | (adsbx_row.get("flags") or 0)
         registration  = registration  or adsbx_row.get("registration")
         aircraft_type = aircraft_type or adsbx_row.get("type_code")
-        type_desc     = type_desc     or adsbx_row.get("type_desc")
         found_in_db   = True
+
+    # A2611-R15: a description is shown only if it belongs to the type actually
+    # chosen (feed -> aircraft_db -> adsbx).  Same pairing as the SQL
+    # api/_deps._ENRICH_DESC (``IS`` semantics: None matches None).  A mismatch
+    # leaves None so the alert falls back to the type code.
+    type_desc = None
+    if db_row and db_row.get("type_code") == aircraft_type:
+        type_desc = db_row.get("type_desc")
+    if type_desc is None and adsbx_row and adsbx_row.get("type_code") == aircraft_type:
+        type_desc = adsbx_row.get("type_desc")
 
     # Computed anonymous bit: address falls outside any state-allocated block.
     # Mirrors the SQL CASE in api._deps._FLAGS_EXPR_F so retention and notification

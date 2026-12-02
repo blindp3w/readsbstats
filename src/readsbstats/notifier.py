@@ -592,6 +592,21 @@ def notify_squawk(
 # Daily summary
 # ---------------------------------------------------------------------------
 
+# A2611-R15: shown description paired with the type actually chosen,
+# T = COALESCE(f.aircraft_type, adb.type_code, axo.type_code) (feed row first,
+# then aircraft_db, then adsbx_overrides).  A desc is used only when its own
+# type_code IS T; otherwise fall back to T itself (the code), never to another
+# type's description.  Same pairing rule as api/_deps._ENRICH_DESC — inlined
+# here because the notifier runs in the collector process and must not import
+# the web layer.  Needs the f / adb / axo aliases.
+_CHOSEN_TYPE_SQL = "COALESCE(f.aircraft_type, adb.type_code, axo.type_code)"
+_TYPE_DESC_SQL = (
+    f"COALESCE(CASE WHEN adb.type_code IS {_CHOSEN_TYPE_SQL} THEN adb.type_desc END, "
+    f"CASE WHEN axo.type_code IS {_CHOSEN_TYPE_SQL} THEN axo.type_desc END, "
+    f"{_CHOSEN_TYPE_SQL}, '')"
+)
+
+
 def send_daily_summary(conn: sqlite3.Connection) -> None:
     today     = datetime.date.today()
     day_start = int(datetime.datetime.combine(today, datetime.time.min).timestamp())
@@ -626,9 +641,9 @@ def send_daily_summary(conn: sqlite3.Connection) -> None:
     ).fetchone()
 
     furthest = conn.execute(
-        """
+        f"""
         SELECT COALESCE(f.registration, adb.registration, axo.registration, f.icao_hex) AS reg,
-               COALESCE(adb.type_desc, axo.type_desc, f.aircraft_type, '')               AS type_desc,
+               {_TYPE_DESC_SQL} AS type_desc,
                f.max_distance_nm
         FROM flights f
         LEFT JOIN aircraft_db     adb ON adb.icao_hex = f.icao_hex
@@ -669,7 +684,7 @@ def send_daily_summary(conn: sqlite3.Connection) -> None:
         lines.append("  ".join(badges))
 
     _REG_SQL = "COALESCE(f.registration, adb.registration, axo.registration, f.icao_hex)"
-    _TYPE_SQL = "COALESCE(adb.type_desc, axo.type_desc, f.aircraft_type, '')"
+    _TYPE_SQL = _TYPE_DESC_SQL
     _DAY_JOIN = ("FROM flights f "
                  "LEFT JOIN aircraft_db adb ON adb.icao_hex = f.icao_hex "
                  "LEFT JOIN adsbx_overrides axo ON axo.icao_hex = f.icao_hex "
@@ -771,10 +786,10 @@ def _send_status(conn: sqlite3.Connection) -> None:
     ).fetchone()[0]
 
     active = conn.execute(
-        """
+        f"""
         SELECT COALESCE(f.registration, adb.registration, axo.registration, f.icao_hex) AS reg,
                f.callsign,
-               COALESCE(adb.type_desc, axo.type_desc, f.aircraft_type, '')               AS type_desc
+               {_TYPE_DESC_SQL} AS type_desc
         FROM active_flights af
         JOIN flights f ON f.id = af.flight_id
         LEFT JOIN aircraft_db     adb ON adb.icao_hex = f.icao_hex
