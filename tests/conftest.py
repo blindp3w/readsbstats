@@ -28,6 +28,17 @@ def _no_map_prewarmer(monkeypatch):
     yield
 
 
+@pytest.fixture(autouse=True)
+def _reset_photo_retry_gate():
+    """``api/_photos._photo_retry`` is process-global state (A2611-R01): a gate
+    left by one test would make a later test for the same ICAO skip its
+    upstream call. Lazy import like the other fixtures here."""
+    from readsbstats.api import _photos
+    _photos._photo_retry.clear()
+    yield
+    _photos._photo_retry.clear()
+
+
 @pytest.fixture(scope="session", autouse=True)
 def _close_shared_event_loop():
     """Close the loop behind ``tests._helpers.run_async`` at session end so no

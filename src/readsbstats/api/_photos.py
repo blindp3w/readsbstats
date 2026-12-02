@@ -13,12 +13,19 @@ owns the request-side orchestration:
   gallery requests don't trigger duplicate upstream calls.
 - ``_annotate_photo`` — attach ``is_type_photo`` / ``type_code`` / ``type_desc``
   fields so the SPA can distinguish specific vs type-level photos.
+
+Retry gate (A2611-R01): inside the 7-day grace and during an all-sources-error
+outage the stale row is served but ``fetched_at`` is not bumped, so the cache
+fast path keeps missing. ``_photo_retry`` remembers (per ICAO, process-local —
+web runs ``--workers 1``) that the upstream ladder just ran, bounding it to one
+run per ``_PHOTO_RETRY_SEC`` instead of up to 3 outbound calls on every view.
 """
 
 from __future__ import annotations
 
 import asyncio
 import contextlib
+import threading
 import time
 from collections import OrderedDict as _OrderedDict
 
@@ -82,6 +89,41 @@ def _type_lock(type_code: str) -> asyncio.Lock:
     return lock
 
 
+# ---------------------------------------------------------------------------
+# Upstream retry gate (A2611-R01): icao -> time.monotonic() after which the
+# ladder may run again. Written by executor workers and read on the event loop,
+# hence its own lock. LRU-capped like the per-type locks.
+# ---------------------------------------------------------------------------
+_PHOTO_RETRY_SEC = 3600
+_PHOTO_RETRY_MAX = 4096
+_photo_retry: "_OrderedDict[str, float]" = _OrderedDict()
+_photo_retry_lock = threading.Lock()
+
+
+def _photo_retry_set(icao_hex: str) -> None:
+    with _photo_retry_lock:
+        _photo_retry[icao_hex] = time.monotonic() + _PHOTO_RETRY_SEC
+        _photo_retry.move_to_end(icao_hex)
+        while len(_photo_retry) > _PHOTO_RETRY_MAX:
+            _photo_retry.popitem(last=False)
+
+
+def _photo_retry_clear(icao_hex: str) -> None:
+    with _photo_retry_lock:
+        _photo_retry.pop(icao_hex, None)
+
+
+def _photo_retry_active(icao_hex: str) -> bool:
+    with _photo_retry_lock:
+        until = _photo_retry.get(icao_hex)
+        if until is None:
+            return False
+        if until <= time.monotonic():
+            del _photo_retry[icao_hex]
+            return False
+        return True
+
+
 async def _fetch_photo(icao_hex: str) -> dict | None:
     """Return the cached or freshly-fetched specific-ICAO photo dict (or None).
 
@@ -110,6 +152,16 @@ async def _fetch_photo(icao_hex: str) -> dict | None:
     if cached:
         return dict(cached) if cached["thumbnail_url"] else None
 
+    if _photo_retry_active(icao_hex):
+        # The ladder ran recently without a fresh answer: serve the stale
+        # positive row (grace / outage) or None without another upstream round.
+        # None keeps the callers' type-photo cascade.
+        stale = _deps.db().execute(
+            "SELECT * FROM photos WHERE icao_hex = ? AND thumbnail_url IS NOT NULL",
+            (icao_hex,),
+        ).fetchone()
+        return dict(stale) if stale else None
+
     return await asyncio.get_running_loop().run_in_executor(
         None, _resolve_and_cache_photo_miss, icao_hex,
     )
@@ -135,6 +187,7 @@ def _resolve_and_cache_photo_miss(icao_hex: str) -> dict | None:
 
         now = int(time.time())
         if pr:
+            _photo_retry_clear(icao_hex)
             result = {
                 "icao_hex":      icao_hex,
                 "thumbnail_url": pr.thumbnail_url,
@@ -155,6 +208,7 @@ def _resolve_and_cache_photo_miss(icao_hex: str) -> dict | None:
             # positive if one exists (no TTL check; outage shouldn't drop
             # coverage), else return None without writing.
             result = None
+            _photo_retry_set(icao_hex)
             existing = conn.execute(
                 "SELECT thumbnail_url, large_url, link_url, photographer, fetched_at "
                 "FROM photos WHERE icao_hex = ?",
@@ -180,10 +234,13 @@ def _resolve_and_cache_photo_miss(icao_hex: str) -> dict | None:
                 # fast path ignores it once fetched_at is past the TTL, so
                 # returning None here would show no photo for the whole grace
                 # window while re-fetching upstream on every view. fetched_at
-                # is deliberately not bumped — that would make the grace endless.
+                # is deliberately not bumped — that would make the grace endless,
+                # so the retry gate (not fetched_at) bounds the upstream calls.
                 result = dict(existing)
                 result["icao_hex"] = icao_hex
+                _photo_retry_set(icao_hex)
             else:
+                _photo_retry_clear(icao_hex)
                 conn.execute(
                     "INSERT OR REPLACE INTO photos "
                     "(icao_hex, thumbnail_url, large_url, link_url, photographer, fetched_at) "
