@@ -1,6 +1,3 @@
-/// <reference types="node" />
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
 import { describe, it, expect } from 'vitest';
 
 // A2611-R15: Tailwind v4 breakpoints are rem (`sm` 40rem, `md` 48rem), and rem
@@ -9,6 +6,18 @@ import { describe, it, expect } from 'vitest';
 // `sm:`/`md:` variants whenever that default isn't 16 px, and an approximate
 // negation leaves a sub-pixel band. Width queries must be rem; negate with
 // Level 3 `not all and (min-width: …rem)`.
+// node:fs through an untyped dynamic import with local typings: a
+// `/// <reference types="node" />` would put Node globals (process, Buffer) into
+// the whole tsconfig.app.json program, src/ included, where they don't exist at
+// runtime. import.meta.dirname keeps it independent of the working directory.
+async function readSource(rel: string): Promise<string> {
+  const fs = (await import('node:fs' as string)) as {
+    readFileSync(path: string, encoding: 'utf8'): string;
+  };
+  const dir = (import.meta as unknown as { dirname: string }).dirname;
+  return fs.readFileSync(`${dir}/${rel}`, 'utf8');
+}
+
 const sources: Record<string, string> = {
   ...(import.meta.glob('../src/**/*.{ts,tsx}', {
     query: '?raw',
@@ -17,7 +26,7 @@ const sources: Record<string, string> = {
   }) as Record<string, string>),
   // Vitest runs with `css: false`, which turns CSS imports (even `?raw`) into
   // empty strings, so the stylesheet is read from disk.
-  '../src/index.css': readFileSync(resolve(import.meta.dirname, '../src/index.css'), 'utf8'),
+  '../src/index.css': await readSource('../src/index.css'),
 };
 
 const PX_WIDTH_QUERY = /\((?:min|max)-width\s*:\s*[\d.]+px\s*\)/g;
