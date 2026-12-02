@@ -18,7 +18,8 @@ Retry gate (A2611-R01): inside the 7-day grace and during an all-sources-error
 outage the stale row is served but ``fetched_at`` is not bumped, so the cache
 fast path keeps missing. ``_photo_retry`` remembers (per ICAO, process-local —
 web runs ``--workers 1``) that the upstream ladder just ran, bounding it to one
-run per ``_PHOTO_RETRY_SEC`` instead of up to 3 outbound calls on every view.
+run per ``_PHOTO_RETRY_SEC`` (``_PHOTO_RETRY_ERROR_SEC`` after an outage)
+instead of up to 3 outbound calls on every view.
 """
 
 from __future__ import annotations
@@ -94,15 +95,16 @@ def _type_lock(type_code: str) -> asyncio.Lock:
 # ladder may run again. Written by executor workers and read on the event loop,
 # hence its own lock. LRU-capped like the per-type locks.
 # ---------------------------------------------------------------------------
-_PHOTO_RETRY_SEC = 3600
+_PHOTO_RETRY_SEC = 3600        # grace: the photo is known to be gone upstream
+_PHOTO_RETRY_ERROR_SEC = 300   # outage: a blip must not hide photos for an hour
 _PHOTO_RETRY_MAX = 4096
 _photo_retry: "_OrderedDict[str, float]" = _OrderedDict()
 _photo_retry_lock = threading.Lock()
 
 
-def _photo_retry_set(icao_hex: str) -> None:
+def _photo_retry_set(icao_hex: str, seconds: float = _PHOTO_RETRY_SEC) -> None:
     with _photo_retry_lock:
-        _photo_retry[icao_hex] = time.monotonic() + _PHOTO_RETRY_SEC
+        _photo_retry[icao_hex] = time.monotonic() + seconds
         _photo_retry.move_to_end(icao_hex)
         while len(_photo_retry) > _PHOTO_RETRY_MAX:
             _photo_retry.popitem(last=False)
@@ -208,7 +210,7 @@ def _resolve_and_cache_photo_miss(icao_hex: str) -> dict | None:
             # positive if one exists (no TTL check; outage shouldn't drop
             # coverage), else return None without writing.
             result = None
-            _photo_retry_set(icao_hex)
+            _photo_retry_set(icao_hex, _PHOTO_RETRY_ERROR_SEC)
             existing = conn.execute(
                 "SELECT thumbnail_url, large_url, link_url, photographer, fetched_at "
                 "FROM photos WHERE icao_hex = ?",

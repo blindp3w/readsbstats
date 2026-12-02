@@ -780,10 +780,12 @@ _BARO_RATE_MAX_FPM = 50_000
 # `pos_ts < last_pos_ts` skip would then drop every real fix until then.
 _SEEN_POS_NEG_TOLERANCE_SEC = 1.0
 _FEED_NOW_MAX = 2 ** 32       # a feed `now` at/above this is corrupt
-# A feed `now` further ahead of the wall clock than this is distrusted too: it
-# would stamp positions in the future, and the strict `pos_ts < last_pos_ts`
-# skip would then drop every real fix until the wall clock caught up. Small
-# skew (NTP step, scheduling) stays honoured; a past `now` is always accepted.
+# A feed `now` further ahead of the wall clock than this (a corrupt or foreign
+# file — readsb writes `now` from this host's clock) is distrusted too: it would
+# stamp positions in the future, and the strict `pos_ts < last_pos_ts` skip
+# would then drop every real fix until the wall clock caught up. Small skew
+# stays honoured; a past `now` is always accepted. Not covered: a wall-clock
+# step backwards leaves already-stored future `last_pos_ts` in `_active`.
 _FEED_NOW_FUTURE_TOL_SEC = 120
 _FEED_NOW_LOG_INTERVAL_SEC = 600
 

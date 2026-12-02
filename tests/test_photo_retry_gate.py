@@ -161,6 +161,45 @@ class TestErrorGate:
         assert upstream["calls"] == 1
 
 
+def test_error_gate_is_shorter_than_grace_gate(client, db_conn, upstream):
+    """An outage gate is short (a blip must not hide photos for an hour);
+    the grace gate is long (the photo is known to be gone upstream)."""
+    upstream["ret"] = (None, "error")
+    client.get(f"/api/aircraft/{ICAO}/photo")
+    left = _photos._photo_retry[ICAO] - time.monotonic()
+    assert 0 < left <= _photos._PHOTO_RETRY_ERROR_SEC < _photos._PHOTO_RETRY_SEC
+
+    _photos._photo_retry.clear()
+    _seed_stale(db_conn)
+    upstream["ret"] = (None, "miss")
+    client.get(f"/api/aircraft/{ICAO}/photo")
+    left = _photos._photo_retry[ICAO] - time.monotonic()
+    assert _photos._PHOTO_RETRY_ERROR_SEC < left <= _photos._PHOTO_RETRY_SEC
+
+
+class TestWorkerClearsLiveGate:
+    """The executor worker drops a still-live gate once it has a definitive
+    answer (two views raced past the gate check before it was set)."""
+
+    @pytest.fixture(autouse=True)
+    def setup(self, db_conn, monkeypatch):
+        monkeypatch.setattr(_deps, "_db", db_conn)
+        _photos._photo_retry_set(ICAO)
+        yield
+
+    def test_hit_clears_live_gate(self, upstream):
+        upstream["ret"] = (PhotoResult(
+            thumbnail_url="https://airport-data.com/new.jpg", large_url=None,
+            link_url=None, photographer="Dana"), "hit")
+        _photos._resolve_and_cache_photo_miss(ICAO)
+        assert ICAO not in _photos._photo_retry
+
+    def test_negative_row_clears_live_gate(self, db_conn, upstream):
+        _seed_stale(db_conn, age_days=8)  # past the grace → negative row
+        _photos._resolve_and_cache_photo_miss(ICAO)
+        assert ICAO not in _photos._photo_retry
+
+
 def test_gate_is_lru_capped(monkeypatch):
     monkeypatch.setattr(_photos, "_PHOTO_RETRY_MAX", 3)
     for i in range(10):
