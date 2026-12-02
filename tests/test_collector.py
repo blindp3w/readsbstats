@@ -4860,6 +4860,110 @@ class TestRestartContinuity(_PollHarness):
 
 
 # ---------------------------------------------------------------------------
+# A2611-R14: a wall-clock step backwards must not wedge open flights
+# ---------------------------------------------------------------------------
+
+class TestClockStepBack(_PollHarness):
+    """`_active` stamps are in the future after NTP steps the clock back: the
+    strict `pos_ts < last_pos_ts` skip would drop every real fix and the
+    expiry loop would see a negative age. The poll closes flights stamped
+    further ahead than `_CLOCK_STEP_BACK_TOL_SEC`."""
+
+    @staticmethod
+    def _fix(hex_, lat, lon, **kw):
+        return {"hex": hex_, "lat": lat, "lon": lon, "seen_pos": 0, **kw}
+
+    def _warns(self, caplog):
+        return [r for r in caplog.records if "ahead of the wall clock" in r.getMessage()]
+
+    def _seed(self, icao, positions, ts):
+        fid = self.conn.execute(
+            "INSERT INTO flights (icao_hex, first_seen, last_seen, total_positions,"
+            " adsb_positions, lat_min, lat_max, lon_min, lon_max)"
+            " VALUES (?,?,?,?,?,52,52,21,21)",
+            (icao, ts, ts + positions - 1, positions, positions)).lastrowid
+        for i in range(positions):
+            insert_position(self.conn, fid, ts + i, lat=52.0 + i * 0.001, lon=21.0)
+        self.conn.execute("INSERT INTO active_flights VALUES (?,?,?)", (icao, fid, ts))
+        self.conn.commit()
+        return fid
+
+    def _fly(self, t0, n=3):
+        for i in range(n):
+            self._poll([self._fix("aaaaaa", 52.0 + i * 0.001, 21.0)],
+                       now=t0 + 5 * i, wall=t0 + 5 * i)
+        return self._count("SELECT id FROM flights")
+
+    def test_step_back_closes_old_flight_and_records_new_fix(self):
+        from readsbstats import collector
+        t0 = int(time.time())
+        old = self._fly(t0)
+        assert collector._active["aaaaaa"]["flight_id"] == old
+
+        stepped = t0 + 10 - 1000          # clock stepped back 1000 s
+        self._poll([self._fix("aaaaaa", 52.01, 21.0)], now=stepped, wall=stepped)
+
+        assert collector._active["aaaaaa"]["flight_id"] != old
+        new = collector._active["aaaaaa"]["flight_id"]
+        assert self._count("SELECT COUNT(*) FROM flights") == 2
+        assert self._count("SELECT COUNT(*) FROM flights WHERE id = ? "
+                           "AND primary_source IS NOT NULL", old) == 1
+        assert self._count("SELECT COUNT(*) FROM active_flights WHERE flight_id = ?",
+                           old) == 0
+        assert self._count("SELECT COUNT(*) FROM positions WHERE flight_id = ?", new) >= 1
+        # accepted: the closed flight keeps its future last_seen
+        assert self._count("SELECT last_seen FROM flights WHERE id = ?", old) == t0 + 10
+
+    def test_restored_future_flight_is_closed_by_first_poll(self):
+        from readsbstats import collector
+        wall = int(time.time())
+        old = self._seed("aaaaaa", 3, wall + 1000)
+        collector._load_active(self.conn)
+        assert collector._active["aaaaaa"]["flight_id"] == old
+
+        self._poll([self._fix("aaaaaa", 52.01, 21.0)], now=wall, wall=wall)
+
+        new = collector._active["aaaaaa"]["flight_id"]
+        assert new != old
+        assert self._count("SELECT COUNT(*) FROM active_flights WHERE flight_id = ?",
+                           old) == 0
+        assert self._count("SELECT COUNT(*) FROM flights WHERE id = ? "
+                           "AND primary_source IS NOT NULL", old) == 1
+        assert self._count("SELECT COUNT(*) FROM positions WHERE flight_id = ?", new) == 1
+
+    def test_small_step_back_keeps_the_flight(self):
+        from readsbstats import collector
+        t0 = int(time.time())
+        fid = self._fly(t0)
+        # 60 s step back: inside the tolerance, the fix is dropped but the
+        # flight stays open and continues once the clock passes its stamp
+        self._poll([self._fix("aaaaaa", 52.01, 21.0)], now=t0 + 10 - 60, wall=t0 + 10 - 60)
+        assert collector._active["aaaaaa"]["flight_id"] == fid
+        assert self._count("SELECT COUNT(*) FROM active_flights WHERE flight_id = ?",
+                           fid) == 1
+        self._poll([self._fix("aaaaaa", 52.003, 21.0)], now=t0 + 15, wall=t0 + 15)
+        assert collector._active["aaaaaa"]["flight_id"] == fid
+        assert self._count("SELECT COUNT(*) FROM flights") == 1
+        assert self._count("SELECT total_positions FROM flights") == 4
+
+    def test_warning_logged_once_per_affected_poll(self, caplog):
+        import logging
+        from readsbstats import collector
+        caplog.set_level(logging.WARNING, logger=collector.log.name)
+        t0 = int(time.time())
+        self._fly(t0)
+        assert self._warns(caplog) == []          # normal polls: silent
+
+        stepped = t0 + 10 - 1000
+        self._poll([self._fix("aaaaaa", 52.01, 21.0),
+                    self._fix("bbbbbb", 52.5, 21.5)], now=stepped, wall=stepped)
+        assert len(self._warns(caplog)) == 1
+        self._poll([self._fix("aaaaaa", 52.011, 21.0)],
+                   now=stepped + 5, wall=stepped + 5)
+        assert len(self._warns(caplog)) == 1      # nothing left ahead
+
+
+# ---------------------------------------------------------------------------
 # Watchlist matching — _poll integration
 # ---------------------------------------------------------------------------
 

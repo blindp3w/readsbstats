@@ -256,16 +256,52 @@ def test_updater_restarts_collector_without_blocking():
     assert post == ["ExecStopPost=+/bin/systemctl --no-block start readsbstats-collector.service"]
 
 
+_TIMER_UNIT_DEPS = re.compile(r"^(Requires|Requisite|BindsTo)\s*=")
+_TIMER_UNIT_SOFT_DEPS = re.compile(r"^(Wants|Upholds)\s*=\s*(.*)$")
+
+
+def _timer_unit_violation(lines: list[str]) -> str | None:
+    """First line of a timer's [Unit] section that pulls a service in, or None.
+    Requires/Requisite/BindsTo are always rejected; Wants/Upholds only when a
+    value names a `*.service` (a Wants= on e.g. time-sync.target is fine)."""
+    section = None
+    for ln in lines:
+        if ln.startswith("[") and ln.endswith("]"):
+            section = ln
+        elif section == "[Unit]":
+            if _TIMER_UNIT_DEPS.match(ln):
+                return ln
+            m = _TIMER_UNIT_SOFT_DEPS.match(ln)
+            if m and any(v.endswith(".service") for v in m.group(2).split()):
+                return ln
+    return None
+
+
 def test_no_timer_has_requires_in_unit_section():
     # A `Requires=` on a timer's [Unit] makes `systemctl start <timer>` (and
     # `enable --now`, and every boot) start the service immediately. The
-    # updater would stop the collector for ~3 min on each boot.
+    # updater would stop the collector for ~3 min on each boot. `Wants=` /
+    # `Upholds=` naming a service pull it in the same way (Upholds even keeps
+    # restarting it); only non-service targets (time-sync.target) are allowed.
     timers = sorted(SYSTEMD.glob("*.timer"))
     assert timers, "no timers found"
     for timer in timers:
-        section = None
-        for ln in _lines(timer):
-            if ln.startswith("[") and ln.endswith("]"):
-                section = ln
-            elif section == "[Unit]" and re.match(r"^(Requires|Requisite|BindsTo)\s*=", ln):
-                raise AssertionError(f"{timer.name}: {ln}")
+        bad = _timer_unit_violation(_lines(timer))
+        assert bad is None, f"{timer.name}: {bad}"
+
+
+def test_timer_unit_check_catches_service_pulls():
+    unit = ["[Unit]", "Description=x", "{}", "[Timer]", "OnCalendar=daily"]
+
+    def check(line):
+        return _timer_unit_violation([ln.replace("{}", line) for ln in unit])
+
+    assert check("Requires=readsbstats-updater.service") is not None
+    assert check("BindsTo=readsbstats-updater.service") is not None
+    assert check("Wants=readsbstats-updater.service") is not None
+    assert check("Wants=time-sync.target readsbstats-updater.service") is not None
+    assert check("Upholds=readsbstats-updater.service") is not None
+    assert check("Wants=time-sync.target") is None
+    # outside [Unit] it is not this check's business
+    assert _timer_unit_violation(
+        ["[Unit]", "[Timer]", "Wants=a.service"]) is None
