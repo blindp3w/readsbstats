@@ -4946,6 +4946,32 @@ class TestClockStepBack(_PollHarness):
         assert self._count("SELECT COUNT(*) FROM flights") == 1
         assert self._count("SELECT total_positions FROM flights") == 4
 
+    def test_tolerance_never_fights_the_feed_now_guard(self):
+        from readsbstats import collector
+        # A stored stamp can legitimately be up to an earlier wall reading +
+        # _FEED_NOW_FUTURE_TOL_SEC; closing below that would split healthy flights.
+        assert collector._CLOCK_STEP_BACK_TOL_SEC >= collector._FEED_NOW_FUTURE_TOL_SEC
+
+    def test_failed_close_stays_open_and_is_not_reported_closed(self, caplog, monkeypatch):
+        import logging
+        from readsbstats import collector
+        caplog.set_level(logging.WARNING, logger=collector.log.name)
+        t0 = int(time.time())
+        old = self._fly(t0)
+
+        def boom(conn, icao):
+            raise sqlite3.IntegrityError("simulated close failure")
+
+        monkeypatch.setattr(collector, "_close_flight", boom)
+        stepped = t0 + 10 - 1000
+        self._poll([self._fix("aaaaaa", 52.01, 21.0)], now=stepped, wall=stepped)
+        # Close failed: the flight stays open (retried next poll), and the
+        # step-back warning does not claim it was closed.
+        assert collector._active["aaaaaa"]["flight_id"] == old
+        assert self._count("SELECT COUNT(*) FROM active_flights WHERE flight_id = ?",
+                           old) == 1
+        assert self._warns(caplog) == []
+
     def test_warning_logged_once_per_affected_poll(self, caplog):
         import logging
         from readsbstats import collector

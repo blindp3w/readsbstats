@@ -1454,16 +1454,18 @@ def _poll(conn: sqlite3.Connection) -> None:
                 if max(st["last_pos_ts"], st["last_seen"])
                 > now_epoch + _CLOCK_STEP_BACK_TOL_SEC
             ]
+            closed_ahead = 0
             for icao in ahead:
                 ok, samples = _close_isolated(conn, icao)
                 if ok:
+                    closed_ahead += 1
                     for sample in samples:
                         acc.add(*sample)
                 else:
-                    skipped += 1
-            if ahead:
+                    skipped += 1    # stays open; "Close error" logged, retried next poll
+            if closed_ahead:
                 log.warning("%d open flight(s) stamped ahead of the wall clock "
-                            "(clock stepped back?) — closed", len(ahead))
+                            "(clock stepped back?) — closed", closed_ahead)
             for ac in aircraft_list:
                 try:
                     s = _parse_aircraft(ac, ref_time)
