@@ -13,7 +13,8 @@ receiver location), total/adsb/mlat position counts, primary_source, the
 lat/lon bounding box, max_alt_baro, max_gs, min/max rssi and last_seen.
 
 Not rewritten: the permanent ``coverage_daily`` / ``grid_daily`` rollups keep
-whatever the ghosts contributed (they are not rebuilt from positions), and
+whatever the ghosts contributed (fix them afterwards with
+``rebuild_rollups.py --include-backfilled``), and
 flights still open (rows in ``active_flights``) are skipped — the collector owns
 them; re-run after they close.
 

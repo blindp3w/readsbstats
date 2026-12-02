@@ -207,6 +207,54 @@ class TestRebuildRollups:
         assert main(["--db", self.path, *LOC, "--apply"]) == 0
         assert not list(self.tmp.glob("rollups-backup-*"))
 
+    # ---- --include-backfilled (A2611-R04) -------------------------------
+    def test_include_backfilled_dry_run_lists_watermark_days(self, capsys):
+        main(["--db", self.path, *LOC])
+        default_out = capsys.readouterr().out
+        assert not _listed(default_out, WM)
+        assert main(["--db", self.path, *LOC, "--include-backfilled"]) == 0
+        out = capsys.readouterr().out
+        for day in (WM, D1, D2):
+            assert _listed(out, day)
+        assert not _listed(out, FIRST)     # first positions day stays excluded
+        assert "backfilled" in out.lower()  # Safe range line says so
+        assert f"Safe range: {rollups_date(FIRST + 1)}" in out
+
+    def test_include_backfilled_apply_rebuilds_watermark_day(self):
+        c = self.conn()
+        first_before = _day_rows(c, FIRST)
+        c.close()
+        assert main(["--db", self.path, *LOC, "--apply",
+                     "--include-backfilled"]) == 0
+        c = self.conn()
+        st = rollups.day_stats(c, WM, RLAT, RLON)
+        assert _sum(c, 10, WM) == st["coarse_sum"] == 4
+        cov = dict(c.execute("SELECT bearing_b, max_nm FROM coverage_daily "
+                             "WHERE day=?", (WM,)).fetchall())
+        assert cov == pytest.approx(st["coverage"])
+        assert _sum(c, 10, D1) == 4 and _sum(c, 10, D2) == 4
+        assert _day_rows(c, FIRST) == first_before   # still untouched (9)
+        assert _sum(c, 10, FIRST) == 4 + 5
+        c.close()
+
+    def test_default_apply_leaves_watermark_day(self):
+        main(["--db", self.path, *LOC, "--apply"])
+        c = self.conn()
+        assert _sum(c, 10, WM) == 4 + 5
+        c.close()
+
+    def test_since_before_watermark_clamped_only_without_flag(self, capsys):
+        since = rollups_date(WM)
+        main(["--db", self.path, *LOC, "--since", since, "--until", since])
+        out = capsys.readouterr().out
+        assert "clamp" in out.lower()
+        assert not _listed(out, WM)
+        main(["--db", self.path, *LOC, "--since", since, "--until", since,
+              "--include-backfilled"])
+        out = capsys.readouterr().out
+        assert "clamp" not in out.lower()
+        assert _listed(out, WM) and not _listed(out, D1)
+
     # ---- guards --------------------------------------------------------
     def test_refuses_without_location(self):
         with pytest.raises(SystemExit) as e:
