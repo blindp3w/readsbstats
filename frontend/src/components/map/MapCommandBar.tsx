@@ -14,9 +14,10 @@ import { MapRewindControls, type PlaybackSpeed } from './MapRewindControls';
 // The bar's own `sm` breakpoint. Tailwind v4 `sm:` is `min-width: 40rem`, and
 // rem in a media query follows the browser's default font size, so this must be
 // rem too (a px value diverges from the CSS variants when the default isn't
-// 16 px). 39.99rem = just below 40rem; avoids the `width <` range syntax for
-// older Safari.
-export const BELOW_SM_QUERY = '(max-width: 39.99rem)';
+// 16 px). The exact negation of `(min-width: 40rem)` — a `max-width: 39.99rem`
+// approximation left a sub-pixel band where neither matched. Level 3
+// `not all and (…)` rather than the `width <` range syntax, for older Safari.
+export const BELOW_SM_QUERY = 'not all and (min-width: 40rem)';
 
 export type MapWindow = '24h' | '7d' | '30d' | 'all';
 

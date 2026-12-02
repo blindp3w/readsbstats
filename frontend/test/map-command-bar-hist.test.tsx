@@ -106,8 +106,10 @@ describe.each([
 });
 
 describe('BELOW_SM_QUERY', () => {
-  it('uses rem, like the bar\'s Tailwind sm: variants (--breakpoint-sm: 40rem)', () => {
-    expect(BELOW_SM_QUERY).toBe('(max-width: 39.99rem)');
+  it('is the exact negation of Tailwind sm: (min-width: 40rem), in rem', () => {
+    // A `max-width: 39.99rem` approximation left a 0.16 px band where JS said
+    // desktop but the sm: variants were still inactive (A2611-R12).
+    expect(BELOW_SM_QUERY).toBe('not all and (min-width: 40rem)');
   });
 });
 
