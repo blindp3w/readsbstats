@@ -498,6 +498,28 @@ class TestAnnex10Table91:
         # + the Hong Kong sub-range.  A deliberate edit of the table updates this.
         assert len(icao_ranges._RAW) == 197
 
+    @pytest.mark.parametrize("entry", [
+        (0x4D2000, 0x4D27FF, "Malta", "MT"),
+        (0x70C000, 0x70C7FF, "Oman", "OM"),
+        (0x201000, 0x2017FF, "Namibia", "NA"),
+        (0xF00000, 0xF07FFF, "ICAO (temporary)", ""),
+        (0x789000, 0x789FFF, "Hong Kong", "HK"),
+    ], ids=["Malta", "Oman", "Namibia", "ICAO-temporary", "Hong-Kong"])
+    def test_small_blocks_pinned_exactly(self, entry):
+        """The overlap/size/edge tests pass for a block that is the wrong
+        size as long as it stays self-consistent (Malta once shipped with an
+        0x4D2FFF end). Pin the blocks that were corrected or are easy to
+        mistype against Annex 10 Vol III Table 9-1."""
+        assert entry in icao_ranges._RAW
+
+    def test_raw_table_digest(self):
+        """Any edit of `_RAW` — a changed edge, a renamed state — fails here
+        even if every consistency test above still passes. Regenerate from
+        ICAO Annex 10 Vol III Table 9-1, then update this digest."""
+        import hashlib
+        digest = hashlib.sha256(repr(sorted(icao_ranges._RAW)).encode()).hexdigest()
+        assert digest == "4fdece9180face200a578f8002d6f46ac88f8b6b99f5f481caea6b61c02aefdd"
+
     def test_python_and_sql_agree_on_every_block_edge(self):
         conn = sqlite3.connect(":memory:")
         conn.execute("CREATE TABLE t (icao_hex TEXT)")

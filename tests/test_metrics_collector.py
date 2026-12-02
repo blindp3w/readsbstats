@@ -530,6 +530,22 @@ class TestRunMetricsLoop:
         # Only the initial connection, no reconnect for a non-Operational error
         assert connect_count["n"] == 1
 
+    def test_connect_failure_backs_off_exponentially_capped(self):
+        """A failing (re)connect doubles the sleep each cycle up to the 300 s
+        cap, instead of retrying at METRICS_INTERVAL and flooding the log."""
+        self.monkeypatch.setattr(config, "METRICS_INTERVAL", 60)
+        self.max_iterations = 4
+
+        def failing_connect(path):
+            raise sqlite3.OperationalError("unable to open database file")
+
+        self.monkeypatch.setattr(self.mc.database, "connect", failing_connect)
+        self.monkeypatch.setattr(
+            self.mc, "_poll_stats",
+            lambda *a: pytest.fail("poll must not run without a connection"))
+        self._run_until_done()
+        assert self.sleeps == [120, 240, 300, 300]
+
     def test_disabled_returns_immediately(self, caplog):
         self.monkeypatch.setattr(config, "METRICS_ENABLED", False)
         with caplog.at_level("INFO"):

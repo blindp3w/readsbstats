@@ -35,6 +35,7 @@ def _reset_collector_state():
     # rate-limit state of the per-aircraft error log (A2611-01)
     collector._ingest_err_logged.clear()
     collector._skip_summary_logged_at = None
+    collector._feed_now_logged_at = None
     collector._watchlist_skip_logged.clear()
     _flush_notification_queue()
 
@@ -687,6 +688,7 @@ class TestPoll:
     def test_poll_gap_creates_new_flight(self, monkeypatch):
         """A gap > FLIGHT_GAP_SEC between positions → two separate flights."""
         from readsbstats import config
+        from readsbstats import collector as collector_mod
         from readsbstats.collector import _poll, _active
         gap = config.FLIGHT_GAP_SEC + 60  # 30 min + 60 s
         now = time.time()
@@ -701,11 +703,15 @@ class TestPoll:
         )
         self.conn.commit()
 
-        # Write new data with pos_ts advanced by more than FLIGHT_GAP_SEC
+        # Write new data with pos_ts advanced by more than FLIGHT_GAP_SEC. The
+        # wall clock follows the feed (a feed `now` far ahead of it is
+        # distrusted) but stays within the tolerance and below the expiry gap,
+        # so the in-ingest gap detection is what closes the first flight.
         future = now + gap
         self.json_path.write_text(json.dumps(
             {"now": future, "aircraft": [{"hex": "aabbcc", "lat": 52.5, "lon": 21.5, "seen_pos": 0}]}
         ))
+        monkeypatch.setattr(collector_mod.time, "time", lambda: future - 100)
         _poll(self.conn)
 
         assert self.conn.execute("SELECT COUNT(*) FROM flights").fetchone()[0] == 2
@@ -1302,7 +1308,7 @@ class TestPoll:
         """Rounding jitter (seen_pos slightly below 0) is clamped to 0, not a
         reason to drop the fix."""
         from readsbstats.collector import _poll
-        now = 1_800_000_000.0
+        now = float(int(time.time()))      # relative: a fixed epoch ages into the future guard
         self._write_json([
             {"hex": "aabbcc", "lat": 52.0, "lon": 21.0, "seen_pos": -0.5},
         ], now)
@@ -1323,6 +1329,88 @@ class TestPoll:
         row = self.conn.execute("SELECT ts FROM positions").fetchone()
         assert row is not None
         assert abs(row["ts"] - time.time()) < 60
+
+    @pytest.mark.parametrize("offset", [2e9, 3600], ids=["2e9", "1h"])
+    def test_poll_future_feed_now_falls_back_to_wall_clock(self, offset):
+        """A feed `now` far ahead of the wall clock (a Pi that booted with a
+        wrong clock, then NTP-corrected) stamps positions in the future; the
+        strict `pos_ts < last_pos_ts` skip would then drop every real fix
+        until the wall clock catches up. Treat it like an implausible `now`."""
+        from readsbstats import collector
+        real = time.time()
+        self._write_json([
+            {"hex": "aabbcc", "lat": 52.0, "lon": 21.0, "seen_pos": 0},
+        ], real + offset)
+        collector._poll(self.conn)
+        row = self.conn.execute("SELECT ts FROM positions").fetchone()
+        assert row is not None
+        assert abs(row["ts"] - real) < 60
+
+        # no wedge: the next poll at real time still adds a position
+        collector._last_mtime = 0.0
+        self._write_json([
+            {"hex": "aabbcc", "lat": 52.001, "lon": 21.001, "seen_pos": 0},
+        ], time.time() + 5)
+        collector._poll(self.conn)
+        assert self.conn.execute("SELECT COUNT(*) FROM positions").fetchone()[0] == 2
+        assert self.conn.execute("SELECT COUNT(*) FROM flights").fetchone()[0] == 1
+
+    def test_poll_feed_now_within_tolerance_is_honoured(self):
+        """A small clock skew (60 s < tolerance) is not corrupt: keep the feed
+        `now` so seen_pos arithmetic stays exact."""
+        from readsbstats import collector
+        now = time.time() + 60
+        self._write_json([
+            {"hex": "aabbcc", "lat": 52.0, "lon": 21.0, "seen_pos": 0},
+        ], now)
+        collector._poll(self.conn)
+        row = self.conn.execute("SELECT ts FROM positions").fetchone()
+        assert row is not None and row["ts"] == int(now)
+
+    def test_poll_past_feed_now_still_accepted(self):
+        """Only a future `now` is distrusted; a slightly old (stale feed) one
+        is kept. (Kept well inside the flight gap so expiry doesn't prune the
+        one-fix stub.)"""
+        from readsbstats import collector
+        now = time.time() - 10
+        self._write_json([
+            {"hex": "aabbcc", "lat": 52.0, "lon": 21.0, "seen_pos": 0},
+        ], now)
+        collector._poll(self.conn)
+        row = self.conn.execute("SELECT ts FROM positions").fetchone()
+        assert row is not None and row["ts"] == int(now)
+
+    def test_poll_bad_feed_now_warning_is_rate_limited(self, caplog):
+        """The implausible-`now` warning used to fire every 5 s poll. Both the
+        future and the implausible case share one limiter: one line per
+        interval, not one per poll."""
+        import logging
+        from readsbstats import collector
+        caplog.set_level(logging.WARNING, logger=collector.log.name)
+        for i, bad in enumerate([1e300, time.time() + 3600, 1e300, time.time() + 7200]):
+            collector._last_mtime = 0.0
+            self._write_json([
+                {"hex": "aabbcc", "lat": 52.0 + i * 0.001, "lon": 21.0, "seen_pos": 0},
+            ], bad)
+            collector._poll(self.conn)
+        warns = [r for r in caplog.records if "'now'" in r.getMessage()]
+        assert len(warns) == 1
+
+    def test_poll_bad_feed_now_warning_repeats_after_interval(self, caplog, monkeypatch):
+        import logging
+        from readsbstats import collector
+        caplog.set_level(logging.WARNING, logger=collector.log.name)
+        clock = [1000.0]
+        monkeypatch.setattr(collector.time, "monotonic", lambda: clock[0])
+        for step in (0, 5, collector._FEED_NOW_LOG_INTERVAL_SEC + 1):
+            clock[0] = 1000.0 + step
+            collector._last_mtime = 0.0
+            self._write_json([
+                {"hex": "aabbcc", "lat": 52.0, "lon": 21.0, "seen_pos": 0},
+            ], 1e300)
+            collector._poll(self.conn)
+        warns = [r for r in caplog.records if "'now'" in r.getMessage()]
+        assert len(warns) == 2
 
 
 class _PollHarness:
@@ -1356,12 +1444,22 @@ class _PollHarness:
         collector._drain_notifications(timeout=2.0)
         self.conn.close()
 
-    def _poll(self, aircraft, now=None):
+    def _poll(self, aircraft, now=None, wall=None):
+        """`wall` pins `time.time()` for this poll. A feed `now` more than
+        `_FEED_NOW_FUTURE_TOL_SEC` ahead of the wall clock is distrusted, so a
+        test that jumps the feed forward past the flight gap must move the
+        wall clock with it (kept within the tolerance, below the expiry gap,
+        so the in-ingest gap detection — not the expiry loop — closes it)."""
+        from unittest import mock
         from readsbstats import collector
         collector._last_mtime = 0.0   # same-second rewrites must still be read
         self.json_path.write_text(json.dumps(
             {"now": now if now is not None else time.time(), "aircraft": aircraft}))
-        collector._poll(self.conn)
+        if wall is None:
+            collector._poll(self.conn)
+        else:
+            with mock.patch.object(collector.time, "time", return_value=wall):
+                collector._poll(self.conn)
 
     def _boom_flush(self, monkeypatch):
         from readsbstats import rollups
@@ -1542,6 +1640,53 @@ class TestPollConcurrentWriter:
         finally:
             t.join()
         assert self.conn.execute("SELECT COUNT(*) FROM positions").fetchone()[0] == 2
+
+
+class TestRollbackSavepointGuard:
+    """`_rollback_savepoint` must re-raise when SQLite already rolled back the
+    whole transaction (IOERR/FULL/NOMEM): the savepoint is gone with it, and
+    carrying on would let the next write open a fresh implicit transaction."""
+
+    @pytest.fixture(autouse=True)
+    def setup(self):
+        # default isolation_level, so `in_transaction` tracks BEGIN/ROLLBACK
+        self.conn = sqlite3.connect(":memory:")
+        self.conn.execute("CREATE TABLE t (x INTEGER)")
+        self.conn.commit()
+        yield
+        self.conn.close()
+
+    def _open_savepoint(self):
+        from readsbstats import collector
+        self.conn.execute("BEGIN IMMEDIATE")
+        self.conn.execute(f"SAVEPOINT {collector._SAVEPOINT}")
+        self.conn.execute("INSERT INTO t VALUES (1)")
+
+    def test_reraises_when_whole_transaction_already_rolled_back(self):
+        from readsbstats import collector
+        self._open_savepoint()
+        self.conn.execute("ROLLBACK")       # what SQLite does on IOERR/FULL/NOMEM
+        assert not self.conn.in_transaction
+        exc = sqlite3.IntegrityError("x")
+        with pytest.raises(sqlite3.IntegrityError) as ei:
+            collector._rollback_savepoint(self.conn, exc)
+        assert ei.value is exc
+
+    def test_live_savepoint_is_rolled_back_and_released(self):
+        from readsbstats import collector
+        self._open_savepoint()
+        assert collector._rollback_savepoint(self.conn, sqlite3.IntegrityError("x")) is None
+        assert self.conn.in_transaction          # the poll's transaction lives on
+        assert self.conn.execute("SELECT COUNT(*) FROM t").fetchone()[0] == 0
+        with pytest.raises(sqlite3.OperationalError, match="no such savepoint"):
+            self.conn.execute(f"RELEASE {collector._SAVEPOINT}")
+
+    def test_env_error_reraises_even_with_live_savepoint(self):
+        from readsbstats import collector
+        self._open_savepoint()
+        exc = sqlite3.OperationalError("database is locked")
+        with pytest.raises(sqlite3.OperationalError):
+            collector._rollback_savepoint(self.conn, exc)
 
 
 class TestPollAircraftIsolation(_PollHarness):
@@ -1785,13 +1930,13 @@ class TestRollupStubHold(_PollHarness):
         self._poll([self._fix("aaaaaa", 52.0, 21.0)], now=t0)
         old_fid = collector._active["aaaaaa"]["flight_id"]
         t1 = t0 + config.FLIGHT_GAP_SEC + 60
-        self._poll([self._fix("aaaaaa", 52.5, 21.5)], now=t1)
+        self._poll([self._fix("aaaaaa", 52.5, 21.5)], now=t1, wall=t1 - 100)
         # the old one-fix stub is gone and was never counted; the new fix is held
         assert self._count("SELECT COUNT(*) FROM flights WHERE id = ?", old_fid) == 0
         assert collector._active["aaaaaa"]["flight_id"] != old_fid
         assert self._count("SELECT COUNT(*) FROM positions") == 1
         assert self._grid_sum(10) == 0
-        self._poll([self._fix("aaaaaa", 52.501, 21.501)], now=t1 + 5)
+        self._poll([self._fix("aaaaaa", 52.501, 21.501)], now=t1 + 5, wall=t1 - 95)
         assert self._count("SELECT COUNT(*) FROM positions") == 2
         assert self._grid_sum(10) == 2 and self._grid_sum(100) == 2
         self._assert_rollups_match_positions()
@@ -1806,10 +1951,10 @@ class TestRollupStubHold(_PollHarness):
         t0 = time.time() - 30
         self._poll([self._fix("ae0001", 52.0, 21.0)], now=t0)
         t1 = t0 + config.FLIGHT_GAP_SEC + 60
-        self._poll([self._fix("ae0001", 52.5, 21.5)], now=t1)
+        self._poll([self._fix("ae0001", 52.5, 21.5)], now=t1, wall=t1 - 100)
         assert self._count("SELECT COUNT(*) FROM flights") == 2
         assert self._grid_sum(10) == 1          # old stub released, new one held
-        self._poll([self._fix("ae0001", 52.501, 21.501)], now=t1 + 5)
+        self._poll([self._fix("ae0001", 52.501, 21.501)], now=t1 + 5, wall=t1 - 95)
         assert self._grid_sum(10) == 3
         self._assert_rollups_match_positions()
 
@@ -4637,14 +4782,17 @@ class TestRestartContinuity(_PollHarness):
         collector._load_active(self.conn)
 
     def test_flight_continues_across_restart(self):
+        # The wall clock follows the feed (a feed `now` ahead of it is
+        # distrusted) so the 180 s timeline is simulated, not waited for.
         t0 = time.time() - 10
         for i in range(3):          # 120 s long > gap(100), each step 60 s < gap
-            self._poll([self._fix("aaaaaa", 52.0 + i * 0.001, 21.0)], now=t0 + 60 * i)
+            self._poll([self._fix("aaaaaa", 52.0 + i * 0.001, 21.0)],
+                       now=t0 + 60 * i, wall=t0 + 60 * i)
         fid = self._count("SELECT id FROM flights")
         assert self._count("SELECT total_positions FROM flights") == 3
 
         self._restart()
-        self._poll([self._fix("aaaaaa", 52.004, 21.0)], now=t0 + 180)
+        self._poll([self._fix("aaaaaa", 52.004, 21.0)], now=t0 + 180, wall=t0 + 180)
 
         assert self._count("SELECT COUNT(*) FROM flights") == 1
         assert self._count("SELECT id FROM flights") == fid
