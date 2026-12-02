@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 
 from readsbstats import cache, config, enrichment, icao_ranges, web
 from readsbstats.api import _deps, _photos
+from readsbstats.api import aircraft as aircraft_api
 from tests._helpers import make_db
 
 ANON_HEX = "b00000"   # outside every state block (is_anonymous_icao True)
@@ -87,7 +88,52 @@ class TestAircraftIdentity:
         info = _info("aa0003")
         assert info["registration"] == "SP-NEW"
         assert info["type_code"] == "B738"
+        # A2611-R12b: the A320 description belongs to the aircraft_db type, not
+        # to the flight row's B738 — never pair them.
+        assert info["type_desc"] is None
+
+    def test_type_desc_paired_with_flight_type_from_other_airframe(self):
+        _flight("aa0003", registration="SP-NEW", aircraft_type="B738")
+        _ctx["conn"].execute(
+            "INSERT INTO aircraft_db (icao_hex, registration, type_code, type_desc, flags) "
+            "VALUES ('aa0003', 'SP-OLD', 'A320', 'Airbus A320', 0)")
+        _ctx["conn"].execute(
+            "INSERT INTO aircraft_db (icao_hex, registration, type_code, type_desc, flags) "
+            "VALUES ('bb0001', 'SP-OTH', 'B738', 'BOEING 737-800', 0)")
+        _ctx["conn"].commit()
+        info = _info("aa0003")
+        assert info["type_code"] == "B738"
+        assert info["type_desc"] == "BOEING 737-800"
+
+    def test_type_desc_unchanged_when_aircraft_db_type_chosen(self):
+        _flight("aa0006")
+        _ctx["conn"].execute(
+            "INSERT INTO aircraft_db (icao_hex, registration, type_code, type_desc, flags) "
+            "VALUES ('aa0006', 'SP-AAA', 'A320', 'Airbus A320', 0)")
+        _ctx["conn"].commit()
+        info = _info("aa0006")
+        assert info["type_code"] == "A320"
         assert info["type_desc"] == "Airbus A320"
+
+    def test_type_desc_falls_through_to_override_with_same_code(self):
+        _flight("aa0007")
+        _ctx["conn"].execute(
+            "INSERT INTO aircraft_db (icao_hex, registration, type_code, type_desc, flags) "
+            "VALUES ('aa0007', 'SP-AAA', 'C130', NULL, 0)")
+        _ctx["conn"].execute(
+            "INSERT INTO adsbx_overrides (icao_hex, flags, registration, type_code, "
+            "type_desc, first_seen, last_seen) VALUES ('aa0007', 0, NULL, 'C130', "
+            "'Hercules', 1, 2)")
+        _ctx["conn"].commit()
+        info = _info("aa0007")
+        assert info["type_code"] == "C130"
+        assert info["type_desc"] == "Hercules"
+
+    def test_type_desc_lookup_uses_type_code_index(self):
+        plan = " ".join(
+            r["detail"] for r in _ctx["conn"].execute(
+                "EXPLAIN QUERY PLAN " + aircraft_api._IDENTITY_SQL, ("aa0003",)))
+        assert "idx_aircraft_db_type_code" in plan
 
     def test_latest_flight_with_value_wins(self):
         _flight("aa0004", registration="SP-OLD", first_seen=1_000_000)
@@ -111,6 +157,62 @@ class TestAircraftIdentity:
         r = _ctx["client"].get("/api/aircraft/aa0005/photo")
         assert r.status_code == 200
         assert seen == ["A320"]
+
+
+class TestFlightPhotoTypeDesc:
+    """A2611-R12b: the type-photo annotation of /api/flights/{id}/photo pairs
+    type_desc with the chosen type_code (flight row first)."""
+
+    def _flight_id(self, icao, aircraft_type):
+        _flight(icao, aircraft_type=aircraft_type)
+        return _ctx["conn"].execute(
+            "SELECT id FROM flights WHERE icao_hex = ?", (icao,)).fetchone()["id"]
+
+    def _seed_type_photo(self, type_code):
+        now = int(time.time())
+        # Negative specific row + fresh type row: answered from cache, no network.
+        _ctx["conn"].execute(
+            "INSERT OR REPLACE INTO photos VALUES (?,NULL,NULL,NULL,NULL,?)",
+            ("aa0010", now))
+        _ctx["conn"].execute(
+            "INSERT INTO type_photos VALUES (?,?,NULL,NULL,'Zed',?)",
+            (type_code, "https://plnspttrs.net/t.jpg", now))
+        _ctx["conn"].commit()
+
+    def test_type_desc_not_taken_from_other_type(self):
+        fid = self._flight_id("aa0010", "B738")
+        _ctx["conn"].execute(
+            "INSERT INTO aircraft_db (icao_hex, registration, type_code, type_desc, flags) "
+            "VALUES ('aa0010', 'SP-OLD', 'A320', 'Airbus A320', 0)")
+        self._seed_type_photo("B738")
+        data = _ctx["client"].get(f"/api/flights/{fid}/photo").json()
+        assert data["is_type_photo"] is True
+        assert data["type_code"] == "B738"
+        # No B738 description known: last resort is the flight's own type code.
+        assert data["type_desc"] == "B738"
+
+    def test_type_desc_from_same_type_row(self):
+        fid = self._flight_id("aa0010", "B738")
+        _ctx["conn"].execute(
+            "INSERT INTO aircraft_db (icao_hex, registration, type_code, type_desc, flags) "
+            "VALUES ('aa0010', 'SP-OLD', 'A320', 'Airbus A320', 0)")
+        _ctx["conn"].execute(
+            "INSERT INTO aircraft_db (icao_hex, registration, type_code, type_desc, flags) "
+            "VALUES ('bb0001', 'SP-OTH', 'B738', 'BOEING 737-800', 0)")
+        self._seed_type_photo("B738")
+        data = _ctx["client"].get(f"/api/flights/{fid}/photo").json()
+        assert data["type_code"] == "B738"
+        assert data["type_desc"] == "BOEING 737-800"
+
+    def test_type_desc_unchanged_for_matching_aircraft_db(self):
+        fid = self._flight_id("aa0010", None)
+        _ctx["conn"].execute(
+            "INSERT INTO aircraft_db (icao_hex, registration, type_code, type_desc, flags) "
+            "VALUES ('aa0010', 'SP-OLD', 'A320', 'Airbus A320', 0)")
+        self._seed_type_photo("A320")
+        data = _ctx["client"].get(f"/api/flights/{fid}/photo").json()
+        assert data["type_code"] == "A320"
+        assert data["type_desc"] == "Airbus A320"
 
 
 class TestStatsDailyPositions:

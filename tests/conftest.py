@@ -30,13 +30,17 @@ def _no_map_prewarmer(monkeypatch):
 
 @pytest.fixture(autouse=True)
 def _reset_photo_retry_gate():
-    """``api/_photos._photo_retry`` is process-global state (A2611-R01): a gate
-    left by one test would make a later test for the same ICAO skip its
-    upstream call. Lazy import like the other fixtures here."""
+    """``api/_photos._photo_retry`` (A2611-R01) and ``photo_sources._type_retry``
+    (A2611-R13) are process-global state: a gate left by one test would make a
+    later test for the same ICAO / type skip its upstream call. Lazy import like
+    the other fixtures here."""
+    from readsbstats import photo_sources
     from readsbstats.api import _photos
     _photos._photo_retry.clear()
+    photo_sources._type_retry.clear()
     yield
     _photos._photo_retry.clear()
+    photo_sources._type_retry.clear()
 
 
 @pytest.fixture(scope="session", autouse=True)

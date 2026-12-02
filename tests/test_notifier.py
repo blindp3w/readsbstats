@@ -2226,7 +2226,7 @@ class TestNotifyWithPhoto:
     def test_notify_military_with_specific_photo_uses_send_photo(self, monkeypatch):
         self._seed_photo("abc123", "https://example.com/mil.jpg")
         sent_photos = []
-        monkeypatch.setattr(notifier, "_send_photo", lambda url, cap: sent_photos.append((url, cap)) or True)
+        monkeypatch.setattr(notifier, "_send_photo", lambda url, cap, **kw: sent_photos.append((url, cap)) or True)
         notifier.notify_military("abc123", "SP-MIL", None, "F-16", "F16", 100.0)
         assert len(sent_photos) == 1
         url, cap = sent_photos[0]
@@ -2242,7 +2242,7 @@ class TestNotifyWithPhoto:
         )
         self.conn.commit()
         sent_photos = []
-        monkeypatch.setattr(notifier, "_send_photo", lambda url, cap: sent_photos.append((url, cap)) or True)
+        monkeypatch.setattr(notifier, "_send_photo", lambda url, cap, **kw: sent_photos.append((url, cap)) or True)
         notifier.notify_military("abc123", "SP-MIL", None, "General Dynamics F-16", "F16", 100.0)
         assert len(sent_photos) == 1
         url, cap = sent_photos[0]
@@ -2255,7 +2255,7 @@ class TestNotifyWithPhoto:
         sent = []
         monkeypatch.setattr(notifier, "_send", lambda txt: sent.append(txt) or True)
         send_photos = []
-        monkeypatch.setattr(notifier, "_send_photo", lambda u, c: send_photos.append(u))
+        monkeypatch.setattr(notifier, "_send_photo", lambda u, c, **kw: send_photos.append(u))
         notifier.notify_military("abc123", "SP-MIL", None, None, None, 100.0)
         assert len(sent) == 1
         assert send_photos == []
@@ -2274,7 +2274,7 @@ class TestNotifyWithPhoto:
     def test_notify_interesting_with_photo(self, monkeypatch):
         self._seed_photo("abc123", "https://example.com/int.jpg")
         sent_photos = []
-        monkeypatch.setattr(notifier, "_send_photo", lambda url, cap: sent_photos.append((url, cap)) or True)
+        monkeypatch.setattr(notifier, "_send_photo", lambda url, cap, **kw: sent_photos.append((url, cap)) or True)
         notifier.notify_interesting("abc123", "G-EXEC", None, "Gulfstream G650", "GL5T", 200.0)
         assert len(sent_photos) == 1
         assert "Interesting aircraft" in sent_photos[0][1]
@@ -2282,7 +2282,7 @@ class TestNotifyWithPhoto:
     def test_notify_watchlist_with_photo(self, monkeypatch):
         self._seed_photo("abc123", "https://example.com/wl.jpg")
         sent_photos = []
-        monkeypatch.setattr(notifier, "_send_photo", lambda url, cap: sent_photos.append((url, cap)) or True)
+        monkeypatch.setattr(notifier, "_send_photo", lambda url, cap, **kw: sent_photos.append((url, cap)) or True)
         notifier.notify_watchlist("abc123", "G-EXEC", None, None, None, 50.0, "My plane", 42)
         assert len(sent_photos) == 1
         assert "Watchlist" in sent_photos[0][1]
@@ -2295,7 +2295,7 @@ class TestNotifyWithPhoto:
         )
         self.conn.commit()
         sent_photos = []
-        monkeypatch.setattr(notifier, "_send_photo", lambda url, cap: sent_photos.append((url, cap)) or True)
+        monkeypatch.setattr(notifier, "_send_photo", lambda url, cap, **kw: sent_photos.append((url, cap)) or True)
         notifier.notify_military("abc123", "SP-MIL", None, "Type A&B", "A&B", 100.0)
         assert len(sent_photos) == 1
         cap = sent_photos[0][1]
@@ -2441,11 +2441,86 @@ class TestDispatchTruncates:
     def test_long_caption_truncated_before_send_photo(self, monkeypatch):
         seen = []
         monkeypatch.setattr(notifier, "_send_photo",
-                            lambda url, cap: seen.append(cap) or True)
+                            lambda url, cap, **kw: seen.append(cap) or True)
         long_caption = "X" * 4000
         notifier._dispatch_with_photo(long_caption, "abc123", None, None)
         assert len(seen) == 1
         assert len(seen[0]) <= notifier._PHOTO_CAPTION_MAX
+
+
+class TestPhotoFallbackText:
+    """A2611-R12a: when sendPhoto fails the text fallback must be the plain
+    caption — no "not this specific aircraft" photo note, and cut at the
+    sendMessage limit (4096), not the 1024 photo-caption limit."""
+
+    @pytest.fixture(autouse=True)
+    def setup(self, monkeypatch):
+        monkeypatch.setattr(config, "TELEGRAM_TOKEN", "123456:ABC")
+        monkeypatch.setattr(config, "TELEGRAM_CHAT_ID", "99887766")
+        monkeypatch.setattr(config, "TELEGRAM_PHOTOS", 1)
+        yield
+
+    @staticmethod
+    def _long_caption() -> str:
+        lines = [f"Row {i:03d} detail text padding xyzzy" for i in range(60)]
+        caption = "\n".join(lines)
+        assert 1024 < len(caption) < 4096
+        return caption
+
+    def test_type_photo_download_failure_text_has_no_photo_note(self, monkeypatch):
+        monkeypatch.setattr(notifier, "_get_photo_result",
+                            lambda icao, ac: ("https://airport-data.com/t.jpg", True))
+        monkeypatch.setattr(notifier, "_download_photo", lambda url: None)
+        sent = []
+        monkeypatch.setattr(notifier, "_send", lambda txt: sent.append(txt) or True)
+        caption = self._long_caption()
+        notifier._dispatch_with_photo(caption, "abc123", "B738", "BOEING 737-800")
+        assert sent == [caption]
+        assert "not this specific aircraft" not in sent[0]
+
+    def test_type_photo_upload_failure_text_is_not_photo_clamped(self, monkeypatch):
+        monkeypatch.setattr(notifier, "_get_photo_result",
+                            lambda icao, ac: ("https://airport-data.com/t.jpg", True))
+        monkeypatch.setattr(notifier, "_download_photo",
+                            lambda url: (b"\xff\xd8jpeg", "image/jpeg"))
+        def boom(*a, **kw): raise OSError("network")
+        monkeypatch.setattr(notifier.http_safe, "safe_urlopen", boom)
+        sent = []
+        monkeypatch.setattr(notifier, "_send", lambda txt: sent.append(txt) or True)
+        caption = self._long_caption()
+        notifier._dispatch_with_photo(caption, "abc123", "B738", "BOEING 737-800")
+        assert sent == [caption]
+
+    def test_off_allowlist_url_text_has_no_photo_note(self, monkeypatch):
+        # The first fallback branch: the URL is refused before any download.
+        monkeypatch.setattr(notifier, "_get_photo_result",
+                            lambda icao, ac: ("https://evil.example/t.jpg", True))
+        monkeypatch.setattr(notifier, "_download_photo",
+                            lambda url: pytest.fail("must not download"))
+        sent = []
+        monkeypatch.setattr(notifier, "_send", lambda txt: sent.append(txt) or True)
+        caption = self._long_caption()
+        notifier._dispatch_with_photo(caption, "abc123", "B738", "BOEING 737-800")
+        assert sent == [caption]
+
+    def test_photo_message_still_carries_note_and_clamp(self, monkeypatch):
+        monkeypatch.setattr(notifier, "_get_photo_result",
+                            lambda icao, ac: ("https://airport-data.com/t.jpg", True))
+        seen = []
+        monkeypatch.setattr(notifier, "_send_photo",
+                            lambda url, cap, **kw: seen.append((cap, kw)) or True)
+        notifier._dispatch_with_photo("short caption", "abc123", "B738", "BOEING 737-800")
+        cap, kw = seen[0]
+        assert "not this specific aircraft" in cap
+        assert kw == {"fallback_caption": "short caption"}
+
+    def test_direct_send_photo_fallback_defaults_to_caption(self, monkeypatch):
+        monkeypatch.setattr(notifier, "_download_photo", lambda url: None)
+        sent = []
+        monkeypatch.setattr(notifier, "_send", lambda txt: sent.append(txt) or True)
+        notifier._send_photo("https://airport-data.com/t.jpg", "cap")
+        notifier._send_photo("https://airport-data.com/t.jpg", "cap", fallback_caption="plain")
+        assert sent == ["cap", "plain"]
 
 
 class TestSendClampsToMessageLimit:

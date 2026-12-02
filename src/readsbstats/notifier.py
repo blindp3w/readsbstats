@@ -319,29 +319,36 @@ def _multipart_photo(
     return b"".join(parts), boundary
 
 
-def _send_photo(photo_url: str, caption: str) -> bool:
+def _send_photo(photo_url: str, caption: str, *,
+                fallback_caption: str | None = None) -> bool:
     """POST a photo message to Telegram.
 
     Images are downloaded first and uploaded as multipart bytes —
     Planespotters' hotlink protection blocks direct Telegram fetches, so the
     URL-payload path has been removed.  On any failure (non-https or
     off-allowlist URL, download error, upload error) we fall back to a plain text message.
+
+    ``fallback_caption`` (A2611-R12a) is the text sent on those fallbacks.
+    ``caption`` is the photo caption (may carry the type-photo note and is
+    clamped to 1024); the text message has no such note and may use the full
+    sendMessage limit.  ``None`` means "use ``caption``".
     """
     # BUG-5: enforce Telegram's 1024-char sendPhoto caption limit here, not just
     # in the caller. `_clamp_caption` is idempotent (a no-op when already within
     # the limit), so callers that pre-clamp pay nothing; a direct caller with an
     # over-limit caption is saved from a silent Telegram 400 / dropped alert.
     caption = _clamp_caption(caption)
+    text = fallback_caption if fallback_caption is not None else caption
     if not telegram_enabled():
         return False
     # A2611-14: only download from known photo CDNs, even when
     # photo_sources._HOST_ENFORCE is in log-only mode.
     if (not photo_url.startswith("https://")
             or not photo_sources.is_photo_image_url_allowed(photo_url)):
-        return _send(caption)
+        return _send(text)
     download = _download_photo(photo_url)
     if not download:
-        return _send(caption)
+        return _send(text)
     image_bytes, content_type = download
     body, boundary = _multipart_photo(
         config.TELEGRAM_CHAT_ID, image_bytes, caption, content_type,
@@ -358,7 +365,7 @@ def _send_photo(photo_url: str, caption: str) -> bool:
     except Exception as exc:
         log.warning("Telegram sendPhoto failed: %s — falling back to text",
                     _describe_exc(exc))
-        return _send(caption)
+        return _send(text)
 
 
 # ---------------------------------------------------------------------------
@@ -454,13 +461,17 @@ def _dispatch_with_photo(
     """Send *caption* via sendPhoto if a photo is available, else sendMessage."""
     if config.TELEGRAM_PHOTOS:
         photo_url, is_type = _get_photo_result(icao, aircraft_type)
+        photo_caption = caption
         if is_type and photo_url:
-            caption += (
+            photo_caption += (
                 f"\n<i>Photo: {_h(type_desc or aircraft_type)} "
                 f"— not this specific aircraft</i>"
             )
         if photo_url:
-            _send_photo(photo_url, _clamp_caption(caption))
+            # A2611-R12a: the text fallback of a failed sendPhoto gets the base
+            # caption — no photo note, and the sendMessage limit, not 1024.
+            _send_photo(photo_url, _clamp_caption(photo_caption),
+                        fallback_caption=caption)
             return
     _send(caption)
 

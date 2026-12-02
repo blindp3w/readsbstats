@@ -358,13 +358,24 @@ def api_flight_positions_chart(
 async def api_flight_photo(flight_id: int) -> dict | None:
     row = _deps.db().execute(
         """
-        SELECT f.icao_hex,
-               COALESCE(f.aircraft_type, adb.type_code, axo.type_code) AS type_code,
-               COALESCE(adb.type_desc, axo.type_desc, f.aircraft_type) AS type_desc
-        FROM flights f
-        LEFT JOIN aircraft_db     adb ON adb.icao_hex = f.icao_hex
-        LEFT JOIN adsbx_overrides axo ON axo.icao_hex = f.icao_hex
-        WHERE f.id = ?
+        SELECT t.icao_hex, t.type_code,
+               COALESCE(
+                   CASE WHEN t.adb_tc = t.type_code THEN t.adb_td END,
+                   CASE WHEN t.axo_tc = t.type_code THEN t.axo_td END,
+                   (SELECT type_desc FROM aircraft_db
+                     WHERE type_code = t.type_code AND type_desc IS NOT NULL
+                     LIMIT 1),
+                   t.ftype) AS type_desc
+        FROM (
+            SELECT f.icao_hex, f.aircraft_type AS ftype,
+                   adb.type_code AS adb_tc, adb.type_desc AS adb_td,
+                   axo.type_code AS axo_tc, axo.type_desc AS axo_td,
+                   COALESCE(f.aircraft_type, adb.type_code, axo.type_code) AS type_code
+            FROM flights f
+            LEFT JOIN aircraft_db     adb ON adb.icao_hex = f.icao_hex
+            LEFT JOIN adsbx_overrides axo ON axo.icao_hex = f.icao_hex
+            WHERE f.id = ?
+        ) t
         """,
         (flight_id,),
     ).fetchone()
