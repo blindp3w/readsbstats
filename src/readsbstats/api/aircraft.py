@@ -20,8 +20,10 @@ _ANON_SQL_BASE = icao_ranges.anonymous_flag_sql("base.h", config.FLAG_ANONYMOUS)
 # A2611-R12b: type_desc is paired with the CHOSEN type_code (a description of
 # another type must never ride along): the matching aircraft_db / override
 # description, else any aircraft_db description of that code
-# (idx_aircraft_db_type_code), else NULL.  The list-wide ``_deps._ENRICH_DESC``
-# still uses the cheap unpaired COALESCE (known follow-up, not changed here).
+# (idx_aircraft_db_type_code), else NULL.  ``IS`` (not ``=``) so an airframe with
+# no type anywhere keeps an aircraft_db description that has no code.  The
+# list-wide ``_deps._ENRICH_DESC`` is paired too (A2611-R15) but without the
+# any-aircraft_db-row fallback (per-row cost).
 _IDENTITY_SQL = f"""
     SELECT
         COALESCE(
@@ -31,8 +33,8 @@ _IDENTITY_SQL = f"""
             base.adb_reg, base.axo_reg)                         AS registration,
         base.tc                                                 AS type_code,
         COALESCE(
-            CASE WHEN base.adb_tc = base.tc THEN base.adb_td END,
-            CASE WHEN base.axo_tc = base.tc THEN base.axo_td END,
+            CASE WHEN base.adb_tc IS base.tc THEN base.adb_td END,
+            CASE WHEN base.axo_tc IS base.tc THEN base.axo_td END,
             (SELECT type_desc FROM aircraft_db
               WHERE type_code = base.tc AND type_desc IS NOT NULL
               LIMIT 1))                                         AS type_desc,
@@ -179,7 +181,7 @@ def api_aircraft_flagged(
                 f.last_seen,
                 COALESCE(f.registration, adb.registration, axo.registration)  AS registration,
                 COALESCE(f.aircraft_type, adb.type_code, axo.type_code)       AS aircraft_type,
-                COALESCE(adb.type_desc, axo.type_desc, '')                    AS type_desc,
+                {_deps._ENRICH_DESC}                                          AS type_desc,
                 COALESCE(adb.type_code, axo.type_code, f.aircraft_type)       AS tp_type,
                 {flag_expr}                                                   AS flags
             {base_joins}

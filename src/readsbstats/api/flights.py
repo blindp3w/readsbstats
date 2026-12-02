@@ -360,8 +360,8 @@ async def api_flight_photo(flight_id: int) -> dict | None:
         """
         SELECT t.icao_hex, t.type_code,
                COALESCE(
-                   CASE WHEN t.adb_tc = t.type_code THEN t.adb_td END,
-                   CASE WHEN t.axo_tc = t.type_code THEN t.axo_td END,
+                   CASE WHEN t.adb_tc IS t.type_code THEN t.adb_td END,
+                   CASE WHEN t.axo_tc IS t.type_code THEN t.axo_td END,
                    (SELECT type_desc FROM aircraft_db
                      WHERE type_code = t.type_code AND type_desc IS NOT NULL
                      LIMIT 1),
