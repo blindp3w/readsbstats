@@ -97,7 +97,7 @@
        Island; on desktop env() resolves to 0 so behaviour is unchanged. */
     --rsbs-nav-h: calc(env(safe-area-inset-top) + 64px);
   }
-  @media (min-width: 768px) {
+  @media (min-width: 48rem) {
     :root {
       --rsbs-nav-h: calc(env(safe-area-inset-top) + 40px);
     }
@@ -154,7 +154,7 @@
      The 24px thumb is still under the 44px tap target Apple HIG recommends
      for buttons, but slider thumbs are an explicit exception in the guide
      because the line drags with the finger. */
-  @media (max-width: 639px) {
+  @media not all and (min-width: 40rem) {
     .map-rewind-range {
       height: 6px;
     }
@@ -189,7 +189,7 @@
 }
 /* Hide the zoom +/− stack on phone-sized screens — pinch-to-zoom covers it,
    and the stack collides with the condensed command bar's expand chevron. */
-@media (max-width: 639px) {
+@media not all and (min-width: 40rem) {
   .map-with-bar .maplibregl-ctrl-bottom-right .maplibregl-ctrl-group {
     display: none;
   }

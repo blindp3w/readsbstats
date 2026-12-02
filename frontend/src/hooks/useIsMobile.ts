@@ -20,8 +20,13 @@ export function useMatchMedia(query: string): boolean {
   return matches;
 }
 
-// True when viewport is below Tailwind's `md` breakpoint (768 px).
-const MOBILE_QUERY = '(max-width: 767px)';
+// True when the viewport is below Tailwind's `md` breakpoint. Tailwind v4 `md:`
+// is `min-width: 48rem`, and rem in a media query follows the browser's default
+// font size, so this must be rem too (a px `max-width: 767px` diverged from the
+// md: variants whenever that default isn't 16 px, plus a sub-pixel band). The
+// exact negation of `(min-width: 48rem)`; Level 3 `not all and (…)` rather than
+// the `width <` range syntax, for older Safari. Same rule as BELOW_SM_QUERY.
+export const MOBILE_QUERY = 'not all and (min-width: 48rem)';
 
 export function useIsMobile(): boolean {
   return useMatchMedia(MOBILE_QUERY);
