@@ -20,8 +20,10 @@ _ANON_SQL_BASE = icao_ranges.anonymous_flag_sql("base.h", config.FLAG_ANONYMOUS)
 # A2611-R12b: type_desc is paired with the CHOSEN type_code (a description of
 # another type must never ride along): the matching aircraft_db / override
 # description, else any aircraft_db description of that code
-# (idx_aircraft_db_type_code), else NULL.  The list-wide ``_deps._ENRICH_DESC``
-# still uses the cheap unpaired COALESCE (known follow-up, not changed here).
+# (idx_aircraft_db_type_code), else NULL.  ``IS`` (not ``=``) so an airframe with
+# no type anywhere keeps an aircraft_db description that has no code.  The
+# list-wide ``_deps._ENRICH_DESC`` is paired too (A2611-R15) but without the
+# any-aircraft_db-row fallback (per-row cost).
 _IDENTITY_SQL = f"""
     SELECT
         COALESCE(
@@ -31,8 +33,8 @@ _IDENTITY_SQL = f"""
             base.adb_reg, base.axo_reg)                         AS registration,
         base.tc                                                 AS type_code,
         COALESCE(
-            CASE WHEN base.adb_tc = base.tc THEN base.adb_td END,
-            CASE WHEN base.axo_tc = base.tc THEN base.axo_td END,
+            CASE WHEN base.adb_tc IS base.tc THEN base.adb_td END,
+            CASE WHEN base.axo_tc IS base.tc THEN base.axo_td END,
             (SELECT type_desc FROM aircraft_db
               WHERE type_code = base.tc AND type_desc IS NOT NULL
               LIMIT 1))                                         AS type_desc,
@@ -179,15 +181,14 @@ def api_aircraft_flagged(
                 f.last_seen,
                 COALESCE(f.registration, adb.registration, axo.registration)  AS registration,
                 COALESCE(f.aircraft_type, adb.type_code, axo.type_code)       AS aircraft_type,
-                COALESCE(adb.type_desc, axo.type_desc, '')                    AS type_desc,
-                COALESCE(adb.type_code, axo.type_code, f.aircraft_type)       AS tp_type,
+                {_deps._ENRICH_DESC}                                          AS type_desc,
                 {flag_expr}                                                   AS flags
             {base_joins}
             WHERE {flag_filter}
         ),
         base AS (
             SELECT
-                icao_hex, registration, aircraft_type, type_desc, tp_type, flags,
+                icao_hex, registration, aircraft_type, type_desc, flags,
                 ROW_NUMBER() OVER (
                     PARTITION BY icao_hex ORDER BY last_seen DESC, id DESC
                 ) AS rn
@@ -220,7 +221,9 @@ def api_aircraft_flagged(
         FROM base b
         JOIN agg a ON a.icao_hex = b.icao_hex
         LEFT JOIN photos p      ON p.icao_hex  = b.icao_hex
-        LEFT JOIN type_photos tp ON tp.type_code = b.tp_type
+        -- Type-photo fallback for the type the card shows (A2611-R15; same
+        -- type as the aircraft page's photo), not the aircraft_db type.
+        LEFT JOIN type_photos tp ON tp.type_code = b.aircraft_type
         WHERE b.rn = 1
         ORDER BY {order_col} {order_dir}
         LIMIT ? OFFSET ?

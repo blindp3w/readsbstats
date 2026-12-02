@@ -5,6 +5,37 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 2.35.14 — 2026-12-02
+
+The last open item from the review of the 2026-11-28 audit fixes, plus a
+development-only dependency security update. No schema or config changes;
+deploy as usual (the collector restarts for the Telegram change).
+
+### Fixed
+
+- **Aircraft type descriptions now always match the type shown.** When a
+  flight reported a different type than the aircraft database has for that
+  airframe (for example a B38M flight on an airframe listed as an A321neo),
+  the flight list, flight details, CSV export, aircraft/airline/type flight
+  lists, the Stats page (top types, new and most frequent aircraft, records),
+  the flagged-aircraft gallery and Telegram alerts, daily summaries and
+  `/status` showed the other type's description. A description is now shown
+  only when it belongs to the displayed type; otherwise the list leaves it
+  blank and Telegram shows the type code. The gallery's type-photo fallback
+  now uses the displayed type too, like the aircraft page. On a 227,000-flight
+  history about 150 flights are affected.
+- **Mobile and small-screen layout switches happen exactly at the Tailwind
+  breakpoints.** A few width checks (the mobile position table, the navigation
+  bar height, the map's rewind slider and zoom buttons) were written in pixels
+  while the layout breakpoints are in rem, so they disagreed when the
+  browser's default font size isn't 16 px, plus a sub-pixel band at the edge.
+
+### Security
+
+- **cross-spawn 7.1.2** (GHSA-ghv9-86vm-4v8m): command injection when spawning
+  batch files on Windows. Development-only dependency of ESLint; it is not
+  part of the deployed app or the built SPA.
+
 ## 2.35.13 — 2026-12-02
 
 The last open items from the review of the 2026-11-28 audit fixes. No schema

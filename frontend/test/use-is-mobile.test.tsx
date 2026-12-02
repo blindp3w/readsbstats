@@ -6,16 +6,17 @@
 
 import { describe, it, expect } from 'vitest';
 import { renderHook, act } from '@testing-library/react';
-import { useIsMobile } from '@/hooks/useIsMobile';
+import { MOBILE_QUERY, useIsMobile } from '@/hooks/useIsMobile';
 
 function installMatchMedia(initialMatches: boolean) {
   let matches = initialMatches;
   const listeners = new Set<() => void>();
+  const queries: string[] = [];
   const mql = {
     get matches() {
       return matches;
     },
-    media: '(max-width: 767px)',
+    media: MOBILE_QUERY,
     onchange: null,
     addEventListener: (_type: string, fn: () => void) => listeners.add(fn),
     removeEventListener: (_type: string, fn: () => void) => listeners.delete(fn),
@@ -25,16 +26,35 @@ function installMatchMedia(initialMatches: boolean) {
   };
   Object.defineProperty(window, 'matchMedia', {
     configurable: true,
-    value: () => mql,
+    value: (query: string) => {
+      queries.push(query);
+      return mql;
+    },
   });
   return {
     listeners,
+    queries,
     setMatches(v: boolean) {
       matches = v;
       listeners.forEach((fn) => fn());
     },
   };
 }
+
+describe('MOBILE_QUERY', () => {
+  it('is the exact negation of Tailwind md: (min-width: 48rem), in rem', () => {
+    // A px `max-width: 767px` diverged from the md: variants when the browser's
+    // default font size isn't 16 px, plus a sub-pixel band (A2611-R15).
+    expect(MOBILE_QUERY).toBe('not all and (min-width: 48rem)');
+  });
+
+  it('is the query the hook subscribes to', () => {
+    const mm = installMatchMedia(false);
+    renderHook(() => useIsMobile());
+    expect(mm.queries.length).toBeGreaterThan(0);
+    expect(new Set(mm.queries)).toEqual(new Set([MOBILE_QUERY]));
+  });
+});
 
 describe('useIsMobile', () => {
   it('is false on a desktop viewport', () => {

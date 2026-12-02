@@ -162,9 +162,38 @@ _FLAGS_EXPR_AF  = f"(COALESCE(adb.flags, 0) | COALESCE(axo.flags, 0) | {_ANON_SQ
 # registration/type/type_desc must use these or it'll disagree with the
 # flight list. `_ENRICH_JOIN` provides the two LEFT JOINs these depend on;
 # alias `f` must be in scope.
+# A2611-R15: type_desc is PAIRED with the shown type — a description is taken
+# from aircraft_db / adsbx_overrides only when that row's type_code IS the
+# chosen type (a flight typed B738 on an airframe whose aircraft_db row says
+# A320 must not show "Airbus A320"). `IS`, not `=`: with no type anywhere
+# (chosen type NULL) an aircraft_db row that has a description but no code
+# keeps it. Cheap per-row form (no subquery; runs per row in lists/stats/CSV),
+# so where nothing pairs these surfaces show '' whereas the aircraft page
+# (aircraft._IDENTITY_SQL) falls back to any aircraft_db description of the
+# code — deliberate. type_desc is neither sortable nor filterable, so pairing
+# only the SELECT is consistent. `_ENRICH_DESC_ADB` / `_ENRICH_DESC_AXO` are
+# exposed for aggregations that need to prefer aircraft_db (stats top types).
+def _enrich_type(a: str = "f") -> str:
+    return f"COALESCE({a}.aircraft_type, adb.type_code, axo.type_code)"
+
+
+def _enrich_desc_adb(a: str = "f") -> str:
+    return f"CASE WHEN adb.type_code IS {_enrich_type(a)} THEN adb.type_desc END"
+
+
+def _enrich_desc_axo(a: str = "f") -> str:
+    return f"CASE WHEN axo.type_code IS {_enrich_type(a)} THEN axo.type_desc END"
+
+
+def _enrich_desc(a: str = "f") -> str:
+    return f"COALESCE({_enrich_desc_adb(a)}, {_enrich_desc_axo(a)}, '')"
+
+
 _ENRICH_REG  = "COALESCE(f.registration,  adb.registration, axo.registration)"
-_ENRICH_TYPE = "COALESCE(f.aircraft_type, adb.type_code,    axo.type_code)"
-_ENRICH_DESC = "COALESCE(adb.type_desc,   axo.type_desc,    '')"
+_ENRICH_TYPE = _enrich_type()
+_ENRICH_DESC_ADB = _enrich_desc_adb()
+_ENRICH_DESC_AXO = _enrich_desc_axo()
+_ENRICH_DESC = _enrich_desc()
 _ENRICH_JOIN = """
     LEFT JOIN aircraft_db     adb ON adb.icao_hex = f.icao_hex
     LEFT JOIN adsbx_overrides axo ON axo.icao_hex = f.icao_hex

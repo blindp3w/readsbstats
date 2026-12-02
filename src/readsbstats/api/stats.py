@@ -164,11 +164,17 @@ def _stats_top_aircraft_types(conn, ctx: _StatsCtx) -> list[dict]:
     # PY-2 (Audit 2026-05-31): include adsbx_overrides so types known only via
     # adsbx still appear and match /api/flights. flight-row → aircraft_db →
     # adsbx_overrides priority mirrors _ENRICH_TYPE used everywhere else.
+    # A2611-R15: GROUP BY type, so type_desc must be an aggregate over the
+    # PAIRED per-row descriptions (a bare column would take an arbitrary row,
+    # possibly a mismatched airframe).  aircraft_db is preferred over
+    # adsbx_overrides group-wide (their casings differ: plain MAX over the
+    # COALESCEd desc would flip to the override's casing); '' if none pairs.
     rows = conn.execute(
         f"""
         SELECT
             {_deps._ENRICH_TYPE}  AS type,
-            {_deps._ENRICH_DESC}   AS type_desc,
+            COALESCE(MAX({_deps._ENRICH_DESC_ADB}),
+                     MAX({_deps._ENRICH_DESC_AXO}), '')  AS type_desc,
             COUNT(*)              AS flights,
             COUNT(DISTINCT f.icao_hex) AS unique_aircraft
         FROM flights f
@@ -305,7 +311,7 @@ def _stats_new_aircraft(conn, ctx: _StatsCtx) -> dict:
         SELECT sub.icao_hex,
                COALESCE(f2.registration, adb.registration, axo.registration) AS registration,
                COALESCE(f2.aircraft_type, adb.type_code, axo.type_code)     AS aircraft_type,
-               COALESCE(adb.type_desc, axo.type_desc, '')                   AS type_desc,
+               {_deps._enrich_desc("f2")}                                   AS type_desc,
                {_deps._FLAGS_EXPR_SUB}                                      AS flags,
                sub.first_seen_ever
         FROM (
@@ -341,9 +347,9 @@ def _stats_frequent_aircraft(conn, ctx: _StatsCtx) -> list[dict]:
     rows = conn.execute(
         f"""
         SELECT f.icao_hex,
-               COALESCE(f.registration, adb.registration, axo.registration)  AS registration,
-               COALESCE(f.aircraft_type, adb.type_code, axo.type_code)       AS aircraft_type,
-               COALESCE(adb.type_desc, axo.type_desc, '')                    AS type_desc,
+               {_deps._ENRICH_REG}                                           AS registration,
+               {_deps._ENRICH_TYPE}                                          AS aircraft_type,
+               {_deps._ENRICH_DESC}                                          AS type_desc,
                {_deps._FLAGS_EXPR_F}                                        AS flags,
                COUNT(*)                                    AS flights,
                MAX(f.last_seen)                            AS last_seen
