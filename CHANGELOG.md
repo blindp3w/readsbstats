@@ -5,6 +5,36 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 2.35.13 — 2026-12-02
+
+The last open items from the review of the 2026-11-28 audit fixes. No schema
+or config changes; deploy as usual.
+
+### Fixed
+
+- **Collector: a system clock stepped backwards no longer freezes open
+  flights.** When the clock was corrected backwards (for example by NTP after
+  running ahead), flights that were open at the time stopped recording and
+  never closed until the clock caught up, and a restart in that window
+  restored them the same way. A flight stamped more than 5 minutes ahead of
+  the clock is now closed at the next poll and the aircraft continues in a
+  new flight; one warning is logged. The closed flight keeps its last-seen
+  time as recorded.
+- **Type photos no longer hit upstream on every view while a source fails.**
+  When looking up a representative photo of an aircraft type failed with an
+  error (a source or Wikipedia unreachable or answering with an error), every
+  later view of an aircraft of that type repeated the whole lookup. It is now
+  retried at most once every 5 minutes per type.
+- **Telegram: an alert whose photo could not be sent** falls back to a text
+  message without the "Photo: …, not this specific aircraft" note and is no
+  longer cut at the 1024-character photo-caption limit.
+- **Aircraft page and flight photo: the type description matches the type
+  code.** When the latest flight reported a different type than the aircraft
+  database, the page could show for example "B738" with "Airbus A320". The
+  description now belongs to the type shown, or is left out.
+- **Map: the command bar's mobile layout switches exactly at the `sm`
+  breakpoint** (no sub-pixel width where neither layout applied).
+
 ## 2.35.12 — 2026-12-02
 
 Fixes from an independent review of the 2026-11-28 audit fixes. No schema or
