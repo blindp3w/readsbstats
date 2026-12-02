@@ -9,6 +9,7 @@
 // from/to params are cleared from the URL so the page stays bookmarkable.
 
 import { useSearchParams } from 'react-router-dom';
+import { parseEpochWindow } from '@/lib/epochWindow';
 
 export type RangeValue = 'all' | '24h' | '7d' | '30d' | '90d' | 'custom';
 
@@ -34,18 +35,16 @@ export function useRange(defaultValue: RangeValue = '24h'): {
   const toRaw = params.get('to');
   const rangeRaw = params.get('range') as RangeValue | null;
 
-  // A custom window is only honoured when BOTH params are present, finite, AND
-  // ordered (from < to). An inverted or zero-length window from a shared/edited
-  // URL falls back to the default preset — mirrors CustomRangeForm.apply's
-  // `a >= b` guard (BUG-14). Without this, `?from=…&to=…` with from >= to maps
-  // to a zero/negative-length window and silently returns nothing.
-  // Treat an empty/blank param as absent: Number('') === 0 (finite), which would
-  // otherwise sail through the isFinite + from<to guard and resolve to a hidden
-  // 1970-epoch window (same "from 1970" class History.tsx guards). (code-review)
-  const customFrom = fromRaw && fromRaw.trim() !== '' ? Number(fromRaw) : NaN;
-  const customTo = toRaw && toRaw.trim() !== '' ? Number(toRaw) : NaN;
-  const hasCustom =
-    Number.isFinite(customFrom) && Number.isFinite(customTo) && customFrom < customTo;
+  // A custom window is only honoured when BOTH params are present, valid epoch
+  // seconds AND ordered (from < to) — see lib/epochWindow.ts. An inverted or
+  // zero-length window from a shared/edited URL falls back to the default
+  // preset — mirrors CustomRangeForm.apply's `a >= b` guard (BUG-14). Without
+  // this, `?from=…&to=…` with from >= to maps to a zero/negative-length window
+  // and silently returns nothing. The helper also treats blank params as absent
+  // (Number('') === 0 would resolve to a hidden 1970-epoch window) and rejects
+  // fractional / exponent / hex values the backend (`from: int`) 422s on.
+  const customWindow = parseEpochWindow(fromRaw, toRaw);
+  const hasCustom = customWindow !== null;
 
   let value: RangeValue;
   if (hasCustom) value = 'custom';
@@ -54,9 +53,9 @@ export function useRange(defaultValue: RangeValue = '24h'): {
 
   let from: number | undefined;
   let to: number | undefined;
-  if (hasCustom) {
-    from = customFrom;
-    to = customTo;
+  if (customWindow) {
+    from = customWindow.from;
+    to = customWindow.to;
   } else {
     const w = presetWindow(value);
     from = w.from;

@@ -11,9 +11,13 @@ script recomputes each affected UTC day from ``positions`` via
 
 What is rebuilt (all safety bounds are derived from the DB, never from env
 config — a hand run does not load /etc/readsbstats/readsbstats.env):
-  * only days AFTER the backfill watermark (``meta.rollups_backfill_done_through``;
-    days up to it were built from positions and are clean) and AFTER the first
-    day that has positions (that day may be partial after a retention purge);
+  * only days AFTER the backfill watermark (``meta.rollups_backfill_done_through``)
+    and AFTER the first day that has positions (that day may be partial after a
+    retention purge). Days up to the watermark are skipped by default because
+    the backfill built them from positions, so they are clean. Position
+    deletions made later (``purge_ghosts.py --apply``, other repairs) leave
+    them stale: ``--include-backfilled`` drops the watermark bound so those
+    days are compared and rebuilt too (the first-positions-day bound stays);
   * only days up to ``today_utc - 2`` (the live accumulator owns today and
     yesterday; holds are released just after midnight);
   * only days that still have positions (a day whose raw positions were purged
@@ -37,7 +41,7 @@ rebuilds one day per transaction (safe alongside the running collector).
 Pi hand run (one-shot scripts are run by the user, as the service user):
     sudo -u readsbstats env RSBS_DATA_DIR=<data dir> \\
         /opt/readsbstats/venv/bin/python /opt/readsbstats/scripts/rebuild_rollups.py \\
-        --lat <lat> --lon <lon> [--since YYYY-MM-DD] [--until YYYY-MM-DD] [--apply]
+        --lat <lat> --lon <lon> [--since YYYY-MM-DD] [--until YYYY-MM-DD] [--include-backfilled] [--apply]
 
 The web map caches (heatmap:all / coverage:all) keep serving old results for up
 to 6 h after --apply: restart readsbstats-web or wait.
@@ -224,6 +228,9 @@ def main(argv: list[str] | None = None) -> int:
                         help="First UTC day to consider (clamped to the safe range)")
     parser.add_argument("--until", metavar="YYYY-MM-DD",
                         help="Last UTC day to consider (clamped to the safe range)")
+    parser.add_argument("--include-backfilled", action="store_true",
+                        help="Also consider days up to the backfill watermark "
+                             "(use after purge_ghosts.py --apply or other position deletions)")
     parser.add_argument("--apply", action="store_true",
                         help="Rebuild differing days (default: dry run)")
     args = parser.parse_args(argv)
@@ -253,10 +260,11 @@ def _run(conn, args, rlat, rlon, since, until) -> int:
     first_pos_day = first_ts // 86400
     wm_row = conn.execute("SELECT value FROM meta WHERE key = ?", (_WM_KEY,)).fetchone()
     lower = first_pos_day + 1
-    if wm_row:
+    if wm_row and not args.include_backfilled:
         lower = max(lower, int(wm_row[0]) + 1)
     upper = int(time.time()) // 86400 - 2
-    print(f"Safe range: {_fmt_day(lower)} .. {_fmt_day(upper)} (UTC)")
+    print(f"Safe range: {_fmt_day(lower)} .. {_fmt_day(upper)} (UTC)"
+          + (" (backfilled days included)" if args.include_backfilled else ""))
 
     lo, hi = lower, upper
     if since is not None:

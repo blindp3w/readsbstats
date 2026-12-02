@@ -312,6 +312,21 @@ describe('History exact epoch window from/to (A2611-47)', () => {
     expect(params.has('to')).toBe(false);
   });
 
+  // A2611-R05: Number.isInteger(1e30) is true, but String(1e30) is "1e+30" which
+  // the backend (`from: int`) rejects with 422 — and fmtTs(1e30) is "Invalid Date".
+  it.each([
+    ['fractional', '/history?from=1.5&to=3'],
+    ['exponent', '/history?from=1e30&to=1e31'],
+    ['hex', '/history?from=0x10&to=0x20'],
+  ])('ignores a %s from/to (no API params, no Invalid Date)', async (_name, route) => {
+    const { queryByTestId, container } = renderHistory(route);
+    const params = await lastParams();
+    expect(params.has('from')).toBe(false);
+    expect(params.has('to')).toBe(false);
+    expect(queryByTestId('history-chip-date')).toBeNull();
+    expect(container.textContent).not.toContain('Invalid Date');
+  });
+
   it('shows a Date chip for a valid window and none for an invalid one', () => {
     const { getByTestId, unmount } = renderHistory(WIN);
     expect(getByTestId('history-chip-date')).toBeTruthy();
@@ -357,6 +372,26 @@ describe('History exact epoch window from/to (A2611-47)', () => {
       expect(p).not.toMatch(/(^|&)from=/);
       expect(p).not.toMatch(/(^|&)to=/);
     });
+  });
+
+  // A2611-R07: the Advanced DatePickers must reset pagination like every other
+  // filter, and REPLACE (not push) the history entry.
+  it.each([
+    ['From', 'history-filter-date-from', 'date_from'],
+    ['To', 'history-filter-date-to', 'date_to'],
+  ])('picking the %s date drops offset and keeps REPLACE navigation', async (_n, testId, param) => {
+    const { getByTestId } = renderHistory('/history?offset=50');
+    await openAdvanced(getByTestId);
+    expect(getByTestId('probe-params').textContent).toContain('offset=50');
+    fireEvent.click(getByTestId(testId));
+    pickDay20();
+    await waitFor(() => {
+      expect(getByTestId('probe-params').textContent).toMatch(
+        new RegExp(`${param}=\\d{4}-\\d{2}-20`),
+      );
+    });
+    expect(getByTestId('probe-params').textContent).not.toContain('offset');
+    expect(getByTestId('probe-nav').textContent).toBe('REPLACE');
   });
 
   it('adding a date through the + filter picker clears stale from/to', async () => {

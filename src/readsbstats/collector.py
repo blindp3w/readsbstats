@@ -780,6 +780,14 @@ _BARO_RATE_MAX_FPM = 50_000
 # `pos_ts < last_pos_ts` skip would then drop every real fix until then.
 _SEEN_POS_NEG_TOLERANCE_SEC = 1.0
 _FEED_NOW_MAX = 2 ** 32       # a feed `now` at/above this is corrupt
+# A feed `now` further ahead of the wall clock than this (a corrupt or foreign
+# file — readsb writes `now` from this host's clock) is distrusted too: it would
+# stamp positions in the future, and the strict `pos_ts < last_pos_ts` skip
+# would then drop every real fix until the wall clock caught up. Small skew
+# stays honoured; a past `now` is always accepted. Not covered: a wall-clock
+# step backwards leaves already-stored future `last_pos_ts` in `_active`.
+_FEED_NOW_FUTURE_TOL_SEC = 120
+_FEED_NOW_LOG_INTERVAL_SEC = 600
 
 # ── Per-aircraft isolation (A2611-01) ───────────────────────────────────────
 # Each aircraft is ingested inside a SAVEPOINT; an unexpected error rolls back
@@ -795,6 +803,8 @@ _SKIP_SUMMARY_INTERVAL_SEC = 60
 # key (icao / raw hex) → monotonic time of the last logged traceback
 _ingest_err_logged: dict[str, float] = {}
 _skip_summary_logged_at: float | None = None
+# monotonic time of the last logged bad-feed-`now` warning (shared limiter)
+_feed_now_logged_at: float | None = None
 
 
 class _Sample(NamedTuple):
@@ -854,6 +864,20 @@ def _log_skip_summary(skipped: int, total: int) -> None:
         return
     _skip_summary_logged_at = now
     log.warning("Poll: %d of %d aircraft skipped after errors", skipped, total)
+
+
+def _log_bad_feed_now(what: str, value: float) -> None:
+    """Rate-limited (one per `_FEED_NOW_LOG_INTERVAL_SEC`) warning for a feed
+    `now` that is replaced by the wall clock — it recurs every poll while the
+    condition lasts."""
+    global _feed_now_logged_at
+    now = time.monotonic()
+    if (_feed_now_logged_at is not None
+            and now - _feed_now_logged_at < _FEED_NOW_LOG_INTERVAL_SEC):
+        return
+    _feed_now_logged_at = now
+    log.warning("aircraft.json 'now' is %s (%r) — using the wall clock",
+                what, value)
 
 
 def _entry_key(ac) -> str:
@@ -1350,10 +1374,13 @@ def _poll(conn: sqlite3.Connection) -> None:
         return
 
     ref_time = _coerce_float(data.get("now"))
-    if ref_time is not None and not (0 < ref_time < _FEED_NOW_MAX):
-        log.warning("aircraft.json 'now' is implausible (%r) — using the wall clock",
-                    ref_time)
-        ref_time = None
+    if ref_time is not None:
+        if not (0 < ref_time < _FEED_NOW_MAX):
+            _log_bad_feed_now("implausible", ref_time)
+            ref_time = None
+        elif ref_time > time.time() + _FEED_NOW_FUTURE_TOL_SEC:
+            _log_bad_feed_now("ahead of the wall clock", ref_time)
+            ref_time = None
     if ref_time is None:
         ref_time = time.time()
     aircraft_list = data.get("aircraft", [])

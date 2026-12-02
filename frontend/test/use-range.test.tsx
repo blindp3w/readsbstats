@@ -87,4 +87,16 @@ describe('useRange', () => {
     expect(result.current.state.value).toBe('7d');
     expect(result.current.state.to! - result.current.state.from!).toBe(7 * 86400);
   });
+
+  // A2611-R05: fractional / exponent / hex / out-of-Date-range bounds are not
+  // epoch seconds the backend (`from: int`) accepts -> default preset.
+  it.each([
+    ['fractional', '/?from=1.5&to=3'],
+    ['exponent', '/?from=1e30&to=1e31'],
+    ['hex', '/?from=0x10&to=0x20'],
+  ])('falls back to the default preset for a %s window', (_n, url) => {
+    const { result } = renderHook(() => useRange('7d'), { wrapper: wrap(url) });
+    expect(result.current.state.value).toBe('7d');
+    expect(result.current.state.to! - result.current.state.from!).toBe(7 * 86400);
+  });
 });

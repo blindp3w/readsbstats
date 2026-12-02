@@ -768,7 +768,7 @@ def _send_status(conn: sqlite3.Connection) -> None:
         JOIN flights f ON f.id = af.flight_id
         LEFT JOIN aircraft_db     adb ON adb.icao_hex = f.icao_hex
         LEFT JOIN adsbx_overrides axo ON axo.icao_hex = f.icao_hex
-        ORDER BY af.last_seen DESC
+        ORDER BY f.last_seen DESC, f.id DESC
         """
     ).fetchall()
 

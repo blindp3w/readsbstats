@@ -5,6 +5,47 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 2.35.12 — 2026-12-02
+
+Fixes from an independent review of the 2026-11-28 audit fixes. No schema or
+config changes; deploy as usual.
+
+### Fixed
+
+- **Photos no longer hit upstream on every view after a miss or an outage.**
+  When a cached aircraft photo had expired and the sources no longer had it
+  (or every source failed), the old photo was shown but every page view
+  queried Planespotters, airport-data and hexdb again. The web server now
+  retries such an aircraft at most once an hour (once every 5 minutes after
+  an outage).
+- **Stats: today's bar no longer disappears after the spring clock change.**
+  For about a month after the switch to summer time, the daily chart dropped
+  today's bar between midnight and 1 AM. The chart now always keeps the
+  newest 31 days.
+- **Collector: a feed timestamp far ahead of the clock is ignored.** An
+  `aircraft.json` whose `now` was more than 2 minutes ahead of the system
+  clock stamped positions in the future and stopped the aircraft's flight
+  from recording until the clock caught up. Such a timestamp is now replaced
+  by the system clock, and the warning is logged at most every 10 minutes.
+- **History and Stats ignore malformed `from`/`to` links.** A hand-edited
+  URL such as `?from=1.5&to=3` or `?from=1e30&to=1e31` showed an error table
+  and an "Invalid Date" chip. Only plain whole-second timestamps are used now.
+- **Telegram `/status` lists the most recently seen aircraft first** (it
+  sorted by when each flight started).
+- **`rebuild_rollups.py --include-backfilled`** also repairs the days built by
+  the initial rollup backfill. Use it after `purge_ghosts.py --apply`; without
+  the flag those days were never checked, so purged ghosts stayed in the
+  coverage and heatmap history. See
+  [docs/integrations.md](docs/integrations.md#rebuilding-the-rollups).
+
+### Tests
+
+- New tests pin the metrics collector's reconnect backoff, the exact ICAO
+  allocation blocks (plus a digest of the table), the collector's savepoint
+  guard and the History date pickers' page reset. Each was checked against a
+  deliberately broken copy of the code. One test that used a fixed 2027
+  timestamp would have started failing in January.
+
 ## 2.35.11 — 2026-11-30
 
 The 30d and all-time map heatmaps were drawn about 9× fainter than 7d. No

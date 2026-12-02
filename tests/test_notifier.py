@@ -997,6 +997,26 @@ class TestSendStatus:
         notifier._send_status(db_conn)
         assert "Airbus A320" in sent[0]
 
+    def test_orders_by_most_recently_seen_flight(self, db_conn, monkeypatch):
+        # A2611-R06: active_flights.last_seen is the (never updated) OPEN time,
+        # so ordering by it lists the longest-open flight first. Recency is
+        # flights.last_seen. The two columns are inverted between the flights.
+        sent = []
+        monkeypatch.setattr(notifier, "_send", lambda txt: sent.append(txt))
+        now = int(time.time())
+        old = insert_flight(db_conn, icao="a00001", registration="SP-OLD",
+                            first_seen=now - 300, last_seen=now - 200)
+        new = insert_flight(db_conn, icao="a00002", registration="SP-NEW",
+                            first_seen=now - 3600, last_seen=now - 5)
+        for fid, icao, opened in ((old, "a00001", now - 300), (new, "a00002", now - 3600)):
+            db_conn.execute(
+                "INSERT INTO active_flights (icao_hex, flight_id, last_seen) VALUES (?, ?, ?)",
+                (icao, fid, opened),
+            )
+        db_conn.commit()
+        notifier._send_status(db_conn)
+        assert sent[0].index("SP-NEW") < sent[0].index("SP-OLD")
+
     def test_truncates_at_ten(self, db_conn, monkeypatch):
         sent = []
         monkeypatch.setattr(notifier, "_send", lambda txt: sent.append(txt))

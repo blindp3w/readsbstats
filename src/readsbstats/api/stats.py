@@ -253,20 +253,23 @@ def _stats_daily_unique(conn, ctx: _StatsCtx) -> list[dict]:
     if not ctx.filtered:
         rows = conn.execute(
             """
-            SELECT date(first_seen, 'unixepoch', 'localtime') AS day,
-                   COUNT(DISTINCT icao_hex) AS unique_aircraft,
-                   COUNT(*) AS flights,
-                   SUM(total_positions) AS positions
-            FROM flights
-            WHERE first_seen > ?
-            GROUP BY day
-            ORDER BY day ASC
-            LIMIT 31
+            SELECT * FROM (
+                SELECT date(first_seen, 'unixepoch', 'localtime') AS day,
+                       COUNT(DISTINCT icao_hex) AS unique_aircraft,
+                       COUNT(*) AS flights,
+                       SUM(total_positions) AS positions
+                FROM flights
+                WHERE first_seen > ?
+                GROUP BY day
+                ORDER BY day DESC
+                LIMIT 31
+            ) ORDER BY day ASC
             """,
-            # LIMIT 31 not 30: cutoff_30d is `now - 30*86400` (an instant, not a
-            # day boundary), so the WHERE typically straddles 31 distinct local
-            # date strings (partial start day + 30 full days ending today). With
-            # ASC ordering, LIMIT 30 would truncate today's bar.
+            # Keep the NEWEST 31 local dates, then re-sort ascending. cutoff_30d
+            # is `now - 30*86400` (an instant, not a day boundary), so the WHERE
+            # straddles 31 local dates (partial start day + 30 full days). Across
+            # spring-forward the window is 721 wall-clock hours and can span 32
+            # dates; ASC + LIMIT would then drop today's bar.
             (ctx.cutoff_30d,),
         ).fetchall()
     else:

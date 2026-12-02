@@ -172,7 +172,7 @@ readsbstats/
 │   ├── cache.py                # Response cache + map-cache prewarmer thread
 │   ├── api/                    # Per-domain APIRouter modules
 │   │   ├── _deps.py            # DB connection seam, shared SQL/allowlists, _csrf_check
-│   │   ├── _photos.py          # Photo-fetch ladder + per-type async locks
+│   │   ├── _photos.py          # Photo-fetch ladder, per-type async locks, upstream retry gate
 │   │   ├── flights.py          # /api/flights*, /api/flights/{id}/*
 │   │   ├── aircraft.py         # /api/aircraft/*, /api/airlines/*, /api/types/*
 │   │   ├── stats.py            # /api/stats, /api/stats/records, /api/stats/polar
@@ -234,8 +234,8 @@ readsbstats/
 │   ├── rebuild_rollups.py      # One-shot: rebuild daily rollups from positions (dry run by default)
 │   ├── purge_bad_gs.py         # One-shot: null implausible gs values
 │   └── purge_mlat_gs_spikes.py # One-shot: null MLAT gs spikes
-├── frontend/                   # React 19 + Vite 8 SPA (823 Vitest tests)
-├── tests/                      # pytest (3908 tests) + Playwright UI (84 tests)
+├── frontend/                   # React 19 + Vite 8 SPA (855 Vitest tests)
+├── tests/                      # pytest (3941 tests) + Playwright UI (84 tests)
 ├── static/airspace/            # Bundled airspace GeoJSON
 ├── systemd/                    # Service + timer unit files
 └── docs/                       # Public documentation
