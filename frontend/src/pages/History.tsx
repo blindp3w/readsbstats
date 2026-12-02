@@ -22,6 +22,7 @@ import { Popover, PopoverTrigger, PopoverContent } from '@/components/ui/Popover
 import { FlightsTable, type Flight, type SortKey, type SortDir } from '@/components/FlightsTable';
 import { Pagination } from '@/components/Pagination';
 import { useFormat } from '@/hooks/useFormat';
+import { parseEpochWindow } from '@/lib/epochWindow';
 
 interface FlightsResponse {
   total: number;
@@ -133,13 +134,15 @@ export default function HistoryPage() {
   const [dateTo] = useSearchParam('date_to', '');
   // Exact epoch window (`from`/`to`, seconds) — set by the Stats flag pills so
   // History counts the same half-open [from, to) window Stats counted. Takes
-  // priority over date_from/date_to. Same guard as useRange: both present,
-  // non-blank, finite, from < to; anything else is ignored.
+  // priority over date_from/date_to. Guard shared with useRange
+  // (lib/epochWindow.ts): both bounds plain decimal integers in the Date range,
+  // from < to; anything else is ignored.
   const [winFromRaw] = useSearchParam('from', '');
   const [winToRaw] = useSearchParam('to', '');
-  const winFrom = winFromRaw.trim() !== '' ? Number(winFromRaw) : NaN;
-  const winTo = winToRaw.trim() !== '' ? Number(winToRaw) : NaN;
-  const hasWindow = Number.isFinite(winFrom) && Number.isFinite(winTo) && winFrom < winTo;
+  const epochWindow = parseEpochWindow(winFromRaw, winToRaw);
+  const hasWindow = epochWindow !== null;
+  const winFrom = epochWindow?.from ?? NaN;
+  const winTo = epochWindow?.to ?? NaN;
   const { fmtTs } = useFormat();
   const [icao] = useSearchParam('icao', '');
   const [callsign] = useSearchParam('callsign', '');
