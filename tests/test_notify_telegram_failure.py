@@ -35,6 +35,9 @@ for a in "$@"; do
   if [[ "$prev" == "--config" ]]; then cp "$a" "$STUB_DIR/config"; fi
   prev="$a"
 done
+if [[ "${CURL_RC:-0}" != 0 ]]; then
+  echo '{"ok":false,"error_code":400,"description":"Bad Request: can'"'"'t parse entities"}'
+fi
 exit "${CURL_RC:-0}"
 """
 
@@ -114,6 +117,8 @@ def test_curl_failure_is_logged_but_exits_zero(tmp_path):
     r, argv, _ = _run(tmp_path, curl_rc=22)
     assert r.returncode == 0
     assert b"telegram" in r.stderr.lower()
+    assert b"can't parse entities" in r.stderr      # Telegram's reason, not just "failed"
+    assert TOKEN.encode() not in r.stderr
 
 
 def test_missing_token_exits_before_curl(tmp_path):

@@ -45,11 +45,13 @@ trap 'rm -f "$CFG"' EXIT
 printf 'url = "https://api.telegram.org/bot%s/sendMessage"\n' "$RSBS_TELEGRAM_TOKEN" > "$CFG"
 
 # Bounded (the unit's TimeoutStartSec=30). A failed send is logged to the
-# journal; the script still exits 0 so this unit does not turn failed too.
-if ! curl -sS -m 20 --connect-timeout 10 --fail-with-body -o /dev/null -X POST --config "$CFG" \
+# journal with Telegram's reason (its error body, or curl's message; neither
+# contains the token); the script still exits 0 so this unit does not turn
+# failed too.
+if ! RESP=$(curl -sS -m 20 --connect-timeout 10 --fail-with-body -X POST --config "$CFG" \
     -d "chat_id=${RSBS_TELEGRAM_CHAT_ID}" \
     --data-urlencode "text=${TEXT}" \
-    -d "parse_mode=HTML"; then
-  echo "notify-telegram-failure: Telegram sendMessage failed for ${UNIT}" >&2
+    -d "parse_mode=HTML" 2>&1); then
+  echo "notify-telegram-failure: Telegram sendMessage failed for ${UNIT}: ${RESP:0:500}" >&2
 fi
 exit 0

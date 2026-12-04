@@ -325,7 +325,8 @@ case "$*" in
   "show -p InvocationID --value readsbstats-updater")
     echo "inv-$(cat "$STUB_DIR/ts")" ;;
   "start readsbstats-updater.service")
-    [[ -f "$STUB_DIR/skip" ]] || echo $(( $(cat "$STUB_DIR/ts") + 1 )) > "$STUB_DIR/ts"
+    if [[ -f "$STUB_DIR/skip_resets" ]]; then echo 0 > "$STUB_DIR/ts"
+    elif [[ ! -f "$STUB_DIR/skip" ]]; then echo $(( $(cat "$STUB_DIR/ts") + 1 )) > "$STUB_DIR/ts"; fi
     exit "$(cat "$STUB_DIR/start_rc" 2>/dev/null || echo 0)" ;;
 esac
 exit 0
@@ -338,7 +339,7 @@ echo "UPDATER LOG LINE"
 
 
 def _run_db_update(tmp_path, *, states=("active",), start_rc=0, skip=False,
-                   settle_tries=5) -> "tuple[subprocess.CompletedProcess, list[str]]":
+                   skip_resets=False, settle_tries=5) -> "tuple[subprocess.CompletedProcess, list[str]]":
     import os
     import subprocess
 
@@ -354,6 +355,8 @@ def _run_db_update(tmp_path, *, states=("active",), start_rc=0, skip=False,
     (stub / "start_rc").write_text(f"{start_rc}\n")
     if skip:
         (stub / "skip").write_text("")
+    if skip_resets:
+        (stub / "skip_resets").write_text("")
     script = (
         "set -euo pipefail\n"
         "trap 'echo TRAPPED >&2' ERR\n"
@@ -423,3 +426,12 @@ def test_update_runs_the_db_step_through_the_updater_unit():
     assert "-m readsbstats.db_updater" not in UPDATE_SH
     assert UPDATE_SH.index("systemctl daemon-reload") < UPDATE_SH.index("run_db_update || exit 1")
     assert UPDATE_SH.index('render_units "$DATA_DIR"') < UPDATE_SH.index("run_db_update || exit 1")
+
+
+def test_run_db_update_reports_a_skip_that_resets_the_start_time(tmp_path):
+    """Whether systemd keeps or clears the main-process start time when a new
+    start job is skipped, a skip must not be reported as a refresh."""
+    r, calls = _run_db_update(tmp_path, skip_resets=True)
+    assert r.returncode != 0
+    assert "skipped" in r.stderr
+    assert calls[-1] == "systemctl start readsbstats-collector.service"

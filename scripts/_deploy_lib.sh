@@ -311,6 +311,7 @@ _update_usage() {
 }
 
 parse_update_args() {
+  # shellcheck disable=SC2034  # read by update.sh
   MODE="code"
   if (( $# > 1 )); then
     _update_usage >&2
@@ -348,8 +349,10 @@ run_db_update() {
   after="$(systemctl show -p ExecMainStartTimestampMonotonic --value readsbstats-updater)"
   inv="$(systemctl show -p InvocationID --value readsbstats-updater)"
   journalctl -u readsbstats-updater -o cat --no-pager "_SYSTEMD_INVOCATION_ID=$inv" || true
-  if (( rc == 0 )) && [[ "$after" == "$before" ]]; then
+  if (( rc == 0 )) && [[ "$after" == "$before" || -z "$after" || "$after" == "0" ]]; then
     # ExecCondition exit 1 means "skip", which systemctl reports as success.
+    # ExecStart never ran: the main-process start time is unchanged (or unset,
+    # if systemd clears it for the new start job).
     echo "ERROR: the updater run was skipped (collector still starting) — rerun: update.sh --db-only" >&2
     rc=1
   elif (( rc != 0 )); then
