@@ -13,6 +13,9 @@ Group=readsbstats
 # Rendered by install.sh/update.sh. Keeps the app's default DB paths aligned
 # with the ReadWritePaths= sandbox below.
 Environment=RSBS_DATA_DIR=@DATA_DIR@
+# Settings file, as in the collector/web units (after RSBS_DATA_DIR, so it
+# wins). An RSBS_DB_PATH outside the data dir fails here: ReadWritePaths below.
+EnvironmentFile=-/etc/readsbstats/readsbstats.env
 ExecStart=/opt/readsbstats/venv/bin/python /opt/readsbstats/scripts/check_db.py --mode quick
 WorkingDirectory=/opt/readsbstats
 # Security hardening

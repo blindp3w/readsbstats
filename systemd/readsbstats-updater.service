@@ -14,6 +14,9 @@ Group=readsbstats
 # Rendered by install.sh/update.sh. Keeps the app's default DB paths aligned
 # with the ReadWritePaths= sandbox below.
 Environment=RSBS_DATA_DIR=@DATA_DIR@
+# Settings file, as in the collector/web units (after RSBS_DATA_DIR, so it
+# wins). An RSBS_DB_PATH outside the data dir fails here: ReadWritePaths below.
+EnvironmentFile=-/etc/readsbstats/readsbstats.env
 # v2.12.2: stop the collector before the updater body runs and restart it
 # after, so the weekly timer path can't collide with concurrent writers on
 # the v2.11.7+ single-transaction aircraft_db swap. `+` runs as root,
