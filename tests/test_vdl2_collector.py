@@ -298,6 +298,70 @@ def test_sd_notify_sends_and_translates_abstract_addr(monkeypatch):
     assert closed == [True]
 
 
+def test_sd_notify_missing_socket_does_not_raise_and_warns_once(monkeypatch, caplog):
+    """A2612-06: an OSError used to escape _sd_notify and kill the watchdog
+    thread (or main() at READY=1)."""
+    monkeypatch.setattr(vdl2_collector, "_notify_failing", False, raising=False)
+    monkeypatch.setenv("NOTIFY_SOCKET", "/nonexistent-rsbs-test/notify.sock")
+    with caplog.at_level("WARNING", logger="vdl2"):
+        vdl2_collector._sd_notify("WATCHDOG=1")
+        vdl2_collector._sd_notify("WATCHDOG=1")
+    assert len([r for r in caplog.records if "sd_notify" in r.getMessage()]) == 1
+
+
+def test_watchdog_keeps_beating_after_a_failed_send(monkeypatch, caplog):
+    monkeypatch.setattr(vdl2_collector, "_notify_failing", False, raising=False)
+    attempts: list[bytes] = []
+
+    class FlakySock:
+        def __init__(self, *a):
+            pass
+
+        def sendto(self, data, addr):
+            attempts.append(data)
+            if len(attempts) == 1:
+                raise ConnectionRefusedError("manager reloading")
+            if len(attempts) >= 3:
+                vdl2_collector._stop.set()
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(vdl2_collector.socket, "socket", FlakySock)
+    monkeypatch.setenv("NOTIFY_SOCKET", "@/test/notify")
+    monkeypatch.setattr(vdl2_collector, "_WATCHDOG_INTERVAL_SEC", 0.01)
+    safety = threading.Timer(2.0, vdl2_collector._stop.set)   # never hang the suite
+    safety.start()
+    try:
+        with caplog.at_level("INFO", logger="vdl2"):
+            vdl2_collector._watchdog_loop()   # must return normally, not raise
+    finally:
+        safety.cancel()
+    assert attempts == [b"WATCHDOG=1"] * 3
+    assert any("sd_notify" in r.getMessage() and "recovered" in r.getMessage()
+               for r in caplog.records)
+
+
+def test_watchdog_loop_sends_watchdog(monkeypatch):
+    """A2612-44: the unit is Type=notify with WatchdogSec=60 — no heartbeat
+    means systemd kills the ingest."""
+    sent: list[str] = []
+
+    def fake_notify(msg):
+        sent.append(msg)
+        vdl2_collector._stop.set()
+
+    monkeypatch.setattr(vdl2_collector, "_sd_notify", fake_notify)
+    monkeypatch.setattr(vdl2_collector, "_WATCHDOG_INTERVAL_SEC", 0.01)
+    safety = threading.Timer(2.0, vdl2_collector._stop.set)   # never hang the suite
+    safety.start()
+    try:
+        vdl2_collector._watchdog_loop()
+    finally:
+        safety.cancel()
+    assert sent == ["WATCHDOG=1"]
+
+
 def test_sd_notify_noop_without_notify_socket(monkeypatch):
     monkeypatch.delenv("NOTIFY_SOCKET", raising=False)
 
@@ -496,6 +560,18 @@ def test_main_dirty_sentinel_clean_check_proceeds(monkeypatch, tmp_path, caplog)
     assert any("unclean previous shutdown" in r.getMessage() for r in caplog.records)
     # Clean exit re-clears the sentinel so the next start skips quick_check.
     assert not sentinel.exists()
+
+
+def test_main_sends_ready_on_a_clean_start(monkeypatch, tmp_path):
+    """A2612-44: Type=notify — without READY=1 systemd kills the ingest at
+    TimeoutStartSec."""
+    _scaffold_main(monkeypatch, tmp_path)
+    sd_msgs: list[str] = []
+    monkeypatch.setattr(vdl2_collector, "_sd_notify", lambda m: sd_msgs.append(m))
+    monkeypatch.setattr(vdl2_collector, "_watchdog_loop", lambda: None)
+    monkeypatch.setattr(socket, "socket", lambda *a, **k: _StopImmediatelySock())
+    assert vdl2_collector.main() == 0
+    assert "READY=1" in sd_msgs
 
 
 def test_main_dirty_sentinel_checkpoint_failure_is_ignored(monkeypatch, tmp_path):

@@ -131,18 +131,38 @@ _consumer_thread: threading.Thread | None = None
 _notifications_thread: threading.Thread | None = None
 
 
+# True while sd_notify sends fail, so a persistent failure warns once, not on
+# every 20 s heartbeat.
+_notify_failing = False
+
+
 def _sd_notify(msg: str) -> None:
-    """Send a notification to systemd (no-op if not running under systemd)."""
+    """Send a notification to systemd (no-op if not running under systemd).
+
+    Never raises (A2612-06): an OSError here used to kill the watchdog thread,
+    after which systemd killed a healthy collector at WatchdogSec, and to crash
+    startup at READY=1. A failed send is logged and the next one retried."""
+    global _notify_failing
     addr = os.environ.get("NOTIFY_SOCKET")
     if not addr:
         return
-    sock = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+    if addr[0] == "@":
+        addr = "\0" + addr[1:]
     try:
-        if addr[0] == "@":
-            addr = "\0" + addr[1:]
-        sock.sendto(msg.encode(), addr)
-    finally:
-        sock.close()
+        sock = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+        try:
+            sock.sendto(msg.encode(), addr)
+        finally:
+            sock.close()
+    except OSError as exc:
+        if not _notify_failing:
+            log.warning("sd_notify(%s) failed: %s — will keep retrying",
+                        msg.split("=", 1)[0], exc)
+        _notify_failing = True
+        return
+    if _notify_failing:
+        log.info("sd_notify recovered")
+        _notify_failing = False
 
 
 # Heartbeat interval: WatchdogSec is 60s in the unit file; ticking every 20s

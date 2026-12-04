@@ -196,6 +196,59 @@ class TestWatchdogLoop:
         assert sent == []
 
 
+class TestSdNotifyNeverRaises:
+    """A2612-06: an OSError from the notify socket used to escape _sd_notify,
+    killing the watchdog thread (systemd then kills a healthy collector after
+    WatchdogSec) or crashing startup at READY=1."""
+
+    @pytest.fixture(autouse=True)
+    def setup(self, monkeypatch):
+        from readsbstats import collector
+        monkeypatch.setattr(collector, "_notify_failing", False, raising=False)
+        yield
+
+    def test_missing_socket_path_does_not_raise_and_warns_once(self, monkeypatch, caplog):
+        from readsbstats import collector
+        monkeypatch.setenv("NOTIFY_SOCKET", "/nonexistent-rsbs-test/notify.sock")
+        with caplog.at_level("WARNING", logger="collector"):
+            collector._sd_notify("WATCHDOG=1")
+            collector._sd_notify("WATCHDOG=1")
+        warnings = [r for r in caplog.records if "sd_notify" in r.getMessage()]
+        assert len(warnings) == 1
+
+    def test_watchdog_keeps_beating_after_a_failed_send(self, monkeypatch, caplog):
+        from readsbstats import collector
+        attempts: list[bytes] = []
+
+        class FlakySock:
+            def __init__(self, *a):
+                pass
+
+            def sendto(self, data, addr):
+                attempts.append(data)
+                if len(attempts) == 1:
+                    raise ConnectionRefusedError("manager reloading")
+
+            def close(self):
+                pass
+
+        monkeypatch.setattr(collector.socket, "socket", FlakySock)
+        monkeypatch.setenv("NOTIFY_SOCKET", "@/test/notify")
+        monkeypatch.setattr(collector, "_WATCHDOG_INTERVAL_SEC", 1)
+        monkeypatch.setattr(collector, "_running", True)
+
+        def fake_sleep(_secs):
+            if len(attempts) >= 3:
+                monkeypatch.setattr(collector, "_running", False)
+
+        monkeypatch.setattr(collector.time, "sleep", fake_sleep)
+        with caplog.at_level("INFO", logger="collector"):
+            collector._watchdog_loop()   # must return normally, not raise
+        assert attempts == [b"WATCHDOG=1"] * 3
+        msgs = [r.getMessage() for r in caplog.records]
+        assert any("sd_notify" in m and "recovered" in m for m in msgs)
+
+
 # ---------------------------------------------------------------------------
 # _coerce_float / _coerce_int — feed-data numeric coercion
 # ---------------------------------------------------------------------------
