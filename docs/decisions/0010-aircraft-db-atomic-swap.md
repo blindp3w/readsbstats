@@ -159,3 +159,13 @@ weekly refresh did not happen.
 concurrent-writer regression test for `update_aircraft_db()` that would
 have caught this in CI. Deferred because reproducing the timing reliably
 needs Pi-class slow storage.
+
+## Revision — 2026-12-04, v2.35.15 (one orchestration path)
+
+`scripts/update.sh --db-only|--full` no longer stops the collector and runs
+`db_updater` itself. It starts `readsbstats-updater.service`, so deploy-time,
+install-time and weekly runs all use the unit's `ExecStartPre` stop and
+`ExecStopPost` restart. The old deploy path left the collector stopped when
+the updater failed (`set -e` aborted before the restart) and did not load
+`/etc/readsbstats/readsbstats.env`. The decision above is unchanged: the swap
+still runs with no concurrent writer.
