@@ -310,15 +310,15 @@ _update_usage() {
   echo "  --full     sync code + restart services + update the database"
 }
 
+# shellcheck disable=SC2034  # MODE is read by update.sh
 parse_update_args() {
-  # shellcheck disable=SC2034  # read by update.sh
   MODE="code"
   if (( $# > 1 )); then
     _update_usage >&2
     exit 2
   fi
   case "${1:-}" in
-    "") MODE="code" ;;
+    "") ;;
     --db-only) MODE="db" ;;
     --full) MODE="full" ;;
     -h|--help) _update_usage; exit 0 ;;
