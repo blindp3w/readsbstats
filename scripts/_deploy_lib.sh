@@ -298,3 +298,64 @@ wait_for_web_health() {
   echo "       journalctl -u readsbstats-web -n 50" >&2
   return 1
 }
+
+# parse_update_args [ARG] — set MODE for update.sh: none → code, --db-only → db,
+# --full → full; -h/--help prints usage and exits 0. Anything else (a typo used
+# to fall through to a full code deploy, A2612-26) or more than one argument
+# prints usage to stderr and exits 2.
+_update_usage() {
+  echo "usage: update.sh [--db-only | --full]"
+  echo "  (none)     sync code + restart services"
+  echo "  --db-only  sync code + update the aircraft/airline database"
+  echo "  --full     sync code + restart services + update the database"
+}
+
+parse_update_args() {
+  MODE="code"
+  if (( $# > 1 )); then
+    _update_usage >&2
+    exit 2
+  fi
+  case "${1:-}" in
+    "") MODE="code" ;;
+    --db-only) MODE="db" ;;
+    --full) MODE="full" ;;
+    -h|--help) _update_usage; exit 0 ;;
+    *) echo "ERROR: unknown argument: $1" >&2; _update_usage >&2; exit 2 ;;
+  esac
+}
+
+# run_db_update — the aircraft/airline DB update through readsbstats-updater
+# .service, the path the weekly timer and install.sh use: the unit loads
+# readsbstats.env and its sandbox, stops the collector (ExecStartPre) and
+# starts it again even when the run fails (ExecStopPost). update.sh used to run
+# db_updater itself and, under set -e, left the collector stopped when it
+# failed (A2612-02). Returns non-zero on a failed or skipped run; the collector
+# is always started (blocking) before returning.
+run_db_update() {
+  local tries="${COLLECTOR_SETTLE_TRIES:-300}" pause="${COLLECTOR_SETTLE_SLEEP:-1}"
+  local i=0 rc=0 before after inv
+  # The unit's ExecCondition skips the run while the collector is still
+  # activating (e.g. its post-crash quick_check): wait for it to settle.
+  while (( i < tries )) && \
+        [[ "$(systemctl show -p ActiveState --value readsbstats-collector)" == "activating" ]]; do
+    i=$((i + 1))
+    sleep "$pause"
+  done
+  before="$(systemctl show -p ExecMainStartTimestampMonotonic --value readsbstats-updater)"
+  echo "==> Updating aircraft & airline databases (readsbstats-updater.service; stops the collector)"
+  systemctl start readsbstats-updater.service || rc=$?
+  after="$(systemctl show -p ExecMainStartTimestampMonotonic --value readsbstats-updater)"
+  inv="$(systemctl show -p InvocationID --value readsbstats-updater)"
+  journalctl -u readsbstats-updater -o cat --no-pager "_SYSTEMD_INVOCATION_ID=$inv" || true
+  if (( rc == 0 )) && [[ "$after" == "$before" ]]; then
+    # ExecCondition exit 1 means "skip", which systemctl reports as success.
+    echo "ERROR: the updater run was skipped (collector still starting) — rerun: update.sh --db-only" >&2
+    rc=1
+  elif (( rc != 0 )); then
+    echo "ERROR: database update failed (exit $rc) — see journalctl -u readsbstats-updater" >&2
+  fi
+  echo "==> Starting collector"
+  systemctl start readsbstats-collector.service || rc=$?
+  return "$rc"
+}

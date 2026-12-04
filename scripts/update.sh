@@ -5,6 +5,9 @@
 #   bash update.sh           # sync code + restart services
 #   bash update.sh --db-only # sync code + re-download aircraft/airline database (no restart)
 #   bash update.sh --full    # sync code + restart services + re-download database
+#
+# Any other argument is refused (exit 2). Run the copy you synced (e.g.
+# /tmp/readsbstats/scripts/update.sh): it deploys its own source tree.
 
 set -euo pipefail
 trap 'echo "ERROR: update failed at line $LINENO (exit $?)" >&2' ERR
@@ -13,15 +16,6 @@ APP_DIR="/opt/readsbstats"
 SRC_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 SERVICE_USER="readsbstats"
 
-MODE="code"
-if [[ "${1:-}" == "--db-only" ]]; then MODE="db"; fi
-if [[ "${1:-}" == "--full"    ]]; then MODE="full"; fi
-
-if [[ $EUID -ne 0 ]]; then
-  echo "ERROR: run as root" >&2
-  exit 1
-fi
-
 # ---- Validate source directory -----------------------------------------------
 if [[ ! -f "$SRC_DIR/src/readsbstats/collector.py" || ! -f "$SRC_DIR/src/readsbstats/web.py" ]]; then
   echo "ERROR: $SRC_DIR does not look like the readsbstats source tree" >&2
@@ -29,12 +23,19 @@ if [[ ! -f "$SRC_DIR/src/readsbstats/collector.py" || ! -f "$SRC_DIR/src/readsbs
   exit 1
 fi
 
+# shellcheck source=/dev/null
+source "$SRC_DIR/scripts/_deploy_lib.sh"
+parse_update_args "$@"
+
+if [[ $EUID -ne 0 ]]; then
+  echo "ERROR: run as root" >&2
+  exit 1
+fi
+
 # ---- Resolve the data directory ----------------------------------------------
 # RSBS_DATA_DIR from the env file, else migrated from the installed collector
 # unit (and persisted once), else /var/lib/readsbstats. MUST run before the
 # backup, the rsync and the v6 migration, which all use $DB_FILE.
-# shellcheck source=/dev/null
-source "$SRC_DIR/scripts/_deploy_lib.sh"
 resolve_data_dir
 echo "Data dir: $DATA_DIR (source: $DATA_DIR_SOURCE)"
 DB_FILE="$DATA_DIR/history.db"
@@ -184,19 +185,14 @@ if [[ "$MODE" == "code" || "$MODE" == "full" ]]; then
 fi
 
 # ---- Update aircraft/airline database (db + full mode) ----------------------
-# Stop the collector first — db_updater builds a ~620k-row aircraft_db staging
-# table and swaps it in inside a single write transaction, then backfills
-# flights.  Running that concurrently with the collector (which writes
-# positions every 5 s) causes "database is locked" errors.
-# The web server can stay up: it only reads and WAL mode allows concurrent reads.
+# Through readsbstats-updater.service, like the weekly timer and install.sh: the
+# unit loads readsbstats.env, stops the collector for the ~620k-row
+# aircraft_db swap (one write transaction; a concurrent collector gets
+# "database is locked") and starts it again even when the update fails. The
+# web server stays up: it only reads, and WAL allows concurrent reads.
+# run_db_update fails on a failed or skipped run, after starting the collector.
 if [[ "$MODE" == "db" || "$MODE" == "full" ]]; then
-  echo "==> Stopping collector for database update"
-  systemctl stop readsbstats-collector
-  echo "==> Updating aircraft & airline databases"
-  # runuser does not read readsbstats.env: hand over the resolved data dir.
-  runuser -u "$SERVICE_USER" -- env RSBS_DATA_DIR="$DATA_DIR" "$APP_DIR/venv/bin/python" -m readsbstats.db_updater
-  echo "==> Starting collector"
-  systemctl start readsbstats-collector
+  run_db_update || exit 1
 fi
 
 echo ""
