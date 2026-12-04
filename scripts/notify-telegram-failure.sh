@@ -11,30 +11,45 @@ set -uo pipefail
 : "${RSBS_TELEGRAM_CHAT_ID:?RSBS_TELEGRAM_CHAT_ID not set — failure notification suppressed}"
 
 UNIT="${1:?unit name required}"
-# systemctl status exits 3 for failed units — || true prevents set -e from
-# killing the script before it can send the notification.
-#
-# parse_mode=HTML below means Telegram rejects the whole message with 400 on
-# any unescaped `<`, `>`, or `&` in the status output — and you get no failure
-# notification at exactly the moment you most need one (improvements.md #119).
-# Order matters: escape `&` first, otherwise it eats the `&amp;` we produce.
+
+# parse_mode=HTML: Telegram rejects the whole message with 400 on any unescaped
+# `<`, `>` or `&`, and you get no failure alert exactly when you need one.
+# Escape `&` first, otherwise it eats the `&amp;` we produce.
+html_escape() {
+  sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g'
+}
+
+# systemctl status exits 3 for failed units; `|| true` keeps the script going.
+# Telegram caps a message at 4096 characters (counted after entity parsing),
+# and an over-long one is rejected outright (A2612-24). Escaped bytes are never
+# fewer than visible characters, so 3500 bytes leaves room for the header.
+# Order matters: `head -c` may split a UTF-8 character, which iconv -c drops
+# (sed on macOS refuses a split sequence), then sed drops a split entity.
 STATUS=$(systemctl status "$UNIT" --no-pager -l 2>&1 \
     | head -30 \
-    | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g') || true
-TEXT="❌ <b>${UNIT}</b> failed on <b>$(hostname)</b>
+    | html_escape \
+    | head -c 3500 \
+    | iconv -f UTF-8 -t UTF-8 -c 2>/dev/null \
+    | sed -e 's/&[a-z]*$//') || true
+UNIT_H=$(printf '%s' "$UNIT" | html_escape)
+HOST_H=$(hostname | html_escape)
+TEXT="❌ <b>${UNIT_H}</b> failed on <b>${HOST_H}</b>
 
 <pre>${STATUS}</pre>"
 
-# improvements.md #123 — keep the bot token out of curl's argv (and therefore
-# out of /proc/<pid>/cmdline).  Write the URL line to a 0600 tmpfile and feed
-# it via --config; the token never appears as a command-line argument.
+# Keep the bot token out of curl's argv (and so out of /proc/<pid>/cmdline):
+# the URL line goes into a 0600 temp file read with --config.
 CFG=$(mktemp)
 chmod 600 "$CFG"
 trap 'rm -f "$CFG"' EXIT
 printf 'url = "https://api.telegram.org/bot%s/sendMessage"\n' "$RSBS_TELEGRAM_TOKEN" > "$CFG"
 
-curl -s -X POST --config "$CFG" \
+# Bounded (the unit's TimeoutStartSec=30). A failed send is logged to the
+# journal; the script still exits 0 so this unit does not turn failed too.
+if ! curl -sS -m 20 --connect-timeout 10 --fail-with-body -o /dev/null -X POST --config "$CFG" \
     -d "chat_id=${RSBS_TELEGRAM_CHAT_ID}" \
     --data-urlencode "text=${TEXT}" \
-    -d "parse_mode=HTML" \
-    || true
+    -d "parse_mode=HTML"; then
+  echo "notify-telegram-failure: Telegram sendMessage failed for ${UNIT}" >&2
+fi
+exit 0
