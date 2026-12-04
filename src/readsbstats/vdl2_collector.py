@@ -95,18 +95,36 @@ def _log_summary(pending_len: int) -> None:
         )
 
 
+# True while sd_notify sends fail, so a persistent failure warns once.
+_notify_failing = False
+
+
 def _sd_notify(msg: str) -> None:
-    """Notify systemd (no-op outside systemd). Same wire protocol as collector.py."""
+    """Notify systemd (no-op outside systemd). Same wire protocol as collector.py.
+
+    Never raises (A2612-06, bug fix under the freeze): an OSError used to kill
+    the watchdog thread (systemd then killed the ingest) or main() at READY=1."""
+    global _notify_failing
     addr = os.environ.get("NOTIFY_SOCKET")
     if not addr:
         return
-    sock = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+    if addr[0] == "@":
+        addr = "\0" + addr[1:]
     try:
-        if addr[0] == "@":
-            addr = "\0" + addr[1:]
-        sock.sendto(msg.encode(), addr)
-    finally:
-        sock.close()
+        sock = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+        try:
+            sock.sendto(msg.encode(), addr)
+        finally:
+            sock.close()
+    except OSError as exc:
+        if not _notify_failing:
+            log.warning("sd_notify(%s) failed: %s — will keep retrying",
+                        msg.split("=", 1)[0], exc)
+        _notify_failing = True
+        return
+    if _notify_failing:
+        log.info("sd_notify recovered")
+        _notify_failing = False
 
 
 def _watchdog_loop() -> None:

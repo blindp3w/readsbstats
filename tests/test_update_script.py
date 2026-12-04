@@ -263,3 +263,175 @@ def test_update_waits_for_web_health_after_the_restart():
 def test_install_waits_for_web_health_after_starting_web():
     start = INSTALL_SH.index("systemctl restart readsbstats-web.service")
     assert start < INSTALL_SH.index("wait_for_web_health || exit 1")
+
+
+# ---- A2612-26: update.sh argument parsing ------------------------------------
+# Tested through the library function only: running update.sh itself would
+# deploy if the test suite ever ran as root.
+
+def _parse_args(*args: str) -> "subprocess.CompletedProcess":
+    import shlex
+    import subprocess
+
+    script = (
+        "set -euo pipefail\n"
+        f"source '{LIB}'\n"
+        f"parse_update_args {' '.join(shlex.quote(a) for a in args)}\n"
+        'echo "MODE=$MODE"\n'
+    )
+    return subprocess.run(["bash", "-c", script], capture_output=True, text=True)
+
+
+@pytest.mark.parametrize("args,mode", [((), "code"), (("--db-only",), "db"), (("--full",), "full")])
+def test_parse_update_args_accepts_the_three_forms(args, mode):
+    r = _parse_args(*args)
+    assert r.returncode == 0, r.stderr
+    assert r.stdout.strip().endswith(f"MODE={mode}")
+
+
+@pytest.mark.parametrize("args", [("--db-onyl",), ("--dry-run",), ("full",), ("--full", "--db-only")])
+def test_parse_update_args_rejects_anything_else(args):
+    """A typo used to fall through to MODE=code: a full code deploy with a
+    service restart."""
+    r = _parse_args(*args)
+    assert r.returncode == 2
+    assert "MODE=" not in r.stdout
+    assert "usage" in r.stderr.lower()
+
+
+def test_parse_update_args_help_exits_zero():
+    r = _parse_args("--help")
+    assert r.returncode == 0
+    assert "usage" in r.stdout.lower()
+    assert "MODE=" not in r.stdout
+
+
+def test_update_parses_args_before_the_root_check():
+    assert UPDATE_SH.index('parse_update_args "$@"') < UPDATE_SH.index("$EUID -ne 0")
+    assert '"${1:-}" == "--db-only"' not in UPDATE_SH
+
+
+# ---- A2612-02/03: DB update through the updater unit -------------------------
+
+_SYSTEMCTL_STUB = r"""#!/usr/bin/env bash
+# Test double for systemctl, driven by files in $STUB_DIR.
+echo "systemctl $*" >> "$STUB_DIR/calls"
+case "$*" in
+  "show -p ActiveState --value readsbstats-collector")
+    n=$(cat "$STUB_DIR/n" 2>/dev/null || echo 0); n=$((n + 1)); echo "$n" > "$STUB_DIR/n"
+    sed -n "${n}p" "$STUB_DIR/states" | grep . || tail -n 1 "$STUB_DIR/states" ;;
+  "show -p ExecMainStartTimestampMonotonic --value readsbstats-updater")
+    cat "$STUB_DIR/ts" ;;
+  "show -p InvocationID --value readsbstats-updater")
+    echo "inv-$(cat "$STUB_DIR/ts")" ;;
+  "start readsbstats-updater.service")
+    if [[ -f "$STUB_DIR/skip_resets" ]]; then echo 0 > "$STUB_DIR/ts"
+    elif [[ ! -f "$STUB_DIR/skip" ]]; then echo $(( $(cat "$STUB_DIR/ts") + 1 )) > "$STUB_DIR/ts"; fi
+    exit "$(cat "$STUB_DIR/start_rc" 2>/dev/null || echo 0)" ;;
+esac
+exit 0
+"""
+
+_JOURNALCTL_STUB = r"""#!/usr/bin/env bash
+echo "journalctl $*" >> "$STUB_DIR/calls"
+echo "UPDATER LOG LINE"
+"""
+
+
+def _run_db_update(tmp_path, *, states=("active",), start_rc=0, skip=False,
+                   skip_resets=False, settle_tries=5) -> "tuple[subprocess.CompletedProcess, list[str]]":
+    import os
+    import subprocess
+
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    for name, body in (("systemctl", _SYSTEMCTL_STUB), ("journalctl", _JOURNALCTL_STUB)):
+        (bin_dir / name).write_text(body)
+        (bin_dir / name).chmod(0o755)
+    stub = tmp_path / "stub"
+    stub.mkdir()
+    (stub / "states").write_text("\n".join(states) + "\n")
+    (stub / "ts").write_text("100\n")
+    (stub / "start_rc").write_text(f"{start_rc}\n")
+    if skip:
+        (stub / "skip").write_text("")
+    if skip_resets:
+        (stub / "skip_resets").write_text("")
+    script = (
+        "set -euo pipefail\n"
+        "trap 'echo TRAPPED >&2' ERR\n"
+        f"source '{LIB}'\n"
+        "run_db_update || exit $?\n"
+        "echo DONE\n"
+    )
+    env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "STUB_DIR": str(stub),
+           "COLLECTOR_SETTLE_TRIES": str(settle_tries), "COLLECTOR_SETTLE_SLEEP": "0"}
+    # timeout: an unbounded settle loop must fail the test, not hang the suite.
+    r = subprocess.run(["bash", "-c", script], capture_output=True, text=True, env=env, timeout=30)
+    calls = (stub / "calls").read_text().splitlines() if (stub / "calls").exists() else []
+    return r, calls
+
+
+def test_run_db_update_success_starts_the_collector_and_shows_the_run(tmp_path):
+    r, calls = _run_db_update(tmp_path)
+    assert r.returncode == 0, r.stderr
+    assert "DONE" in r.stdout
+    assert "UPDATER LOG LINE" in r.stdout
+    start = calls.index("systemctl start readsbstats-updater.service")
+    # Blocking start (no --no-block): the deploy expects `active` right after.
+    assert calls.index("systemctl start readsbstats-collector.service") > start
+    assert any("_SYSTEMD_INVOCATION_ID=inv-101" in c for c in calls)
+
+
+def test_run_db_update_waits_while_the_collector_is_activating(tmp_path):
+    """The unit's ExecCondition skips the run while the collector is still
+    starting, so wait for it to settle first."""
+    r, calls = _run_db_update(tmp_path, states=("activating", "activating", "active"))
+    assert r.returncode == 0, r.stderr
+    show = "systemctl show -p ActiveState --value readsbstats-collector"
+    assert calls.count(show) == 3
+    assert calls.index("systemctl start readsbstats-updater.service") > len(calls) - calls[::-1].index(show) - 1
+
+
+def test_run_db_update_settle_wait_is_bounded(tmp_path):
+    r, calls = _run_db_update(tmp_path, states=("activating",), settle_tries=4)
+    show = "systemctl show -p ActiveState --value readsbstats-collector"
+    assert calls.count(show) == 4
+    assert "systemctl start readsbstats-updater.service" in calls
+
+
+def test_run_db_update_failure_returns_nonzero_and_still_starts_the_collector(tmp_path):
+    """A2612-02: a failed db_updater used to abort update.sh (set -e) with the
+    collector stopped."""
+    r, calls = _run_db_update(tmp_path, start_rc=1)
+    assert r.returncode != 0
+    assert "DONE" not in r.stdout
+    assert "TRAPPED" not in r.stderr
+    assert "UPDATER LOG LINE" in r.stdout
+    assert "ERROR" in r.stderr
+    assert calls[-1] == "systemctl start readsbstats-collector.service"
+
+
+def test_run_db_update_reports_a_skipped_run(tmp_path):
+    """ExecCondition exit 1 = skip, which systemctl reports as success: the
+    main-process start time stays the same."""
+    r, calls = _run_db_update(tmp_path, skip=True)
+    assert r.returncode != 0
+    assert "skipped" in r.stderr
+    assert calls[-1] == "systemctl start readsbstats-collector.service"
+
+
+def test_update_runs_the_db_step_through_the_updater_unit():
+    assert "run_db_update || exit 1" in UPDATE_SH
+    assert "-m readsbstats.db_updater" not in UPDATE_SH
+    assert UPDATE_SH.index("systemctl daemon-reload") < UPDATE_SH.index("run_db_update || exit 1")
+    assert UPDATE_SH.index('render_units "$DATA_DIR"') < UPDATE_SH.index("run_db_update || exit 1")
+
+
+def test_run_db_update_reports_a_skip_that_resets_the_start_time(tmp_path):
+    """Whether systemd keeps or clears the main-process start time when a new
+    start job is skipped, a skip must not be reported as a refresh."""
+    r, calls = _run_db_update(tmp_path, skip_resets=True)
+    assert r.returncode != 0
+    assert "skipped" in r.stderr
+    assert calls[-1] == "systemctl start readsbstats-collector.service"

@@ -2,20 +2,20 @@
 
 ## Updating code
 
-After syncing new source files to the Pi, run as root:
+After syncing new source files to the Pi (for example to `/tmp/readsbstats`, as in [Development](development.md#build-and-deploy-to-the-pi)), run the synced copy as root. `update.sh` deploys the source tree it sits in, so running `/opt/readsbstats/scripts/update.sh` re-deploys the installed code; that is only useful for `--db-only`.
 
 ```bash
 # Sync code and restart services (most common)
-bash /opt/readsbstats/scripts/update.sh
+bash /tmp/readsbstats/scripts/update.sh
 
 # Sync code only, also re-download aircraft/airline database (no service restart)
-bash /opt/readsbstats/scripts/update.sh --db-only
+bash /tmp/readsbstats/scripts/update.sh --db-only
 
 # Sync code, restart services, and re-download database
-bash /opt/readsbstats/scripts/update.sh --full
+bash /tmp/readsbstats/scripts/update.sh --full
 ```
 
-All three modes sync code first. Only `--db-only` and `--full` trigger a database download (~30 seconds, ~10 MB). The collector is stopped automatically during the download to avoid SQLite write conflicts.
+Any other argument is refused with a usage message (exit 2). All three modes sync code first. Only `--db-only` and `--full` trigger a database download (~30 seconds, ~10 MB), which runs through `readsbstats-updater.service`, the same unit the weekly timer uses: it stops the collector for the download, to avoid SQLite write conflicts, and starts it again even when the update fails. `update.sh` prints the updater's log, starts the collector, and exits non-zero if the update failed or was skipped (the unit skips its run while the collector is still starting). The unit's `TimeoutStartSec=900` bounds the step.
 
 The restart modes (default and `--full`) restart `readsbstats-collector` and `readsbstats-web`, plus `readsbstats-vdl2` and `readsbstats-mcp` only if they are active. `update.sh` refuses to run when `frontend/dist/` is missing or older than its build inputs (see [Development](development.md#build-and-deploy-to-the-pi)).
 
@@ -69,14 +69,14 @@ sudo -u readsbstats env RSBS_DATA_DIR=/srv/readsbstats \
     /opt/readsbstats/venv/bin/python /opt/readsbstats/scripts/check_db.py
 ```
 
-The `readsbstats-dbcheck`, `readsbstats-dbcheck-full` and `readsbstats-updater` units set `RSBS_DATA_DIR` but do not load `readsbstats.env`, so an explicit `RSBS_DB_PATH` set there is not seen by them.
+The `readsbstats-dbcheck`, `readsbstats-dbcheck-full` and `readsbstats-updater` units also load `readsbstats.env` (since v2.35.15), so the updater settings there take effect. Their sandbox only allows writes inside the data directory, so an explicit `RSBS_DB_PATH` outside it makes them fail.
 
 ## Aircraft & airline database
 
 Registration, aircraft type, and airline name data is updated weekly by a systemd timer:
 
 ```bash
-# Manual update
+# Manual update (or: systemctl start readsbstats-updater.service)
 bash /opt/readsbstats/scripts/update.sh --db-only
 
 # Check timer status
@@ -464,29 +464,40 @@ Any other output means corruption: do not clear the sentinel, and follow the rec
 
 If you still need different limits on one machine, use a drop-in rather than editing the unit: `sudo systemctl edit readsbstats-collector` (or `readsbstats-vdl2`) writes `/etc/systemd/system/<unit>.d/override.conf`. `update.sh` re-renders the main unit files but never touches drop-ins. The v2.32.0 limits are `CPUQuota=50%` and `MemoryMax=1G` for the collector, and `CPUQuota=50%` and `MemoryMax=768M` for VDL2 ingest. `MemoryMax` counts page cache.
 
-**Recovery steps** (run as root, collector stopped):
+**Recovery steps** (run as root). Every process that has the database open must be stopped first, and the old `-wal`/`-shm` files removed: SQLite replays a leftover WAL into whatever file now has the database's name, which can damage the restored copy.
 
 ```bash
-systemctl stop readsbstats-collector
+systemctl stop readsbstats-collector readsbstats-web
+for u in readsbstats-vdl2 readsbstats-mcp; do
+  systemctl is-active --quiet "$u" && systemctl stop "$u" && echo "stopped $u"
+done
 DB=/var/lib/readsbstats/history.db   # your RSBS_DATA_DIR/history.db
 
-# 1. Snapshot the corrupt file first (forensics / second attempt).
-cp "$DB" "$DB.corrupt-$(date +%s)"
+# 1. Snapshot the corrupt database first (forensics / second attempt),
+#    including its WAL and shared-memory files.
+SNAP="$DB.corrupt-$(date +%s)"; mkdir "$SNAP"
+cp "$DB" "$SNAP/"; cp "$DB-wal" "$DB-shm" "$SNAP/" 2>/dev/null || true
 
 # 2a. Preferred: restore the most recent good backup — either an update.sh
 #     pre-deploy snapshot (history.db.backup.<ts>) or a purge-script
 #     snapshot (history.db.backup-<ts>.db).
 ls -t "$DB".backup*
+rm -f "$DB-wal" "$DB-shm"
 cp "$DB".backup<...> "$DB"
 
-# 2b. Or salvage in place with the SQLite recovery tool.
+# 2b. Or salvage with the SQLite recovery tool (reads the WAL too, so run it
+#     before removing the -wal/-shm files).
 sqlite3 "$DB" ".recover" | sqlite3 "$DB.recovered"
+rm -f "$DB-wal" "$DB-shm"
 mv "$DB.recovered" "$DB"
+
+chown readsbstats:readsbstats "$DB"
 
 # 3. Clear the sentinel so the integrity check passes on next start.
 rm -f "$(dirname "$DB")/.dirty_shutdown"
 
-systemctl start readsbstats-collector
+systemctl start readsbstats-collector readsbstats-web
+# ...and readsbstats-vdl2 / readsbstats-mcp if they were stopped above.
 ```
 
 Verify with `journalctl -u readsbstats-collector -n 30` — a clean start logs

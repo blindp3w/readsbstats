@@ -5,6 +5,58 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 2.35.15 — 2026-12-04
+
+Operations safety fixes from the 2026-12-04 audit. No schema changes. Deploy as
+usual: `update.sh` re-renders the units, and the collector restarts.
+
+### Fixed
+
+- **`update.sh --db-only` and `--full` no longer leave the collector stopped
+  when the database update fails.** The script stopped the collector, ran the
+  updater and, on any updater error (for example a network failure), exited
+  before starting it again, so no history was recorded until someone noticed.
+  The database update now runs through `readsbstats-updater.service`, the same
+  unit the weekly timer and `install.sh` use, which always starts the collector
+  again. `update.sh` prints the updater's log, then starts the collector, and
+  exits non-zero if the update failed or was skipped because the collector was
+  still starting. The unit's 15-minute start timeout now bounds this step.
+- **Updater settings in `/etc/readsbstats/readsbstats.env` now take effect.**
+  `RSBS_AIRCRAFT_DB_MIN_RATIO`, `RSBS_AIRLINES_DB_MIN_RATIO` and
+  `RSBS_ADSBX_OVERRIDES_TTL_DAYS` were documented there but ignored by both the
+  weekly run and `update.sh`. The updater and both database-check units now
+  load the settings file, like the collector and web units. As a result they
+  also see the Telegram settings in their environment, as the collector and web
+  already do. An `RSBS_DB_PATH` outside the data directory now makes these units
+  fail instead of being ignored, because they may only write inside it.
+- **A failed systemd notification no longer gets a healthy service killed.** An
+  error sending the watchdog heartbeat ended the heartbeat thread of the
+  collector or the VDL2 ingest, and systemd then killed the service a minute
+  later; at startup the same error stopped the service. The error is now logged
+  once and the next heartbeat is sent as usual.
+- **Service failure alerts are no longer lost when the status output is long.**
+  The Telegram failure alert sent up to 30 lines of `systemctl status`, which
+  can exceed Telegram's 4096-character limit; Telegram then rejected the message
+  and nothing was logged. The status is now shortened to fit, a failed send is
+  logged to the journal with Telegram's reason, and the request times out after
+  20 seconds. The unit
+  and host names in the alert are escaped too.
+- **`update.sh` refuses unknown arguments.** A typo such as `--db-onyl` used to
+  run a full code deploy with a service restart; it now prints the usage and
+  exits with status 2. `-h`/`--help` prints the usage.
+
+### Documentation
+
+- The corruption-recovery steps in [Operations](docs/operations.md) now stop
+  the web service (and VDL2/MCP if running) and remove the old `-wal`/`-shm`
+  files before restoring, so SQLite cannot replay a stale write-ahead log into
+  the restored database. The forensic copy includes those files.
+- Operations: run the synced copy of `update.sh` (for example
+  `/tmp/readsbstats/scripts/update.sh`); the copy in `/opt` re-deploys the
+  installed code.
+- Configuration: the VDL2 ingest reads `RSBS_STARTUP_CHECK_MAX_SEC` from
+  `vdl2.env`.
+
 ## 2.35.14 — 2026-12-02
 
 The last open item from the review of the 2026-11-28 audit fixes, plus a

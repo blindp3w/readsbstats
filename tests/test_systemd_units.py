@@ -10,6 +10,8 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[1]
 SYSTEMD = ROOT / "systemd"
 ENV_FILE = "/etc/readsbstats/readsbstats.env"
@@ -23,6 +25,21 @@ def _lines(path: Path) -> list[str]:
 def test_collector_and_web_read_optional_env_file():
     for unit in ("readsbstats-collector.service", "readsbstats-web.service"):
         assert OPTIONAL_LINE in _lines(SYSTEMD / unit), unit
+
+
+@pytest.mark.parametrize("unit", [
+    "readsbstats-updater.service",
+    "readsbstats-dbcheck.service",
+    "readsbstats-dbcheck-full.service",
+])
+def test_db_maintenance_units_read_optional_env_file_after_data_dir(unit):
+    """A2612-03: these open history.db through config, so the documented
+    updater tunables (RSBS_AIRCRAFT_DB_MIN_RATIO, …) and an explicit
+    RSBS_DB_PATH were silently ignored. The env file comes after
+    Environment=RSBS_DATA_DIR so it wins, as in the collector and web units."""
+    lines = _lines(SYSTEMD / unit)
+    assert OPTIONAL_LINE in lines, unit
+    assert lines.index("Environment=RSBS_DATA_DIR=@DATA_DIR@") < lines.index(OPTIONAL_LINE)
 
 
 def test_notify_telegram_still_requires_same_file():
