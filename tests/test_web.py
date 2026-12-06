@@ -4357,10 +4357,22 @@ class TestApiFlaggedAircraft:
 
         t1 = threading.Thread(target=hit)
         t2 = threading.Thread(target=hit)
+        # Release t1 only after t2 has seen its cold-cache miss, so t2 is
+        # guaranteed to race t1's compute (without the lock it would compute too).
+        t2_missed = threading.Event()
+        orig_get = cache._get_cache
+
+        def spy_get(key):
+            hit_ = orig_get(key)
+            if threading.current_thread() is t2 and hit_ is None:
+                t2_missed.set()
+            return hit_
+
+        monkeypatch.setattr(cache, "_get_cache", spy_get)
         t1.start()
         assert started.wait(2), "first request never entered compute"
         t2.start()
-        time.sleep(0.05)
+        assert t2_missed.wait(2), "second request never checked the cache"
         release.set()
         t1.join(2)
         t2.join(2)

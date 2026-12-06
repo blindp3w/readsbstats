@@ -29,6 +29,9 @@ the 2026-12-05 documentation audit. No schema changes; a normal code deploy.
   the CSV export, `/api/stats` and `/api/metrics`, `at` on the map snapshot,
   flight and watchlist ids, and the positions `offset` are now bounded. The CSV
   export with `from=2**70` returned an empty 200 before.
+  The History and Stats pages apply the same ±10¹⁰ bound to a `from`/`to`
+  window in the URL, so an out-of-range link falls back to the default range
+  instead of showing an error.
 - **CSV export filename** is built from the parsed day: a `date` with
   full-width digits caused a 500, and `2026-1-1` now gives
   `flights_2026-01-01.csv`.

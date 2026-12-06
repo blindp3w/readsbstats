@@ -4,8 +4,10 @@
 // integer — Number.isInteger(1e30) is true but String(1e30) is "1e+30" (422),
 // and fmtTs() of it renders "Invalid Date".
 
-// JS Date range is ±8.64e15 ms = ±8.64e12 s; these are epoch SECONDS.
-const MAX_EPOCH_SECONDS = 8.64e12;
+// Epoch SECONDS. The backend bounds `from`/`to` to ±1e10 (422 beyond, A2612-11),
+// well inside the JS Date range (±8.64e12 s), so reject anything wider here and
+// let the page fall back to its default range instead of showing an error.
+const MAX_EPOCH_SECONDS = 1e10;
 
 // Plain decimal integer only (negatives allowed — the backend accepts them).
 // Hex ('0x10'), exponent ('1e3'), fractions and '+N' are rejected: the app never
