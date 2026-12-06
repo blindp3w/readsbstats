@@ -14,7 +14,7 @@ describe('parseEpochWindow', () => {
     ['negative ints', '-200', '-100', { from: -200, to: -100 }],
     ['negative to positive', '-5', '5', { from: -5, to: 5 }],
     ['surrounding whitespace', ' 10 ', ' 20 ', { from: 10, to: 20 }],
-    ['at the JS Date bound', '0', '8640000000000', { from: 0, to: 8.64e12 }],
+    ['at the backend bound', '-10000000000', '10000000000', { from: -1e10, to: 1e10 }],
   ])('accepts %s', (_n, from, to, expected) => {
     expect(parseEpochWindow(from, to)).toEqual(expected);
   });
@@ -31,8 +31,9 @@ describe('parseEpochWindow', () => {
     ['non-numeric', 'abc', 'def'],
     ['inverted', '200', '100'],
     ['equal', '100', '100'],
+    ['beyond the backend bound', '0', '10000000001'],
+    ['beyond the backend bound (negative)', '-10000000001', '0'],
     ['beyond the Date range', '0', '8640000000001'],
-    ['beyond the Date range (negative)', '-8640000000001', '0'],
     ['unsafe integer', '9007199254740993', '9007199254740994'],
     ['explicit plus sign', '+1', '2'],
   ])('rejects %s', (_n, from, to) => {

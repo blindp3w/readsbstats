@@ -58,6 +58,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from readsbstats import cleaners, config, rollups
+from _purge_helpers import require_existing_db
 
 COVERAGE_TOLERANCE_NM = 0.05
 _WM_KEY = "rollups_backfill_done_through"
@@ -234,6 +235,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--apply", action="store_true",
                         help="Rebuild differing days (default: dry run)")
     args = parser.parse_args(argv)
+    require_existing_db(args.db)
 
     rlat, rlon = _resolve_location(parser, args)
     since = _parse_date(parser, "--since", args.since) if args.since else None

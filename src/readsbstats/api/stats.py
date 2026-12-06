@@ -18,8 +18,8 @@ router = APIRouter()
 @router.get("/api/stats", response_model=schemas.StatsResponse,
             response_model_exclude_unset=True)
 def api_stats(
-    from_ts: int | None = Query(None, alias="from"),
-    to_ts:   int | None = Query(None, alias="to"),
+    from_ts: int | None = Query(None, alias="from", ge=-_deps.EPOCH_MAX, le=_deps.EPOCH_MAX),
+    to_ts:   int | None = Query(None, alias="to",   ge=-_deps.EPOCH_MAX, le=_deps.EPOCH_MAX),
 ) -> dict:
     filtered = from_ts is not None or to_ts is not None
     cache_key = "stats" if not filtered else f"stats:{from_ts}:{to_ts}"

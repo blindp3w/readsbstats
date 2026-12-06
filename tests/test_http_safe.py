@@ -1,6 +1,7 @@
 """Tests for the shared SSRF-safe HTTP helpers."""
 from __future__ import annotations
 
+import re
 import socket
 import urllib.error
 import urllib.parse
@@ -1094,10 +1095,38 @@ class TestDescribeExc:
         # Premise: httpx appends a "For more information check: ..." line.
         assert "\n" in str(self._status_error(403))
 
-    def test_http_status_error_single_line_with_status_and_url(self):
+    def test_http_status_error_single_line_with_status_and_host(self):
+        # A2612-18: host only -- the path/query can carry the receiver
+        # coordinates (ADSBx /point/{lat}/{lon}/{range}).
         out = http_safe.describe_exc(self._status_error(403))
         assert "\n" not in out
-        assert "403" in out and "https://api.example.org/v1/x" in out
+        assert out == "HTTP 403 for GET api.example.org"
+
+    def test_http_status_error_redacts_pinned_ip_path_and_coords(self):
+        # safe_httpx_get sends the pinned IP in the URL and the original
+        # host[:port] in the Host header; only the latter may be logged.
+        req = httpx.Request(
+            "GET", "https://93.184.216.34:8443/point/52.1/21.0/250?k=secret",
+            headers={"Host": "api.example.org:8443"},
+        )
+        resp = httpx.Response(429, request=req)
+        with pytest.raises(httpx.HTTPStatusError) as ei:
+            resp.raise_for_status()
+        out = http_safe.describe_exc(ei.value)
+        assert out == "HTTP 429 for GET api.example.org:8443"
+        for leaked in ("93.184.216.34", "/point", "52.1", "21.0", "250", "secret"):
+            assert leaked not in out
+
+    def test_http_status_error_without_host_header_falls_back_to_url_host(self):
+        class _Req:
+            method = "GET"
+            headers = {}
+            url = httpx.URL("https://api.example.org/point/52.1/21.0/250")
+        class _Resp:
+            status_code = 500
+        exc = httpx.HTTPStatusError("500", request=_Req(), response=_Resp())
+        out = http_safe.describe_exc(exc)
+        assert out == "HTTP 500 for GET api.example.org"
 
     def test_http_status_error_without_request_does_not_raise(self):
         class Resp:
@@ -1112,3 +1141,119 @@ class TestDescribeExc:
 
     def test_empty_message_still_names_type(self):
         assert http_safe.describe_exc(TimeoutError()) == "TimeoutError"
+
+
+class TestUnsafeURLErrorRedaction:
+    """A2612-18: UnsafeURLError messages for external calls must not carry
+    the URL path/query (ADSBx `/point/{lat}/{lon}/{range}` holds the receiver
+    coordinates) -- scheme://host[:port] only. Keywords stay for callers."""
+
+    URL = "https://user-less.example.com:8443/point/52.1/21.0/250?key=secret"
+
+    @staticmethod
+    def _assert_redacted(msg: str):
+        # Exact match on the extracted URL (a substring check would also pass
+        # for an unredacted URL, and CodeQL flags it as URL sanitization).
+        urls = re.findall(r"https?://[^\s']+", msg)
+        # The first URL is the request's; a redirect message also names the
+        # Location target after it.
+        assert urls and urls[0] == "https://user-less.example.com:8443", msg
+        for leaked in ("/point", "52.1", "21.0", "250", "secret", "key="):
+            assert leaked not in msg
+
+    def test_redact_url_helper(self):
+        f = http_safe._redact_url
+        assert f("https://a.example.com/p/1/2?x=y") == "https://a.example.com"
+        assert f("https://a.example.com:8443/p") == "https://a.example.com:8443"
+        assert f("https://u:pw@a.example.com/p") == "https://a.example.com"
+        assert f("https://[2001:db8::1]:8443/p") == "https://[2001:db8::1]:8443"
+
+    def test_non_public_address_message(self, monkeypatch):
+        monkeypatch.setattr(http_safe, "_real_getaddrinfo",
+                            lambda *a, **k: _fake_addrinfo("10.0.0.1"))
+        with pytest.raises(http_safe.UnsafeURLError, match="non-public") as ei:
+            http_safe._resolve_and_validate(self.URL)
+        self._assert_redacted(str(ei.value))
+
+    def test_urllib_max_bytes_message(self, monkeypatch):
+        _patch_validate(monkeypatch)
+        TestSafeUrlopen._patch_opener(monkeypatch, body=b"x" * 2000)
+        with pytest.raises(ValueError, match="max_bytes") as ei:
+            http_safe.safe_urlopen(self.URL, timeout=2, max_bytes=1024)
+        self._assert_redacted(str(ei.value))
+
+    def test_httpx_stream_redirect_message(self, monkeypatch):
+        _patch_validate(monkeypatch)
+        resp = httpx.Response(302, headers={"Location": "https://evil.example/"},
+                              request=httpx.Request("GET", self.URL))
+        with pytest.raises(http_safe.UnsafeURLError, match="redirect blocked") as ei:
+            http_safe.safe_httpx_get(_FakeHttpxClient(resp), self.URL, max_bytes=1024)
+        self._assert_redacted(str(ei.value))
+
+    def test_httpx_stream_redirect_chain_message(self, monkeypatch):
+        _patch_validate(monkeypatch)
+        req = httpx.Request("GET", self.URL)
+        resp = httpx.Response(200, content=b"{}", request=req,
+                              history=[httpx.Response(302, request=req)])
+        with pytest.raises(http_safe.UnsafeURLError, match="redirect chain") as ei:
+            http_safe.safe_httpx_get(_FakeHttpxClient(resp), self.URL, max_bytes=1024)
+        self._assert_redacted(str(ei.value))
+
+    def test_httpx_stream_max_bytes_message(self, monkeypatch):
+        _patch_validate(monkeypatch)
+        resp = httpx.Response(200, content=b"x" * 2000,
+                              request=httpx.Request("GET", self.URL))
+        with pytest.raises(http_safe.UnsafeURLError, match="max_bytes") as ei:
+            http_safe.safe_httpx_get(_FakeHttpxClient(resp), self.URL, max_bytes=1024)
+        self._assert_redacted(str(ei.value))
+
+    def test_httpx_compat_messages(self, monkeypatch):
+        _patch_validate(monkeypatch)
+        req = httpx.Request("GET", self.URL)
+
+        class _GetOnly:
+            def __init__(self, resp): self._resp = resp
+            def get(self, url, **kw): return self._resp
+
+        cases = [
+            (httpx.Response(302, headers={"Location": "https://e.example/"},
+                            request=req), "redirect blocked"),
+            (httpx.Response(200, content=b"{}", request=req,
+                            history=[httpx.Response(302, request=req)]),
+             "redirect chain blocked"),
+            (httpx.Response(200, content=b"x" * 2000, request=req), "max_bytes"),
+        ]
+        for resp, kw in cases:
+            with pytest.raises(http_safe.UnsafeURLError, match=kw) as ei:
+                http_safe.safe_httpx_get(_GetOnly(resp), self.URL, max_bytes=1024)
+            self._assert_redacted(str(ei.value))
+
+
+class TestPinnedHandlerHostname:
+    """A2612-17: urllib passes ``req.host`` (hostname[:port]) to the
+    connection factory; the pinned connection must use the clean hostname
+    for SNI/cert verification and the Host header, and the pinned port."""
+
+    @staticmethod
+    def _handler(url: str):
+        opener = http_safe._build_pinned_opener(
+            urllib.parse.urlparse(url), "93.184.216.34", 5)
+        return next(h for h in opener.handlers
+                    if isinstance(h, http_safe._PinnedHTTPSHandler))
+
+    def test_port_stripped_from_connection_host(self):
+        conn = self._handler("https://example.com:8443/x")._make_connection(
+            "example.com:8443")
+        assert conn.host == "example.com"
+        assert conn.port == 8443
+
+    def test_default_port(self):
+        conn = self._handler("https://example.com/x")._make_connection("example.com")
+        assert conn.host == "example.com"
+        assert conn.port == 443
+
+    def test_ipv6_literal_brackets_stripped(self):
+        conn = self._handler("https://[2001:db8::1]:8443/x")._make_connection(
+            "[2001:db8::1]:8443")
+        assert conn.host == "2001:db8::1"
+        assert conn.port == 8443

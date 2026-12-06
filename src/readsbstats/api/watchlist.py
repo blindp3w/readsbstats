@@ -5,7 +5,7 @@ from __future__ import annotations
 import sqlite3
 import time
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Path
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
@@ -84,7 +84,7 @@ def api_watchlist_add(body: _WatchlistEntry) -> dict:
 
 @router.delete("/api/watchlist/{entry_id}", status_code=204,
                dependencies=[Depends(_deps._csrf_check)])
-def api_watchlist_delete(entry_id: int) -> Response:
+def api_watchlist_delete(entry_id: int = Path(..., ge=1, le=_deps.ID_MAX)) -> Response:
     row = _deps.db().execute("SELECT id FROM watchlist WHERE id = ?", (entry_id,)).fetchone()
     if not row:
         raise HTTPException(404, "Not found")

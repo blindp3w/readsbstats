@@ -17,8 +17,8 @@ router = APIRouter()
 
 @router.get("/api/metrics")
 def api_metrics(
-    from_ts: int | None = Query(None, alias="from"),
-    to_ts:   int | None = Query(None, alias="to"),
+    from_ts: int | None = Query(None, alias="from", ge=-_deps.EPOCH_MAX, le=_deps.EPOCH_MAX),
+    to_ts:   int | None = Query(None, alias="to",   ge=-_deps.EPOCH_MAX, le=_deps.EPOCH_MAX),
     metrics: str = "signal,noise",
 ) -> dict:
     """

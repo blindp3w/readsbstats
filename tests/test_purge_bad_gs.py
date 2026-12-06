@@ -926,3 +926,16 @@ class TestScanFiltersGsNoneAtSql:
             f"gs=NULL row leaked through the SELECT filter into the "
             f"cross-validation reference: {b_used_as_reference}"
         )
+
+
+def test_main_rejects_missing_db(tmp_path, monkeypatch):
+    """A mistyped --db must exit 1 and not create a stray DB (A2612-14)."""
+    import os
+    from purge_bad_gs import main
+    missing = str(tmp_path / "nope.db")
+    monkeypatch.setattr("sys.argv", ["purge_bad_gs.py", "--db", missing])
+    with pytest.raises(SystemExit) as exc:
+        main()
+    assert exc.value.code == 1
+    assert not os.path.exists(missing)
+    assert not os.path.exists(missing + "-wal")

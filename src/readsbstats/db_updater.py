@@ -376,6 +376,12 @@ def backfill_flights(conn: sqlite3.Connection) -> int:
     # rowcount contract — but the COUNT carries the *same* OR predicate, so it
     # re-introduced the very scan it was meant to avoid and did strictly more
     # work. This is a rare maintenance op (db_updater run), so one scan is fine.
+    #
+    # A2612-13: the WHERE requires that aircraft_db can actually *supply* a
+    # value for a column that is currently NULL (mirrors
+    # database._backfill_flights_enrichment). Matching on a bare row existence
+    # rewrote every flight with a NULL column that aircraft_db could not fill
+    # (COALESCE(NULL, NULL)) on each run, and inflated the reported count.
     result = conn.execute(
         """
         UPDATE flights
@@ -386,8 +392,14 @@ def backfill_flights(conn: sqlite3.Connection) -> int:
             aircraft_type = COALESCE(aircraft_type,
                                 (SELECT type_code FROM aircraft_db
                                  WHERE icao_hex = flights.icao_hex))
-        WHERE (registration IS NULL OR aircraft_type IS NULL)
-          AND EXISTS (SELECT 1 FROM aircraft_db WHERE icao_hex = flights.icao_hex)
+        WHERE (registration IS NULL
+               AND EXISTS (SELECT 1 FROM aircraft_db
+                           WHERE icao_hex = flights.icao_hex
+                             AND registration IS NOT NULL))
+           OR (aircraft_type IS NULL
+               AND EXISTS (SELECT 1 FROM aircraft_db
+                           WHERE icao_hex = flights.icao_hex
+                             AND type_code IS NOT NULL))
         """
     )
     updated = result.rowcount

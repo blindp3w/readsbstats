@@ -396,6 +396,17 @@ _NUM_BUCKETS = 360 // _BUCKET_DEG
 
 
 # ---------------------------------------------------------------------------
+# A2612-11: integer bounds for client-supplied epochs / ids.  An int >= 2**63
+# raises OverflowError at the SQLite bind (not a sqlite3.Error) -> HTTP 500;
+# rejecting it as 422 at the Query/Path layer keeps it a client error.  Epochs
+# are capped at year ~2286 with a symmetric negative bound (a pre-1970 window is
+# a legitimate empty result, e.g. MCP resolve_period("1960-01-01")).
+# ---------------------------------------------------------------------------
+EPOCH_MAX = 10_000_000_000
+ID_MAX = cleaners.SQLITE_INT_MAX
+
+
+# ---------------------------------------------------------------------------
 # ICAO path validator — bounds external side-effect surface (photo fetches,
 # cache writes) so an arbitrary path segment can't drive them.
 # ---------------------------------------------------------------------------
@@ -408,8 +419,10 @@ def _parse_icao_path(raw: str) -> str:
     Accepts an optional single leading ``~`` (anonymous / TIS-B addresses)
     followed by exactly 6 hex digits; returns the lowercase hex with ``~``
     stripped. Anything else → 404. DB queries are parameterised so this is not
-    about SQLi — it bounds external side effects so an arbitrary path segment
-    can't drive them.
+    about SQLi — it only rejects malformed path segments before they reach the
+    DB / cache keys.  It does NOT bound the photo upstream lookup: a well-formed
+    but never-seen ICAO is stopped by the identity check in
+    ``api_aircraft_photo`` (A2612-01).
     """
     if not _ICAO_PATH_RE.match(raw or ""):
         raise HTTPException(404)

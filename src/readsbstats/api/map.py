@@ -338,7 +338,7 @@ def api_live() -> dict:
 @router.get("/api/map/snapshot", response_model=schemas.MapSnapshotResponse,
             response_model_exclude_unset=True)
 def api_map_snapshot(
-    at: int | None = Query(None, description="Unix timestamp (default: now → live mode)"),
+    at: int | None = Query(None, ge=0, le=_deps.EPOCH_MAX, description="Unix timestamp (default: now → live mode)"),
     trail: int = Query(10, ge=0, description="Trail positions per aircraft (capped at 50)"),
 ) -> dict:
     now = int(time.time())

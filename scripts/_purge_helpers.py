@@ -8,7 +8,9 @@ landed in Phase 1). Centralising here keeps them in sync.
 
 from __future__ import annotations
 
+import os
 import sqlite3
+import sys
 
 from readsbstats import posenc
 
@@ -18,6 +20,18 @@ from readsbstats import posenc
 # drift; the constant is small enough that the per-script comment is
 # overhead, not documentation.
 BATCH_SIZE = 100
+
+
+def require_existing_db(path: str) -> None:
+    """Exit 1 when *path* does not exist (A2612-14).
+
+    database.connect() silently creates a missing file, so a mistyped --db would
+    leave a stray empty DB (+ -wal/-shm) and fail later with "no such table".
+    Same contract as scripts/migrate_v6.py.
+    """
+    if not os.path.exists(path):
+        print(f"error: database not found: {path}", file=sys.stderr)
+        sys.exit(1)
 
 
 def new_max_gs(

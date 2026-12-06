@@ -5,6 +5,70 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 2.35.16 — 2026-12-06
+
+API hardening from the 2026-12-04 codebase audit, plus documentation fixes from
+the 2026-12-05 documentation audit. No schema changes; a normal code deploy.
+
+### Security
+
+- **No photo lookups for aircraft never seen.** `/api/aircraft/{icao}/photo`
+  ran the upstream photo ladder (Planespotters, airport-data, hexdb) and stored a
+  permanent "no photo" row for any well-formed ICAO, so a client could walk the
+  hex space and drive outbound calls. It now returns `null` straight away unless
+  the aircraft has a flight, `aircraft_db` or `adsbx_overrides` row. Side effect:
+  an ICAO that is on the watchlist but was never received shows no photo.
+- **Receiver coordinates stay out of the journal.** HTTP error and policy
+  messages from outbound calls logged the full request URL, and the ADSBx area
+  call carries the receiver's latitude and longitude in its path. They now log
+  only the scheme and host (`describe_exc` logs the method and host).
+
+### Fixed
+
+- **Out-of-range numbers return 422, not 500.** `from`/`to` on `/api/flights`,
+  the CSV export, `/api/stats` and `/api/metrics`, `at` on the map snapshot,
+  flight and watchlist ids, and the positions `offset` are now bounded. The CSV
+  export with `from=2**70` returned an empty 200 before.
+  The History and Stats pages apply the same ±10¹⁰ bound to a `from`/`to`
+  window in the URL, so an out-of-range link falls back to the default range
+  instead of showing an error.
+- **CSV export filename** is built from the parsed day: a `date` with
+  full-width digits caused a 500, and `2026-1-1` now gives
+  `flights_2026-01-01.csv`.
+- **Flagged gallery cache.** The cache key uses the resolved filter and sort,
+  so junk or differently-cased parameters reuse one entry, and concurrent cold
+  requests compute once.
+- **`db_updater` backfill** no longer rewrites flights that `aircraft_db` cannot
+  fill, and its "Backfilled N" count is now accurate.
+- **Maintenance scripts** (`purge_ghosts`, `purge_bad_gs`,
+  `purge_mlat_gs_spikes`, `rebuild_rollups`) exit with
+  `error: database not found` for a mistyped `--db` instead of creating an
+  empty database.
+- **Telegram bot:** a group message starting with `@` no longer raises
+  `IndexError` in the listener.
+- **ADSBx enrichment:** a `dbFlags` value of `1e999` (or a boolean) is treated as
+  absent instead of aborting the whole area poll.
+- **Outbound HTTPS with an explicit port** (urllib path) used `host:port` as the
+  TLS server name. Nothing in the tree uses such a URL today.
+- **`RSBS_PHOTO_CACHE_DAYS` / `RSBS_ROUTE_CACHE_DAYS`** below 1 fall back to the
+  default 30 (0 meant refetching on every view).
+
+### Documentation
+
+- **Who reads `readsbstats.env`.** README, Operations and Integrations still
+  listed only the collector, the web service and `notify-telegram@`; since
+  2.35.15 the updater and both integrity-check units read it too. All pages now
+  agree with [Configuration](docs/configuration.md).
+- **SECURITY.md.** The CSP note now matches the shipped policy:
+  `style-src 'unsafe-inline'` is the known trade-off, while `script-src` allows
+  only the hashed theme bootstrap. The "past security work" examples now point only at
+  changelog entries that have a Security section (v1.8.1 had none).
+- **CONTRIBUTING.md** documents the second Dependabot ignore rule
+  (`@airframes/acars-decoder` minors and majors, bundle budget + VDL2 freeze).
+- **ADR index** lists ADR-0010's 2026-12-04 revision.
+- **API reference** mentions the `/favicon.svg` and app-root routes next to the
+  SPA routes.
+
 ## 2.35.15 — 2026-12-04
 
 Operations safety fixes from the 2026-12-04 audit. No schema changes. Deploy as

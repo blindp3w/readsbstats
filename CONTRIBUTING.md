@@ -89,6 +89,10 @@ version updates only). Before merging:
   `.github/dependabot.yml`); security updates are not delayed.
 - TypeScript majors are ignored in `.github/dependabot.yml` until
   typescript-eslint supports them; drop the rule when it does.
+- `@airframes/acars-decoder` minors and majors are ignored too: 1.10 pushes
+  the `vdl2-decoder` chunk past its 60 KB gzip budget in
+  `frontend/vite.config.ts`, and VDL2 is frozen (ADR-0021, ADR-0023). Patch
+  bumps still flow; drop the rule if VDL2 is reopened.
 
 ## Code style
 

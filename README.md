@@ -100,7 +100,7 @@ sudo bash /tmp/readsbstats/scripts/install.sh
 
 The installer refuses to run without a current `frontend/dist` (step 0), creates a `readsbstats` system user, sets up `/opt/readsbstats/` with a Python virtualenv installed from the hashed `requirements.lock` (every transitive dependency pinned), imports the aircraft and airline databases before the collector first starts, creates the SQLite database in the data directory (`RSBS_DATA_DIR`, default `/var/lib/readsbstats`; see [Operations](docs/operations.md#data-directory)), and installs systemd services. It finishes only once `/api/health` answers `ok`; `scripts/update.sh` runs the same check after every restart.
 
-After installation, set your receiver coordinates in the single settings file, `/etc/readsbstats/readsbstats.env` (read by `readsbstats-collector`, `readsbstats-web` and `notify-telegram@`). The installer creates it from `systemd/readsbstats.env.example` (mode 0600, root:root) with the common options commented out (the full list is in [Configuration](docs/configuration.md)):
+After installation, set your receiver coordinates in the single settings file, `/etc/readsbstats/readsbstats.env` (read by `readsbstats-collector`, `readsbstats-web`, `readsbstats-updater`, `readsbstats-dbcheck`, `readsbstats-dbcheck-full` and `notify-telegram@`). The installer creates it from `systemd/readsbstats.env.example` (mode 0600, root:root) with the common options commented out (the full list is in [Configuration](docs/configuration.md)):
 
 ```ini
 RSBS_LAT=YOUR_LATITUDE

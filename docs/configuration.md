@@ -128,11 +128,11 @@ sudo systemctl restart readsbstats-collector
 
 | Variable | Default | Description |
 |---|---|---|
-| `RSBS_PHOTO_CACHE_DAYS` | `30` | How long to cache aircraft photo URLs |
+| `RSBS_PHOTO_CACHE_DAYS` | `30` | How long to cache aircraft photo URLs (min `1`) |
 | `RSBS_WIKIPEDIA_PHOTO` | `1` | Wikipedia fallback for type photos (`0` to disable) |
 | `RSBS_PHOTO_HOST_ENFORCE` | `0` | Hard-drop provider photo URLs whose host is off the per-source CDN allowlist (Planespotters / airport-data / hexdb) **at fetch time**. Default (`0`) logs off-allowlist hosts at WARNING but caches the URL, so legitimate-but-unenumerated CDN hosts aren't silently lost. Independent of this, off-allowlist URLs are **always** suppressed at the API response boundary so the SPA never renders them; the cache row stays for operator diagnostic review. |
 | `RSBS_AIRSPACE_GEOJSON` | _(empty)_ | Path to a custom airspace GeoJSON file; empty = use bundled `static/airspace/poland.geojson`. Files larger than 10 MB are refused. |
-| `RSBS_ROUTE_CACHE_DAYS` | `30` | How long to cache adsbdb.com route lookups |
+| `RSBS_ROUTE_CACHE_DAYS` | `30` | How long to cache adsbdb.com route lookups (min `1`) |
 | `RSBS_ROUTE_INTERVAL` | `60` | Seconds between route enricher batch runs (min `1`) |
 | `RSBS_ROUTE_BATCH` | `20` | Callsigns processed per enricher batch (min `1`) |
 | `RSBS_ROUTE_RATE_LIMIT` | `1.0` | Minimum seconds between adsbdb.com API requests (min `0.0`) |

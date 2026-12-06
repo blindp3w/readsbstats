@@ -65,11 +65,13 @@ def _coerce_flags(raw) -> int | None:
     A negative value is rejected to ``None``: Python two's-complement masking
     (``-1 & 15 == 15``) would otherwise spuriously set every flag.
     """
-    if raw is None:
+    if raw is None or isinstance(raw, bool):
         return None
     try:
         v = int(raw)
-    except (ValueError, TypeError):
+    except (ValueError, TypeError, OverflowError):
+        # OverflowError: json.loads("1e999") -> inf; int(inf) must not abort
+        # the whole area response.
         return None
     if v < 0:
         return None

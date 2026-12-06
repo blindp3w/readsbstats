@@ -62,6 +62,30 @@ class TestParseAreaResponse:
         assert results[0]["type_code"] == "EF2K"
         assert results[0]["type_desc"] == "Eurofighter Typhoon"
 
+    def test_coerce_flags_inf_is_absent(self):
+        from readsbstats import adsbx_enricher
+        assert adsbx_enricher._coerce_flags(float("inf")) is None
+        assert adsbx_enricher._coerce_flags(float("-inf")) is None
+
+    def test_coerce_flags_bool_is_absent(self):
+        from readsbstats import adsbx_enricher
+        assert adsbx_enricher._coerce_flags(True) is None
+        assert adsbx_enricher._coerce_flags(False) is None
+
+    def test_json_1e999_does_not_drop_other_aircraft(self):
+        """json.loads('1e999') -> inf; int(inf) raised OverflowError and aborted
+        the whole area response (A2612-16)."""
+        import json
+        data = json.loads(
+            '{"ac": [{"hex": "aaa111", "dbFlags": 1e999, "r": "REG-1"},'
+            ' {"hex": "bbb222", "dbFlags": 1, "r": "REG-2"}]}'
+        )
+        results = self.parse(data)
+        by_hex = {r["icao_hex"]: r for r in results}
+        assert by_hex["bbb222"]["flags"] == 1
+        assert by_hex["aaa111"]["flags"] is None
+        assert by_hex["aaa111"]["registration"] == "REG-1"
+
     def test_multiple_aircraft(self):
         data = {"ac": [
             {"hex": "aaa111", "dbFlags": 1, "r": "MIL-1", "t": "F16", "desc": "F-16"},

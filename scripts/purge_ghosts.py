@@ -39,7 +39,7 @@ import sqlite3
 from readsbstats import cleaners, config, database, geo
 # _BATCH_SIZE (A13-084): single source of truth for the batch-commit cadence
 # shared by the three purge scripts.
-from _purge_helpers import BATCH_SIZE as _BATCH_SIZE, recompute_flight_aggregates
+from _purge_helpers import BATCH_SIZE as _BATCH_SIZE, recompute_flight_aggregates, require_existing_db
 
 log = logging.getLogger("purge_ghosts")
 
@@ -319,6 +319,7 @@ def main() -> None:
                         help="Skip the automatic VACUUM INTO snapshot taken "
                              "before --apply (you've made one yourself)")
     args = parser.parse_args()
+    require_existing_db(args.db)
 
     rlat, rlon = _resolve_location(parser, args)
 

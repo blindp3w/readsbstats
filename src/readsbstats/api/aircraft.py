@@ -39,9 +39,13 @@ _IDENTITY_SQL = f"""
               WHERE type_code = base.tc AND type_desc IS NOT NULL
               LIMIT 1))                                         AS type_desc,
         (COALESCE(base.adb_flags, 0) | COALESCE(base.axo_flags, 0)
-         | {_ANON_SQL_BASE})                                    AS flags
+         | {_ANON_SQL_BASE})                                    AS flags,
+        base.known                                              AS known
     FROM (
         SELECT b.h AS h,
+               (EXISTS (SELECT 1 FROM flights WHERE icao_hex = b.h)
+                OR adb.icao_hex IS NOT NULL
+                OR axo.icao_hex IS NOT NULL)                    AS known,
                adb.registration AS adb_reg, adb.type_code AS adb_tc,
                adb.type_desc AS adb_td, adb.flags AS adb_flags,
                axo.registration AS axo_reg, axo.type_code AS axo_tc,
@@ -58,10 +62,24 @@ _IDENTITY_SQL = f"""
 """
 
 
+def _aircraft_identity_known(conn, icao: str) -> tuple[dict, bool]:
+    """(identity, known) for one ICAO hex in a single query.
+
+    ``known`` (A2612-01) is true when this receiver has ever seen the aircraft:
+    a ``flights`` row, an ``aircraft_db`` row or an ``adsbx_overrides`` row.
+    The identity SELECT never returns no row (it LEFT JOINs a one-row
+    subquery), so "unknown" must be an explicit flag, not an empty dict.
+    """
+    row = conn.execute(_IDENTITY_SQL, (icao,)).fetchone()
+    if not row:
+        return {}, False
+    d = dict(row)
+    return d, bool(d.pop("known"))
+
+
 def _aircraft_identity(conn, icao: str) -> dict:
     """registration / type_code / type_desc / flags for one ICAO hex."""
-    row = conn.execute(_IDENTITY_SQL, (icao,)).fetchone()
-    return dict(row) if row else {}
+    return _aircraft_identity_known(conn, icao)[0]
 
 
 @router.get("/api/aircraft/{icao_hex}/flights")
@@ -128,20 +146,45 @@ def api_aircraft_flagged(
     # bitmask over two LEFT JOINs). Cache by the full query shape so a gallery
     # view/sort doesn't re-scan on every request. Short TTL keeps it fresh as
     # new flights/photos/override flags land.
-    cache_key = f"flagged:{flags}:{sort_by}:{sort_dir}:{limit}:{offset}"
+    #
+    # A2612-12: the key is built from the RESOLVED branch / column / direction,
+    # not the raw query strings -- ``?sort_by=junk``, ``?sort_dir=ASC`` vs
+    # ``asc`` or ``?flags=junk`` all resolve to an existing shape and must share
+    # its entry (otherwise a client can mint unlimited distinct keys for the same
+    # heavy scan and evict the cache). The cold compute is single-flight, like
+    # /api/stats, so a burst of identical cold requests scans once.
+    flag_branch = flags if flags in ("military", "interesting", "anonymous") else "all"
+    # Audit-13 A13-077: shared allowlist at module top so this endpoint
+    # follows the same pattern as /api/flights — no inline ad-hoc maps.
+    order_col = _deps._FLAGGED_SORT_COLS.get(sort_by or "last_seen", "last_seen")
+    order_dir = "ASC" if (sort_dir or "").lower() == "asc" else "DESC"
+
+    cache_key = f"flagged:{flag_branch}:{order_col}:{order_dir}:{limit}:{offset}"
     cached = cache._get_cache(cache_key)
     if cached is not None:
         return cached
+    with cache._flagged_compute_lock:
+        cached = cache._get_cache(cache_key)
+        if cached is not None:
+            return cached
+        result = _compute_flagged(flag_branch, order_col, order_dir, limit, offset)
+        cache._set_cache(cache_key, result)
+        return result
 
+
+def _compute_flagged(flag_branch: str, order_col: str, order_dir: str,
+                     limit: int, offset: int) -> dict:
+    """Run the flagged-gallery query. ``flag_branch`` / ``order_col`` /
+    ``order_dir`` are already resolved against their allowlists by the caller."""
     conn = _deps.db()
 
     flag_expr = _deps._FLAGS_EXPR_F
     _MIL, _INT, _ANON = config.FLAG_MILITARY, config.FLAG_INTERESTING, config.FLAG_ANONYMOUS
-    if flags == "military":
+    if flag_branch == "military":
         flag_filter = f"({flag_expr} & {_MIL}) = {_MIL}"
-    elif flags == "interesting":
+    elif flag_branch == "interesting":
         flag_filter = f"({flag_expr} & {_INT}) = {_INT} AND ({flag_expr} & {_MIL}) = 0"
-    elif flags == "anonymous":
+    elif flag_branch == "anonymous":
         # Same precedence rule as the history filter — surface anon-only here.
         flag_filter = f"({flag_expr} & {_ANON}) = {_ANON} AND ({flag_expr} & {_MIL | _INT}) = 0"
     else:
@@ -149,11 +192,6 @@ def api_aircraft_flagged(
         flag_filter = (
             f"({flag_expr} & {config.FLAG_MILITARY | config.FLAG_INTERESTING | config.FLAG_ANONYMOUS}) != 0"
         )
-
-    # Audit-13 A13-077: shared allowlist at module top so this endpoint
-    # follows the same pattern as /api/flights — no inline ad-hoc maps.
-    order_col = _deps._FLAGGED_SORT_COLS.get(sort_by or "last_seen", "last_seen")
-    order_dir = "ASC" if (sort_dir or "").lower() == "asc" else "DESC"
 
     base_joins = """
         FROM flights f
@@ -268,9 +306,7 @@ def api_aircraft_flagged(
                 d["link_url"] = None
         aircraft.append(d)
 
-    result = {"total": total, "aircraft": aircraft}
-    cache._set_cache(cache_key, result)
-    return result
+    return {"total": total, "aircraft": aircraft}
 
 
 @router.get("/api/aircraft/{icao_hex}/photo",
@@ -278,7 +314,12 @@ def api_aircraft_flagged(
             response_model_exclude_unset=True)
 async def api_aircraft_photo(icao_hex: str) -> dict | None:
     icao = _deps._parse_icao_path(icao_hex)
-    identity = _aircraft_identity(_deps.db(), icao)
+    identity, known = _aircraft_identity_known(_deps.db(), icao)
+    if not known:
+        # A2612-01: an ICAO this receiver never saw (well-formed but arbitrary)
+        # must not drive the upstream photo ladder or write a photos row. 200
+        # null, same contract as BUG-9 (the SPA renders nothing for null).
+        return None
     type_code = identity.get("type_code")
     type_desc = identity.get("type_desc")
     specific = await _photos._fetch_photo(icao)
