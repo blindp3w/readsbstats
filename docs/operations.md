@@ -112,7 +112,7 @@ systemctl disable --now readsbstats-vdl2   # opt-in; skip if never enabled (deco
 systemctl disable --now readsbstats-mcp    # opt-in MCP server; skip if never enabled (see docs/mcp.md)
 ```
 
-Settings live in `/etc/readsbstats/readsbstats.env`, read by `readsbstats-collector`, `readsbstats-web` and `notify-telegram@` — edit it, then restart the services (see [Configuration](configuration.md)).
+Settings live in `/etc/readsbstats/readsbstats.env`, read by `readsbstats-collector`, `readsbstats-web`, `readsbstats-updater`, `readsbstats-dbcheck`, `readsbstats-dbcheck-full` and `notify-telegram@` — edit it, then restart the services (see [Configuration](configuration.md)).
 
 ## RRD history import
 

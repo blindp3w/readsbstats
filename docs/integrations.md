@@ -6,7 +6,7 @@
 
 1. Create a bot via [@BotFather](https://t.me/BotFather) and copy the token.
 2. Get your chat ID: message the bot, then open `https://api.telegram.org/bot<TOKEN>/getUpdates` and copy `result[0].message.chat.id`.
-3. Set the variables once in `/etc/readsbstats/readsbstats.env` — the single settings file read by the collector, the web service and the failure-alert one-shot (`notify-telegram@.service`). `install.sh` creates it (root-owned, mode 0600, from `systemd/readsbstats.env.example`) on a fresh install; if it is missing, copy the example there yourself:
+3. Set the variables once in `/etc/readsbstats/readsbstats.env` — the single settings file read by the collector, the web service, the updater and integrity-check units, and the failure-alert one-shot (`notify-telegram@.service`); the full list is in [Configuration](configuration.md). `install.sh` creates it (root-owned, mode 0600, from `systemd/readsbstats.env.example`) on a fresh install; if it is missing, copy the example there yourself:
 
 ```ini
 RSBS_TELEGRAM_TOKEN=123456:ABCdef...

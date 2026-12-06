@@ -1,18 +1,15 @@
-"""Playwright smoke tests for the v2 React SPA.
+"""Playwright smoke tests for the React SPA.
 
-Runs against `v2_server` (RSBS_ROOT_PATH=/stats, port 18081, separate from the
-v1 fixture). Targets /stats/* URLs. Uses data-testid selectors — keep
-those stable across UI refactors.
+Runs against the `v2_server` fixture (RSBS_ROOT_PATH=/stats, port 18081) and
+targets /stats/* URLs. Uses data-testid selectors — keep those stable across
+UI refactors. (The `v2_` prefixes are historical; the SPA is the only UI.)
 
-Coverage strategy: smaller per-page surface than test_mobile_smoke.py because
-the v2 surface is incomplete during the migration. As pages land in Phases
-1–4 we extend coverage here.
-
-Phase 1 scope:
-  - /stats/settings — sections render, sensitive values masked
-  - /stats/watchlist — list + add + delete flow
+Coverage:
+  - per-device render checks for every page (parametrized over DEVICES)
+  - interaction flows: watchlist add/delete, history filters in the URL,
+    gallery filter/sort, map heatmap/coverage/rewind/playback, range picker
+  - settings page does not leak secrets
   - CSRF regression: POST /api/watchlist without X-Requested-With → 403
-  - Per-device axe-core scan (if @axe-core/playwright reachable)
 """
 import json
 import time

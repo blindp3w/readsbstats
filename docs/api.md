@@ -111,6 +111,8 @@ All paths below are handled by the React SPA at the catch-all; FastAPI API route
 | `/stats/live` | 302 → `/stats/map` |
 | `/stats/v2/*` | 301 → `/stats/*` (back-compat) |
 
+Two more non-API routes: `/stats/favicon.svg` (served by FastAPI, as top-level files of Vite's `public/` land outside the `/assets` mount) and the app root `/`, which the SPA catch-all also matches (externally `/stats/`, or `/` when `RSBS_ROOT_PATH` is empty).
+
 ## Database schema
 
 Current schema version: **6** (stored in the internal `schema_version` table). The collector owns full schema creation and slow background migrations; the web server applies only fast `_migrate()` additions. Version 6 stores `positions` columns as scaled integers (see the table below); pre-v6 databases are rebuilt once by `scripts/migrate_v6.py`, which `update.sh` runs automatically with the services stopped.

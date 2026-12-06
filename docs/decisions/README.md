@@ -18,7 +18,7 @@ a date-stamped **Revision** note (see ADR-0010).
 | [0007](0007-sqlite-integrity-checks.md) | SQLite crash-safety hardening: `synchronous=FULL` + integrity checks | Accepted | 2026-05-19 (rev. 2026-06-11: `synchronous=FULL` superseded; amended v2.32.0: interruptible startup check) |
 | [0008](0008-apache-echarts-frontend-charts.md) | Apache ECharts as the SPA chart library | Accepted | 2026-05-19 |
 | [0009](0009-maplibre-gl-frontend-map.md) | MapLibre GL as the SPA map library | Accepted | 2026-05-23 |
-| [0010](0010-aircraft-db-atomic-swap.md) | Atomic `aircraft_db` swap via staging table | Accepted | 2026-05-26 (rev. 2026-05-31) |
+| [0010](0010-aircraft-db-atomic-swap.md) | Atomic `aircraft_db` swap via staging table | Accepted | 2026-05-26 (rev. 2026-05-31; rev. 2026-12-04, v2.35.15: one orchestration path) |
 | [0011](0011-positions-endpoints-split.md) | Split `/api/flights/{id}` positions into three endpoints | Accepted | 2026-05-26 |
 | [0012](0012-coalesce-drop-deferred.md) | Defer COALESCE drop in flight filter SQL | Accepted | 2026-05-26 |
 | [0013](0013-vdl2-timeseries-reuses-metrics-columnar-contract.md) | VDL2 reception charts reuse the `/api/metrics` columnar contract | Accepted | 2026-06-05 |

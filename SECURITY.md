@@ -77,7 +77,10 @@ vulnerabilities. Reports about them will be acknowledged and closed.
   *is* in scope (e.g. "if upstream returns a redirect, we follow it
   blindly").
 - **Cosmetic CSP relaxations** that don't enable a concrete attack —
-  `'unsafe-inline'` is documented as a known trade-off.
+  `style-src 'unsafe-inline'` is a known trade-off (React `style` props and
+  MapLibre set inline styles). `script-src` allows no inline scripts: only
+  `'self'` plus the hash of the theme bootstrap in `index.html` (see
+  `nginx-readsbstats.conf`). An inline-script bypass is in scope.
 
 ## Supported versions
 
@@ -146,5 +149,5 @@ credit, and a fixed bug.
 The project keeps a running internal audit tracker. Every prior
 externally-relevant security item has shipped publicly through the normal
 changelog flow — see entries tagged "security" in
-[CHANGELOG.md](CHANGELOG.md), especially v1.1.1, v1.5.1, v1.6.0, and
-v1.8.1.
+[CHANGELOG.md](CHANGELOG.md), especially v1.1.1, v1.5.1, v1.6.0, v2.15.4, v2.24.2, and
+v2.35.14.
