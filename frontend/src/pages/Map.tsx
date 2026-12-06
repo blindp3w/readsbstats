@@ -20,6 +20,7 @@ import { cn } from '@/lib/cn';
 import { MapCommandBar } from '@/components/map/MapCommandBar';
 import { Vdl2MapLegend } from '@/components/map/Vdl2MapLegend';
 import { useMapSettings } from '@/hooks/useMapSettings';
+import { oldestOffsetSec } from '@/lib/mapTime';
 import { useMapPlaybackState } from '@/hooks/useMapPlaybackState';
 import { useMapDataQueries, type Aircraft } from '@/hooks/useMapDataQueries';
 
@@ -166,7 +167,7 @@ export default function MapPage() {
         histTimeHHMM={playback.histTimeHHMM}
         onHistDateChange={playback.onHistDateChange}
         onHistTimeChange={playback.onHistTimeChange}
-        histMinSec={playback.nowSec - maxRewindSec}
+        histMinSec={playback.nowSec - oldestOffsetSec(maxRewindSec)}
         histMaxSec={playback.nowSec}
         onHeightChange={setBarHeight}
       />

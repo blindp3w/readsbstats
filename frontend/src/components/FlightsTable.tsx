@@ -8,6 +8,7 @@ import { FlagBadge, SourceBadge } from '@/components/FlagBadge';
 import { fmtDur } from '@/lib/format';
 import { useFormat } from '@/hooks/useFormat';
 import { cn } from '@/lib/cn';
+import { ALL_SORT_KEYS, type SortKey } from '@/components/flightsSort';
 
 // Single source of truth for the flights table — used by /v2/history and
 // /v2/aircraft/:icao. Sort + page is owned by the caller (URL-state) so the
@@ -57,19 +58,7 @@ export interface Flight {
   has_acars?: 0 | 1;
 }
 
-export type SortKey =
-  | 'first_seen'
-  | 'icao_hex'
-  | 'callsign'
-  | 'registration'
-  | 'aircraft_type'
-  | 'primary_source'
-  | 'duration_sec'
-  | 'max_alt_baro'
-  | 'max_gs'
-  | 'max_distance_nm'
-  | 'total_positions'
-  | 'origin_icao';
+export type { SortKey };
 
 export type SortDir = 'asc' | 'desc';
 
@@ -86,9 +75,21 @@ interface Props {
   sortBy: SortKey;
   sortDir: SortDir;
   onSortChange: (key: SortKey, dir: SortDir) => void;
+  // Columns whose key is not listed render as plain headers (no sort button,
+  // no aria-sort). Defaults to every key. The Aircraft page drops icao_hex and
+  // registration (constant for one airframe).
+  sortableKeys?: readonly SortKey[];
 }
 
-export function FlightsTable({ flights, isLoading, error, sortBy, sortDir, onSortChange }: Props) {
+export function FlightsTable({
+  flights,
+  isLoading,
+  error,
+  sortBy,
+  sortDir,
+  onSortChange,
+  sortableKeys = ALL_SORT_KEYS,
+}: Props) {
   // Subscribes to the units store. Every fmtAlt/fmtSpd/fmtDist call below
   // uses these closures; a unit toggle re-renders this component end-to-end.
   const { fmtAlt, fmtSpd, fmtDist, fmtTs, altLabel, spdLabel, distLabel } = useFormat();
@@ -160,24 +161,25 @@ export function FlightsTable({ flights, isLoading, error, sortBy, sortDir, onSor
         <TR>
           {cols.map((c) => {
             const label = c.label;
-            const isSortedHere = c.key === sortBy;
+            const sortKey = c.key !== null && sortableKeys.includes(c.key) ? c.key : null;
+            const isSortedHere = sortKey !== null && sortKey === sortBy;
             return (
               <TH
                 key={label}
                 className={cn(
                   c.hideOnMobile && 'hidden md:table-cell',
-                  c.key && 'cursor-pointer select-none',
+                  sortKey && 'cursor-pointer select-none',
                 )}
               >
-                {c.key ? (
+                {sortKey ? (
                   <button
                     type="button"
-                    onClick={() => toggleSort(c.key)}
+                    onClick={() => toggleSort(sortKey)}
                     className="flex items-center gap-1 font-medium uppercase tracking-wide hover:text-[var(--color-accent)]"
                     aria-sort={
                       isSortedHere ? (sortDir === 'asc' ? 'ascending' : 'descending') : 'none'
                     }
-                    data-testid={`flights-sort-${c.key}`}
+                    data-testid={`flights-sort-${sortKey}`}
                   >
                     {label}
                     {isSortedHere ? (

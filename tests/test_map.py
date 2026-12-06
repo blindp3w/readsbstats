@@ -489,6 +489,21 @@ class TestMapSnapshot:
         resp = client.get(f"/api/map/snapshot?at={old_ts}")
         assert resp.status_code == 400
 
+    def test_oldest_edge_tolerance_accepted(self, client, db_conn, monkeypatch):
+        """A2612-09: `at` up to 60 s older than the limit is tolerated (mirrors
+        the 60 s future tolerance) so clock skew / a second rollover at the
+        oldest end of the rewind window does not return 400."""
+        monkeypatch.setattr(config, "MAP_HISTORY_HOURS", 1)
+        at = int(time.time()) - 3600 - 30
+        resp = client.get(f"/api/map/snapshot?at={at}")
+        assert resp.status_code == 200
+
+    def test_beyond_oldest_edge_tolerance_rejected(self, client, db_conn, monkeypatch):
+        monkeypatch.setattr(config, "MAP_HISTORY_HOURS", 1)
+        at = int(time.time()) - 3600 - 61
+        resp = client.get(f"/api/map/snapshot?at={at}")
+        assert resp.status_code == 400
+
     def test_trail_included_by_default(self, client, db_conn):
         insert_flight_with_position(db_conn)
         data = client.get("/api/map/snapshot").json()

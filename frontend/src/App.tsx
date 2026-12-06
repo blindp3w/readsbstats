@@ -7,7 +7,7 @@ import { Nav } from '@/components/Nav';
 import { PageSkeleton } from '@/components/PageSkeleton';
 import { TooltipProvider } from '@/components/ui/Tooltip';
 import { basemapQuery } from '@/hooks/useBasemapStyle';
-import { useClockStore, hasStoredClockFormat } from '@/store/clockFormat';
+import { seedClockFormat } from '@/store/clockFormat';
 
 // App-shell layout. Permanent across route changes: nav, theme, toaster.
 // Lazy route chunks arrive via <Outlet/> + <Suspense/>.
@@ -16,8 +16,9 @@ import { useClockStore, hasStoredClockFormat } from '@/store/clockFormat';
 // 300 ms open delay; once one tooltip is shown, others within 500 ms open
 // immediately (skipDelayDuration) — feels responsive on dense controls.
 export default function App() {
-  // Seed clock format from /api/settings on first boot only. After the user
-  // has touched localStorage.rsbs_clock_format, their choice wins. Shares
+  // Seed clock format from /api/settings on every boot (seedClockFormat caches
+  // it for the next first paint). An explicit user override
+  // (localStorage.rsbs_clock_format_override) always wins. Shares
   // queryKey ['settings'] with the Settings page so we make only one request.
   //
   // Audit 2026-05-26: the seeding lives in a useEffect rather than the
@@ -43,9 +44,7 @@ export default function App() {
   useQuery(basemapQuery);
   useEffect(() => {
     const fmt = settingsQ.data?.time_format;
-    if (!hasStoredClockFormat() && (fmt === '12h' || fmt === '24h')) {
-      useClockStore.getState().setClockFormat(fmt);
-    }
+    if (fmt === '12h' || fmt === '24h') seedClockFormat(fmt);
   }, [settingsQ.data?.time_format]);
 
   // Keep `--rsbs-nav-h` in sync with the Nav's actual rendered height so

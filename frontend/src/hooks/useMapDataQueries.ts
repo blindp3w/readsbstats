@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { apiJson } from '@/lib/api';
+import { clampHist } from '@/lib/mapTime';
 import { type MapWindow } from '@/components/map/MapCommandBar';
 import { type Mode } from '@/components/map/MapModeControl';
 import { PLAYBACK_TICK_MS } from '@/hooks/useMapPlaybackState';
@@ -57,6 +58,10 @@ export interface MapDataPlayback {
   mode: Mode;
   rewindOffsetSec: number;
   histAt: number | null;
+  // Raw HIST time + window (see useMapPlaybackState). Optional so callers that
+  // only know `histAt` keep working.
+  histAtRaw?: number | null;
+  maxRewindSec?: number;
   playing: boolean;
   speed: number;
 }
@@ -87,6 +92,8 @@ export interface MapDataQueries {
 // key + queryFn derive from mode/rewindOffsetSec/histAt.
 export function useMapDataQueries(playback: MapDataPlayback): MapDataQueries {
   const { mode, rewindOffsetSec, histAt, playing, speed } = playback;
+  const histAtKey = playback.histAtRaw !== undefined ? playback.histAtRaw : histAt;
+  const maxRewindSec = playback.maxRewindSec;
 
   // ── overlays ──────────────────────────────────────────────────────────
   const [showHeatmap, setShowHeatmap] = useState(false);
@@ -111,11 +118,21 @@ export function useMapDataQueries(playback: MapDataPlayback): MapDataQueries {
   // inputs (mode + rewindOffsetSec + histAt) and `Date.now()` runs once
   // per actual fetch inside queryFn.
   const snapshot = useQuery<SnapshotResp>({
-    queryKey: ['map-snapshot', mode, mode === 'rewind' ? rewindOffsetSec : null, histAt ?? null],
+    // HIST keys on the raw time: the exposed histAt is re-clamped on every
+    // nowSec tick at the oldest edge, which would refetch (and blank the map,
+    // no placeholderData outside Live) every 10 s while parked (A2612-09).
+    queryKey: ['map-snapshot', mode, mode === 'rewind' ? rewindOffsetSec : null, histAtKey ?? null],
     queryFn: () => {
       const qs = new URLSearchParams({ trail: '20' });
       let at: number | null = null;
-      if (mode === 'hist') at = histAt;
+      if (mode === 'hist') {
+        // Clamp with a fresh clock at fetch time so a refetch (focus, retry)
+        // of a parked position never sends an `at` past the history limit.
+        at =
+          histAtKey != null && maxRewindSec != null
+            ? clampHist(histAtKey, Math.floor(Date.now() / 1000), maxRewindSec)
+            : histAt;
+      }
       else if (mode === 'rewind') at = Math.floor(Date.now() / 1000) - rewindOffsetSec;
       if (at != null) qs.set('at', String(at));
       return apiJson<SnapshotResp>(`map/snapshot?${qs.toString()}`);

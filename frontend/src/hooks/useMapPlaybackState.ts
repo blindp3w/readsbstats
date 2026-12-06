@@ -6,6 +6,7 @@ import {
   clampHist,
   composeUnix,
   describeRewind,
+  oldestOffsetSec,
   pad2,
   startOfDayLocal,
   unixToHHMM,
@@ -23,6 +24,10 @@ export interface MapPlaybackState {
   mode: Mode;
   rewindOffsetSec: number;
   histAt: number | null;
+  // HIST time as last set (before the render-time re-clamp). The snapshot query
+  // keys on it so a parked position doesn't refetch on every nowSec tick.
+  histAtRaw: number | null;
+  maxRewindSec: number;
   playing: boolean;
   speed: PlaybackSpeed;
   nowSec: number;
@@ -55,7 +60,7 @@ export function useMapPlaybackState(maxRewindSec: number): MapPlaybackState {
   // ── core state ─────────────────────────────────────────────────────────
   const [mode, setMode] = useState<Mode>('live');
   const [rewindOffsetSec, setRewindOffsetSec] = useState(0);
-  const [histAt, setHistAt] = useState<number | null>(null);
+  const [histAtRaw, setHistAt] = useState<number | null>(null);
 
   // ── playback ──────────────────────────────────────────────────────────
   const [playing, setPlaying] = useState(false);
@@ -74,6 +79,13 @@ export function useMapPlaybackState(maxRewindSec: number): MapPlaybackState {
     const id = window.setInterval(tick, 10_000);
     return () => window.clearInterval(id);
   }, []);
+
+  // A paused HIST position drifts toward the oldest edge as real time passes
+  // (the bound moves with `nowSec`). Re-clamp during render rather than in an
+  // effect (react-hooks/set-state-in-effect): the exposed `histAt` (hence the
+  // snapshot query key) is always in bounds. At the edge the key then moves
+  // with `nowSec`, i.e. one refetch per 10 s refresh, and never a 400. (A2612-09)
+  const histAt = histAtRaw == null ? null : clampHist(histAtRaw, nowSec, maxRewindSec);
 
   // ── playback tick — advance scrub forward per real second ──────────────
   useEffect(() => {
@@ -99,8 +111,9 @@ export function useMapPlaybackState(maxRewindSec: number): MapPlaybackState {
         // on catch-up, mirror the rewind branch and flip back to 'live'
         // (otherwise the UI sat in HIST mode with playback stopped).
         // Clamp the non-terminal advance against the same fresh clock used
-        // for the catch-up check (matches clampHist's [now-MAX, now] bounds)
-        // to avoid one-tick overshoot.
+        // for the catch-up check (clampHist's bounds) to avoid one-tick
+        // overshoot, and to pull a position that drifted behind the oldest
+        // edge while paused back inside it (A2612-09).
         setHistAt((v) => {
           if (v == null) return v;
           const nowSec = Math.floor(Date.now() / 1000);
@@ -110,7 +123,7 @@ export function useMapPlaybackState(maxRewindSec: number): MapPlaybackState {
             setMode('live');
             return nowSec;
           }
-          return Math.max(nowSec - maxRewindSec, Math.min(nowSec, next));
+          return clampHist(next, nowSec, maxRewindSec);
         });
       }
     }, PLAYBACK_TICK_MS);
@@ -133,7 +146,8 @@ export function useMapPlaybackState(maxRewindSec: number): MapPlaybackState {
     if (next === 'rewind') {
       // If coming from HIST with a chosen time, preserve it as an offset.
       if (mode === 'hist' && histAt != null) {
-        setRewindOffsetSec(Math.max(0, nowSec - histAt));
+        // Capped one margin inside the server's history limit (A2612-09).
+        setRewindOffsetSec(Math.min(oldestOffsetSec(maxRewindSec), Math.max(0, nowSec - histAt)));
         setHistAt(null);
       }
       setPlaying(false);
@@ -173,7 +187,7 @@ export function useMapPlaybackState(maxRewindSec: number): MapPlaybackState {
     if (mode === 'hist' && histAt != null) {
       const dayStart = startOfDayLocal(histAt);
       const dayEnd = dayStart + 86400 - 1;
-      const min = Math.max(dayStart, nowSec - maxRewindSec);
+      const min = Math.max(dayStart, nowSec - oldestOffsetSec(maxRewindSec));
       const max = Math.min(dayEnd, nowSec);
       return {
         scrubMin: min,
@@ -185,7 +199,7 @@ export function useMapPlaybackState(maxRewindSec: number): MapPlaybackState {
     // rewind (or hist with no date — won't show Row 2 but compute anyway)
     return {
       scrubMin: 0,
-      scrubMax: maxRewindSec,
+      scrubMax: oldestOffsetSec(maxRewindSec),
       scrubValue: rewindOffsetSec,
       rewindLabel: describeRewind(rewindOffsetSec),
     };
@@ -203,11 +217,13 @@ export function useMapPlaybackState(maxRewindSec: number): MapPlaybackState {
   const onSeek = (deltaSec: number) => {
     if (mode === 'rewind') {
       // delta>0 = go back; delta<0 = advance
-      setRewindOffsetSec((v) => Math.max(0, Math.min(maxRewindSec, v + deltaSec)));
+      setRewindOffsetSec((v) => Math.max(0, Math.min(oldestOffsetSec(maxRewindSec), v + deltaSec)));
     } else if (mode === 'hist') {
       // Same convention as rewind: delta>0 = go back. hist stores an absolute
       // timestamp, so "back" means a smaller ts → subtract deltaSec.
-      setHistAt((v) => (v == null ? v : clampHist(v - deltaSec, nowSec, maxRewindSec)));
+      // Seek from the displayed (re-clamped) time, not the raw state: after
+      // parking at the oldest edge the raw value lags behind it.
+      if (histAt != null) setHistAt(clampHist(histAt - deltaSec, nowSec, maxRewindSec));
     }
   };
   const onJumpNow = () => {
@@ -221,6 +237,8 @@ export function useMapPlaybackState(maxRewindSec: number): MapPlaybackState {
     mode,
     rewindOffsetSec,
     histAt,
+    histAtRaw,
+    maxRewindSec,
     playing,
     speed,
     nowSec,

@@ -109,3 +109,27 @@ describe('useMapDataQueries rewind refetch', () => {
     for (let i = 1; i < ats.length; i++) expect(ats[i]).toBeGreaterThan(ats[i - 1]);
   });
 });
+
+// Branch review (A2612-09 follow-up): the exposed histAt is re-clamped on every
+// nowSec tick, so keying the snapshot on it refetched (and, with no
+// placeholderData outside Live, blanked the map) every 10 s while parked at the
+// oldest edge. The key uses the raw HIST time; `at` is clamped with a fresh
+// clock when a fetch actually runs.
+describe('useMapDataQueries — HIST parked at the oldest edge', () => {
+  it('keeps one snapshot while parked and sends an in-bounds at', async () => {
+    vi.setSystemTime(new Date('2026-06-05T12:00:00Z'));
+    const hook = renderHook(() => useBoth(), { wrapper: makeWrapper() });
+    act(() => hook.result.current.playback.handleModeChange('hist'));
+    act(() => hook.result.current.playback.onSeek(MAX_REWIND * 2)); // to the oldest edge
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    const fetched = snapshotAts().length;
+    expect(fetched).toBeGreaterThan(0);
+    const now = Math.floor(Date.now() / 1000);
+    expect(snapshotAts().at(-1)!).toBeGreaterThan(now - MAX_REWIND);
+
+    await advanceSeconds(30); // three nowSec ticks
+    expect(snapshotAts().length).toBe(fetched);
+  });
+});

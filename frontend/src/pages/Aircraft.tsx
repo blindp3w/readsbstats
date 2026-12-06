@@ -13,7 +13,8 @@ import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { FlagBadge } from '@/components/FlagBadge';
 import { PhotoLightbox } from '@/components/PhotoLightbox';
-import { FlightsTable, type Flight, type SortKey, type SortDir } from '@/components/FlightsTable';
+import { FlightsTable, type Flight, type SortDir } from '@/components/FlightsTable';
+import { ALL_SORT_KEYS, isSortKey, type SortKey } from '@/components/flightsSort';
 import { Pagination } from '@/components/Pagination';
 import { AcarsPanel } from '@/components/vdl2/AcarsPanel';
 import { fmtDur } from '@/lib/format';
@@ -44,20 +45,10 @@ interface AircraftFlightsResp {
 }
 
 const PAGE_SIZE = 100;
-const SORT_KEYS: SortKey[] = [
-  'first_seen',
-  'duration_sec',
-  'callsign',
-  'aircraft_type',
-  'max_alt_baro',
-  'max_gs',
-  'max_distance_nm',
-  'total_positions',
-  'origin_icao',
-];
-function isSortKey(s: string): s is SortKey {
-  return (SORT_KEYS as string[]).includes(s);
-}
+// icao_hex / registration are constant for one airframe — not sortable here.
+const AIRCRAFT_SORT_KEYS: readonly SortKey[] = ALL_SORT_KEYS.filter(
+  (k) => k !== 'icao_hex' && k !== 'registration',
+);
 
 export default function AircraftPage() {
   const { icao: rawIcao } = useParams<{ icao: string }>();
@@ -67,7 +58,9 @@ export default function AircraftPage() {
   const [sortDirRaw] = useSearchParam('sort_dir', 'desc');
   const [offset, setOffset] = useSearchParam('offset', 0);
   const update = useSearchParamBatch();
-  const sortBy: SortKey = isSortKey(String(sortByRaw)) ? (sortByRaw as SortKey) : 'first_seen';
+  const sortByStr = String(sortByRaw);
+  const sortBy: SortKey =
+    isSortKey(sortByStr) && AIRCRAFT_SORT_KEYS.includes(sortByStr) ? sortByStr : 'first_seen';
   const sortDir: SortDir = String(sortDirRaw) === 'asc' ? 'asc' : 'desc';
   const { fmtTs } = useFormat();
 
@@ -152,6 +145,7 @@ export default function AircraftPage() {
             error={flightsQ.isError ? (flightsQ.error as Error) : null}
             sortBy={sortBy}
             sortDir={sortDir}
+            sortableKeys={AIRCRAFT_SORT_KEYS}
             onSortChange={(k, d) => {
               update({ sort_by: k, sort_dir: d, offset: null });
             }}

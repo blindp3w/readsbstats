@@ -13,6 +13,8 @@ import {
   composeUnix,
   startOfDayLocal,
   clampHist,
+  oldestOffsetSec,
+  HISTORY_EDGE_MARGIN_SEC,
 } from '@/lib/mapTime';
 
 describe('describeRewind', () => {
@@ -86,12 +88,33 @@ describe('clampHist', () => {
     expect(clampHist(now + 5000, now, maxRewind)).toBe(now);
   });
 
-  it('clamps a too-old value up to nowSec - maxRewindSec', () => {
-    expect(clampHist(now - maxRewind - 5000, now, maxRewind)).toBe(now - maxRewind);
+  it('clamps a too-old value up to the oldest allowed edge (server limit + margin)', () => {
+    expect(clampHist(now - maxRewind - 5000, now, maxRewind)).toBe(
+      now - maxRewind + HISTORY_EDGE_MARGIN_SEC,
+    );
   });
 
-  it('keeps the exact bounds', () => {
+  it('keeps the exact bounds (lower bound sits one margin inside the server limit)', () => {
     expect(clampHist(now, now, maxRewind)).toBe(now);
-    expect(clampHist(now - maxRewind, now, maxRewind)).toBe(now - maxRewind);
+    expect(clampHist(now - maxRewind + HISTORY_EDGE_MARGIN_SEC, now, maxRewind)).toBe(
+      now - maxRewind + HISTORY_EDGE_MARGIN_SEC,
+    );
+  });
+
+  it('never returns a value at or beyond the server limit (A2612-09)', () => {
+    // A value exactly at now - maxRewind used to be accepted and then went
+    // out of bounds as the clock advanced / skewed, giving HTTP 400.
+    expect(clampHist(now - maxRewind, now, maxRewind)).toBeGreaterThan(now - maxRewind);
+    expect(clampHist(now - maxRewind + 10, now, maxRewind)).toBe(
+      now - maxRewind + HISTORY_EDGE_MARGIN_SEC,
+    );
+  });
+});
+
+describe('oldestOffsetSec', () => {
+  it('is the max rewind minus the edge margin', () => {
+    expect(HISTORY_EDGE_MARGIN_SEC).toBe(60);
+    expect(oldestOffsetSec(24 * 3600)).toBe(24 * 3600 - 60);
+    expect(oldestOffsetSec(3600)).toBe(3540);
   });
 });
