@@ -5,6 +5,41 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 2.35.19 — 2026-12-07
+
+Test hardening from the 2026-12-04 codebase audit, plus one nginx header
+fix. No schema or application code changes. The nginx change takes effect
+when `update.sh` reloads nginx during a normal code deploy.
+
+### Security
+
+- **Favicon security headers.** In nginx, an `add_header` in a child
+  `location` drops every header set by the parent, so `/stats/favicon.svg`
+  was served with only `Cache-Control` and `X-Content-Type-Options`. It now
+  also sends `X-Frame-Options`, `Referrer-Policy` and a
+  `Content-Security-Policy: default-src 'none'`. A new test requires
+  `X-Frame-Options`, `X-Content-Type-Options` and `Referrer-Policy` in every
+  location and a CSP on the page, API and favicon locations, and checks that
+  the CSP hash still matches the inline theme script in
+  `frontend/index.html`.
+
+### Tests
+
+- Replaced tests that could not catch their own regression: the RRD
+  importer's DERIVE ×60 conversion, the on-disk position source codes, the
+  Telegram type-photo note and caption clamping, the bearing backfill cursor,
+  legacy rollup index drops, the equal-timestamp ghost check and the
+  enrichment cache lock.
+- New boundary tests: the rollup UTC day, the LTTB area term, fastest-record
+  speed caps, map rollup day cutoffs, photo host allowlist suffixes, gallery
+  photo URL allowlist, photo cache expiry, the failure-alert script and the
+  collector restart after a failed database update.
+- Frontend: map coordinate order, the 10 s live poll, History, Aircraft and
+  Gallery query parameters, the watchlist add request, the Stats default
+  range and the flight position-log limit.
+- Every new test was checked against a deliberate code change (mutation)
+  that it must catch. Duplicate tests were removed or merged.
+
 ## 2.35.18 — 2026-12-07
 
 MCP and VDL2 fixes from the 2026-12-04 codebase audit. No schema changes; a
