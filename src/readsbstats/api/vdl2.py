@@ -105,7 +105,12 @@ def _fts_match(q: str) -> str:
     phrase (so punctuation can't raise a syntax error), and AND them — so
     'gate EPWA' matches messages containing both terms, not only the exact
     adjacent phrase. Capped at 8 terms."""
-    terms = re.findall(r"[\w.-]+", q, flags=re.UNICODE)
+    # Drop terms with no letter/digit ('-', '.', '_', '---'): unicode61 treats
+    # them as separators, so they'd be zero-token phrases that match no row and
+    # sink the whole AND. Filter before the cap; note '_' is \w in Python.
+    terms = [
+        t for t in re.findall(r"[\w.-]+", q, flags=re.UNICODE) if re.search(r"[^\W_]", t)
+    ]
     if not terms:
         return '""'
     return " AND ".join('"' + t.replace('"', '""') + '"' for t in terms[:8])

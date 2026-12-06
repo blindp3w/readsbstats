@@ -103,6 +103,21 @@ class TestMessagesFeed:
         r = client.get('/api/vdl2/messages?q=gate "12" (EPWA)')
         assert r.status_code == 200
 
+    @pytest.mark.parametrize("junk", ["-", ".", "------", "_", "___", "-%20_%20."])
+    def test_fts_separator_only_term_is_dropped(self, client, junk):
+        # A term made only of FTS5 separators ('-', '.', '_') tokenizes to zero
+        # tokens; AND-ing that phrase used to wipe out every match.
+        plain = client.get("/api/vdl2/messages?q=report").json()["messages"]
+        assert plain, "seed must contain 'report'"
+        for q in (f"report%20{junk}", f"{junk}%20report"):
+            got = client.get(f"/api/vdl2/messages?q={q}").json()["messages"]
+            assert [m["id"] for m in got] == [m["id"] for m in plain], q
+
+    @pytest.mark.parametrize("junk", ["-", ".", "_", "___"])
+    def test_fts_separator_only_query_returns_empty_not_full_feed(self, client, junk):
+        data = client.get(f"/api/vdl2/messages?q={junk}").json()
+        assert data["messages"] == []
+
     def test_raw_excluded_from_list(self, client):
         data = client.get("/api/vdl2/messages?limit=1").json()
         assert "raw" not in data["messages"][0]
@@ -273,6 +288,13 @@ class TestNoFtsFallback:
         # No `q` at all still returns the full feed (the guard is q-specific).
         allmsgs = nofts_client.get("/api/vdl2/messages").json()
         assert len(allmsgs["messages"]) == 3
+
+    def test_separator_term_no_fts_is_whole_string_like(self, nofts_client):
+        # The LIKE fallback matches the whole stripped string as a substring and
+        # is deliberately unchanged: "krakow -" is not a substring of any body.
+        r = nofts_client.get("/api/vdl2/messages?q=krakow%20-")
+        assert r.status_code == 200
+        assert r.json()["messages"] == []
 
     def test_short_query_no_fts_per_aircraft_returns_empty(self, nofts_client):
         # Same guard on the per-airframe endpoint (shares _query_messages).
@@ -1477,6 +1499,25 @@ class TestEdgeBranches:
         # Pure punctuation tokenizes to nothing — the MATCH expr must stay a
         # valid (matches-nothing) phrase, not raise an FTS syntax error.
         assert vdl2_api._fts_match("!!! ???") == '""'
+
+    def test_fts_match_drops_separator_only_terms(self):
+        # Terms with no letter/digit ('-', '.', '_') are zero-token FTS5 phrases
+        # that would make the AND match nothing.
+        assert vdl2_api._fts_match("report - _ .") == '"report"'
+        assert vdl2_api._fts_match("___ report ------") == '"report"'
+        assert vdl2_api._fts_match("- . _") == '""'
+
+    def test_fts_match_keeps_terms_with_a_token(self):
+        assert vdl2_api._fts_match("-5") == '"-5"'
+        assert vdl2_api._fts_match("a.b") == '"a.b"'
+        assert vdl2_api._fts_match("foo_bar") == '"foo_bar"'
+
+    def test_fts_match_cap_counts_only_usable_terms(self):
+        q = " ".join(["-"] * 8 + ["alpha", "beta"])
+        assert vdl2_api._fts_match(q) == '"alpha" AND "beta"'
+        out = vdl2_api._fts_match(" ".join(f"w{i}" for i in range(10)))
+        assert out.count(" AND ") == 7
+        assert '"w7"' in out and '"w8"' not in out
 
     def test_timeseries_bucket_spans(self):
         assert vdl2_api._timeseries_bucket(3_600) == 60
