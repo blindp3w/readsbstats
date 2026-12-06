@@ -21,6 +21,7 @@ from readsbstats.api import feeders
 from readsbstats.api import settings as settings_mod
 from readsbstats.api import airspace as airspace_mod
 from readsbstats.api import stats as stats_mod
+from readsbstats.api import aircraft as aircraft_mod
 from readsbstats.photo_sources import PhotoResult
 
 
@@ -3355,7 +3356,8 @@ class TestPhotoFallback:
         assert row is not None
         assert row["thumbnail_url"] is None
 
-    def test_fallback_also_works_on_icao_photo_endpoint(self, client, monkeypatch):
+    def test_fallback_also_works_on_icao_photo_endpoint(self, client, db_conn, monkeypatch):
+        insert_flight(db_conn, icao="aabbcc")
         monkeypatch.setattr(photo_sources, "fetch_photo", lambda icao: PhotoResult(
             thumbnail_url="https://airport-data.com/t.jpg",
             large_url="https://airport-data.com/t.jpg",
@@ -4224,8 +4226,10 @@ class TestApiFlaggedAircraft:
 
     # sort_by/sort_dir go through the _FLAGGED_SORT_COLS allowlist and an
     # explicit ASC/DESC ternary (A13-077) — pin the injection-safety the same
-    # way /api/flights pins _SORT_COLS. Each distinct query string is its own
-    # cache key, so no cache clearing is needed between requests.
+    # way /api/flights pins _SORT_COLS. The cache key is built from the RESOLVED
+    # branch/column/direction (A2612-12), so differently spelled requests that
+    # resolve identically share an entry; the autouse-style `client` fixture
+    # clears the cache per test.
 
     def test_flagged_sort_by_injection_falls_back_to_default(self, client, db_conn):
         _insert_aircraft_db(db_conn, "aabbcc", flags=1)
@@ -4303,9 +4307,65 @@ class TestApiFlaggedAircraft:
         assert ac["photographer"] is None
         assert ac["is_type_photo"] is False
         # The cached entry itself must hold the suppressed value, not the raw URL.
-        cached = cache._get_cache(f"flagged:None:None:None:{config.DEFAULT_PAGE_SIZE}:0")
+        cached = cache._get_cache(f"flagged:all:last_seen:DESC:{config.DEFAULT_PAGE_SIZE}:0")
         assert cached is not None
         assert cached["aircraft"][0]["thumbnail_url"] is None
+
+    def test_equivalent_requests_share_one_compute_and_cache_key(self, client, monkeypatch):
+        # A2612-12: junk sort_by, ASC vs asc, flags=junk vs no flags all resolve
+        # to the same (branch, column, direction) -> one compute, one cache entry.
+        calls = []
+        orig = aircraft_mod._compute_flagged
+
+        def counting(*a, **k):
+            calls.append(a)
+            return orig(*a, **k)
+
+        monkeypatch.setattr(aircraft_mod, "_compute_flagged", counting)
+        for q in ("", "?sort_by=junk", "?sort_by=last_seen", "?flags=junk",
+                  "?sort_dir=desc", "?sort_dir=garbage", "?flags=all&sort_by=%27;DROP"):
+            assert client.get(f"/api/aircraft/flagged{q}").status_code == 200
+        assert len(calls) == 1
+        asc = ("?sort_dir=asc", "?sort_dir=ASC", "?sort_dir=Asc")
+        for q in asc:
+            assert client.get(f"/api/aircraft/flagged{q}").status_code == 200
+        assert len(calls) == 2
+        keys = [k for k in cache._cache if k.startswith("flagged:")]
+        assert sorted(keys) == sorted([
+            f"flagged:all:last_seen:DESC:{config.DEFAULT_PAGE_SIZE}:0",
+            f"flagged:all:last_seen:ASC:{config.DEFAULT_PAGE_SIZE}:0",
+        ])
+
+    def test_concurrent_cold_requests_compute_once(self, client, monkeypatch):
+        import threading
+        calls = []
+        started = threading.Event()
+        release = threading.Event()
+
+        def slow(flag_branch, order_col, order_dir, limit, offset):
+            calls.append((flag_branch, order_col, order_dir, limit, offset))
+            started.set()
+            release.wait(2)
+            return {"total": 0, "aircraft": []}
+
+        monkeypatch.setattr(aircraft_mod, "_compute_flagged", slow)
+        results = []
+
+        def hit():
+            results.append(aircraft_mod.api_aircraft_flagged(
+                flags=None, limit=50, offset=0, sort_by=None, sort_dir=None))
+
+        t1 = threading.Thread(target=hit)
+        t2 = threading.Thread(target=hit)
+        t1.start()
+        assert started.wait(2), "first request never entered compute"
+        t2.start()
+        time.sleep(0.05)
+        release.set()
+        t1.join(2)
+        t2.join(2)
+        assert len(calls) == 1
+        assert results == [{"total": 0, "aircraft": []}] * 2
 
     def test_grouped_metadata_is_deterministic_latest_flight(self, client, db_conn):
         # BE-15 (Audit 2026-05-31): two flights for one ICAO with conflicting
@@ -5242,7 +5302,61 @@ class TestParseIcaoPath:
 
 
 class TestApiAircraftPhoto:
+    @staticmethod
+    def _known(db_conn, icao="aabbcc"):
+        """Make the ICAO a receiver-known aircraft (A2612-01: unknown ICAOs
+        never reach the photo lookup)."""
+        db_conn.execute(
+            "INSERT OR REPLACE INTO aircraft_db (icao_hex, registration, type_code, type_desc, flags) "
+            "VALUES (?,NULL,NULL,NULL,0)", (icao,))
+        db_conn.commit()
+
+    def test_unknown_icao_makes_no_upstream_call_and_no_photos_row(self, client, db_conn, monkeypatch):
+        # A2612-01: a well-formed ICAO this receiver never saw must not drive
+        # the upstream ladder nor write a photos row.
+        def _boom(*a, **k):
+            raise AssertionError("photo lookup must not run for an unknown ICAO")
+        monkeypatch.setattr(photo_sources, "fetch_photo_with_status", _boom)
+        monkeypatch.setattr(photo_sources, "fetch_photo", _boom)
+        monkeypatch.setattr(_photos, "_fetch_photo", _boom)
+        monkeypatch.setattr(_photos, "_fetch_type_photo", _boom)
+        r = client.get("/api/aircraft/abcdef/photo")
+        assert r.status_code == 200
+        assert r.json() is None
+        assert db_conn.execute("SELECT COUNT(*) FROM photos").fetchone()[0] == 0
+        assert db_conn.execute("SELECT COUNT(*) FROM type_photos").fetchone()[0] == 0
+
+    def test_known_via_aircraft_db_only_runs_lookup(self, client, db_conn, monkeypatch):
+        self._known(db_conn, "abcdef")
+        calls = []
+        monkeypatch.setattr(photo_sources, "fetch_photo",
+                            lambda icao: calls.append(icao) or None)
+        r = client.get("/api/aircraft/abcdef/photo")
+        assert r.status_code == 200
+        assert r.json() is None
+        assert calls == ["abcdef"]
+
+    def test_known_via_flight_only_runs_lookup(self, client, db_conn, monkeypatch):
+        insert_flight(db_conn, icao="abcdef")
+        calls = []
+        monkeypatch.setattr(photo_sources, "fetch_photo",
+                            lambda icao: calls.append(icao) or None)
+        assert client.get("/api/aircraft/abcdef/photo").json() is None
+        assert calls == ["abcdef"]
+
+    def test_known_via_adsbx_override_only_runs_lookup(self, client, db_conn, monkeypatch):
+        db_conn.execute(
+            "INSERT INTO adsbx_overrides (icao_hex, flags, first_seen, last_seen) "
+            "VALUES ('abcdef', 1, ?, ?)", (int(time.time()), int(time.time())))
+        db_conn.commit()
+        calls = []
+        monkeypatch.setattr(photo_sources, "fetch_photo",
+                            lambda icao: calls.append(icao) or None)
+        assert client.get("/api/aircraft/abcdef/photo").json() is None
+        assert calls == ["abcdef"]
+
     def test_cached_photo_returned(self, client, db_conn):
+        self._known(db_conn)
         db_conn.execute(
             "INSERT INTO photos VALUES (?,?,?,?,?,?)",
             ("aabbcc", "https://plnspttrs.net/t.jpg", "https://plnspttrs.net/l.jpg", "https://plnspttrs.net/link", "Alice", int(time.time())),
@@ -5254,6 +5368,14 @@ class TestApiAircraftPhoto:
         assert data["thumbnail_url"] == "https://plnspttrs.net/t.jpg"
 
     def test_no_photo_returns_null(self, client, monkeypatch):
+        # Unknown ICAO: 200 null (no upstream lookup at all, A2612-01).
+        monkeypatch.setattr(photo_sources, "fetch_photo", lambda icao: None)
+        r = client.get("/api/aircraft/aabbcc/photo")
+        assert r.status_code == 200
+        assert r.json() is None
+
+    def test_known_aircraft_without_photo_returns_null(self, client, db_conn, monkeypatch):
+        self._known(db_conn)
         monkeypatch.setattr(photo_sources, "fetch_photo", lambda icao: None)
         r = client.get("/api/aircraft/aabbcc/photo")
         assert r.status_code == 200
@@ -5269,6 +5391,7 @@ class TestApiAircraftPhoto:
         assert client.get("/api/aircraft/abc/photo").status_code == 404
 
     def test_specific_photo_annotated_with_is_type_photo_false(self, client, db_conn):
+        self._known(db_conn)
         db_conn.execute(
             "INSERT INTO photos VALUES (?,?,?,?,?,?)",
             ("aabbcc", "https://plnspttrs.net/t.jpg", "https://plnspttrs.net/l.jpg", "https://plnspttrs.net/link", "Alice", int(time.time())),
@@ -5432,6 +5555,8 @@ class TestFetchTypePhoto:
         assert data["type_desc"] == "Boeing 737-800"
 
     def test_aircraft_photo_no_type_fallback_when_no_type_code(self, client, db_conn, monkeypatch):
+        # Known aircraft (a flight) that carries no type anywhere.
+        insert_flight(db_conn, icao="aabbcc", aircraft_type=None)
         monkeypatch.setattr(photo_sources, "fetch_photo", lambda icao: None)
         r = client.get("/api/aircraft/aabbcc/photo")
         assert r.status_code == 200

@@ -41,6 +41,10 @@ _CACHE_LOCK = threading.RLock()
 # computes of filtered stats:{from}:{to} keys take the same lock (see
 # api/stats.py); warm-cache hits never reach it.
 _stats_compute_lock = threading.Lock()
+# Same single-flight idea for the flagged-gallery scan (api/aircraft.py): the
+# ``flagged:*`` keys are heavy (flag bitmask over two LEFT JOINs), so a burst of
+# identical cold requests computes once.
+_flagged_compute_lock = threading.Lock()
 _CACHE_MAX_ENTRIES = 256
 _CACHE_TTLS: dict[str, int] = {
     "stats":        7200,  # 2 h — all-time payload is prewarmed & very stable. Filtered

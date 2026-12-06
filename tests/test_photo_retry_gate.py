@@ -31,6 +31,9 @@ TYPE_URL = "https://plnspttrs.net/type.jpg"
 def db_conn():
     conn = make_db()
     enrichment.clear_cache()
+    # A2612-01: the photo endpoint only looks up aircraft this receiver knows.
+    conn.execute("INSERT INTO aircraft_db (icao_hex, flags) VALUES (?, 0)", (ICAO,))
+    conn.commit()
     yield conn
     conn.close()
 
@@ -147,7 +150,7 @@ class TestErrorGate:
 
     def test_gated_miss_still_falls_back_to_type_photo(self, client, db_conn, upstream):
         db_conn.execute(
-            "INSERT INTO aircraft_db (icao_hex, registration, type_code, type_desc) "
+            "INSERT OR REPLACE INTO aircraft_db (icao_hex, registration, type_code, type_desc) "
             "VALUES (?,?,?,?)", (ICAO, "SP-ABC", "B738", "BOEING 737-800"))
         db_conn.execute(
             "INSERT INTO type_photos VALUES (?,?,?,?,?,?)",

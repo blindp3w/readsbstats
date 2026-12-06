@@ -267,8 +267,9 @@ def build_server(api: ApiClient, limiter: limits.Limiter) -> MCPServer:
 
     @mcp.tool(annotations=READ)
     async def aircraft_photo(ctx: Context, icao_hex: IcaoHex) -> CallToolResult:
-        """Link to a photo of one aircraft (or of its type when none exists). The first
-        request for an aircraft can take up to 25 s; separate hourly budget."""
+        """Link to a photo of one aircraft (or of its type when none exists); null for an
+        aircraft this receiver has never seen. The first request for an aircraft can take
+        up to 25 s; separate hourly budget."""
         async def body(_, located):
             try:
                 raw = await api.call("aircraft_photo", path={"icao_hex": icao_hex})

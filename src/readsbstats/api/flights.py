@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import csv
 import io
+from datetime import datetime
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Path, Query
 from fastapi.responses import Response, StreamingResponse
 
 from .. import config, database, downsample, enrichment, posenc, schemas
@@ -34,8 +35,10 @@ def api_flights(
     date: str | None = Query(None, description="YYYY-MM-DD (receiver local time)"),
     date_from: str | None = Query(None, description="YYYY-MM-DD inclusive range start (receiver local time)"),
     date_to:   str | None = Query(None, description="YYYY-MM-DD inclusive range end (receiver local time)"),
-    from_ts: int | None = Query(None, alias="from", description="Unix timestamp range start (browser-local midnight)"),
-    to_ts:   int | None = Query(None, alias="to",   description="Unix timestamp range end (browser-local midnight of next day)"),
+    from_ts: int | None = Query(None, alias="from", ge=-_deps.EPOCH_MAX, le=_deps.EPOCH_MAX,
+        description="Unix timestamp range start (browser-local midnight)"),
+    to_ts:   int | None = Query(None, alias="to",   ge=-_deps.EPOCH_MAX, le=_deps.EPOCH_MAX,
+        description="Unix timestamp range end (browser-local midnight of next day)"),
     icao: str | None = Query(None),
     callsign: str | None = Query(None),
     registration: str | None = Query(None),
@@ -103,9 +106,9 @@ def api_flights_export(
     date: str | None = Query(None, description="YYYY-MM-DD (receiver local time)"),
     date_from: str | None = Query(None, description="YYYY-MM-DD inclusive range start (receiver local time)"),
     date_to:   str | None = Query(None, description="YYYY-MM-DD inclusive range end (receiver local time)"),
-    from_ts: int | None = Query(None, alias="from",
+    from_ts: int | None = Query(None, alias="from", ge=-_deps.EPOCH_MAX, le=_deps.EPOCH_MAX,
         description="Unix timestamp range start (browser-local midnight)"),
-    to_ts:   int | None = Query(None, alias="to",
+    to_ts:   int | None = Query(None, alias="to", ge=-_deps.EPOCH_MAX, le=_deps.EPOCH_MAX,
         description="Unix timestamp range end (browser-local midnight of next day)"),
     icao: str | None = Query(None),
     callsign: str | None = Query(None),
@@ -201,7 +204,11 @@ def api_flights_export(
             if own_conn is not None:
                 own_conn.close()
 
-    filename = f"flights_{date}.csv" if date else "flights.csv"
+    # A2612-11: build the name from the parsed day (already validated above) so
+    # it is ASCII + zero-padded; strptime accepts non-ASCII digits in %Y and
+    # unpadded fields, which would otherwise crash the latin-1 header encode.
+    filename = (f"flights_{datetime.strptime(date, '%Y-%m-%d').date().isoformat()}.csv"
+                if date else "flights.csv")
     return StreamingResponse(
         _iter_csv(),
         media_type="text/csv",
@@ -212,7 +219,7 @@ def api_flights_export(
 @router.get("/api/flights/{flight_id}", response_model=schemas.FlightDetailResponse,
             response_model_exclude_unset=True)
 def api_flight_detail(
-    flight_id: int,
+    flight_id: int = Path(..., ge=1, le=_deps.ID_MAX),
     include_positions: bool = Query(False),
 ) -> dict:
     conn = _deps.db()
@@ -267,9 +274,9 @@ def api_flight_detail(
             response_model=schemas.FlightPositionsResponse,
             response_model_exclude_unset=True)
 def api_flight_positions(
-    flight_id: int,
+    flight_id: int = Path(..., ge=1, le=_deps.ID_MAX),
     limit: int = Query(_deps._POSITIONS_DEFAULT_LIMIT, ge=1, le=_deps._POSITIONS_MAX_LIMIT),
-    offset: int = Query(0, ge=0),
+    offset: int = Query(0, ge=0, le=_deps.ID_MAX),
 ) -> dict:
     """Paginated raw positions for inspection. Uses the new
     ``idx_positions_flight_ts`` composite (3a) for the
@@ -301,7 +308,7 @@ def api_flight_positions(
             response_model=schemas.FlightPositionsChartResponse,
             response_model_exclude_unset=True)
 def api_flight_positions_chart(
-    flight_id: int,
+    flight_id: int = Path(..., ge=1, le=_deps.ID_MAX),
     target: int = Query(_deps._CHART_DEFAULT_TARGET, ge=2, le=_deps._CHART_MAX_TARGET),
 ) -> dict:
     """LTTB-downsampled positions for chart/map rendering.
@@ -355,7 +362,7 @@ def api_flight_positions_chart(
 @router.get("/api/flights/{flight_id}/photo",
             response_model=schemas.PhotoResponse | None,
             response_model_exclude_unset=True)
-async def api_flight_photo(flight_id: int) -> dict | None:
+async def api_flight_photo(flight_id: int = Path(..., ge=1, le=_deps.ID_MAX)) -> dict | None:
     row = _deps.db().execute(
         """
         SELECT t.icao_hex, t.type_code,
