@@ -24,6 +24,10 @@ export interface MapPlaybackState {
   mode: Mode;
   rewindOffsetSec: number;
   histAt: number | null;
+  // HIST time as last set (before the render-time re-clamp). The snapshot query
+  // keys on it so a parked position doesn't refetch on every nowSec tick.
+  histAtRaw: number | null;
+  maxRewindSec: number;
   playing: boolean;
   speed: PlaybackSpeed;
   nowSec: number;
@@ -217,7 +221,9 @@ export function useMapPlaybackState(maxRewindSec: number): MapPlaybackState {
     } else if (mode === 'hist') {
       // Same convention as rewind: delta>0 = go back. hist stores an absolute
       // timestamp, so "back" means a smaller ts → subtract deltaSec.
-      setHistAt((v) => (v == null ? v : clampHist(v - deltaSec, nowSec, maxRewindSec)));
+      // Seek from the displayed (re-clamped) time, not the raw state: after
+      // parking at the oldest edge the raw value lags behind it.
+      if (histAt != null) setHistAt(clampHist(histAt - deltaSec, nowSec, maxRewindSec));
     }
   };
   const onJumpNow = () => {
@@ -231,6 +237,8 @@ export function useMapPlaybackState(maxRewindSec: number): MapPlaybackState {
     mode,
     rewindOffsetSec,
     histAt,
+    histAtRaw,
+    maxRewindSec,
     playing,
     speed,
     nowSec,

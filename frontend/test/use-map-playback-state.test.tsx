@@ -68,6 +68,20 @@ describe('useMapPlaybackState oldest-edge bounds (A2612-09)', () => {
     expect(result.current.histAt).toBe(oldestAllowed());
   });
 
+  it('HIST forward seek after drifting at the edge moves from the displayed time', () => {
+    // Branch review: onSeek used the raw (pre-clamp) state, so after parking
+    // at the edge the first forward clicks only caught up with the drift.
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-06-05T12:00:00Z'));
+    const { result } = startHistAtOldest();
+    act(() => {
+      vi.advanceTimersByTime(600_000); // parked 10 min; the edge (and histAt) moved on
+    });
+    const before = result.current.histAt!;
+    act(() => result.current.onSeek(-600)); // +10 min
+    expect(result.current.histAt).toBe(before + 600);
+  });
+
   it('HIST paused at the oldest edge stays in bounds as real time passes', () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-06-05T12:00:00Z'));
