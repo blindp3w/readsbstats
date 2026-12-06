@@ -7,8 +7,48 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## 2.35.16 — 2026-12-06
 
-Documentation fixes from the 2026-12-05 documentation audit. No code or schema
-changes; nothing to deploy.
+API hardening from the 2026-12-04 codebase audit, plus documentation fixes from
+the 2026-12-05 documentation audit. No schema changes; a normal code deploy.
+
+### Security
+
+- **No photo lookups for aircraft never seen.** `/api/aircraft/{icao}/photo`
+  ran the upstream photo ladder (Planespotters, airport-data, hexdb) and stored a
+  permanent "no photo" row for any well-formed ICAO, so a client could walk the
+  hex space and drive outbound calls. It now returns `null` straight away unless
+  the aircraft has a flight, `aircraft_db` or `adsbx_overrides` row. Side effect:
+  an ICAO that is on the watchlist but was never received shows no photo.
+- **Receiver coordinates stay out of the journal.** HTTP error and policy
+  messages from outbound calls logged the full request URL, and the ADSBx area
+  call carries the receiver's latitude and longitude in its path. They now log
+  only the scheme and host (`describe_exc` logs the method and host).
+
+### Fixed
+
+- **Out-of-range numbers return 422, not 500.** `from`/`to` on `/api/flights`,
+  the CSV export, `/api/stats` and `/api/metrics`, `at` on the map snapshot,
+  flight and watchlist ids, and the positions `offset` are now bounded. The CSV
+  export with `from=2**70` returned an empty 200 before.
+- **CSV export filename** is built from the parsed day: a `date` with
+  full-width digits caused a 500, and `2026-1-1` now gives
+  `flights_2026-01-01.csv`.
+- **Flagged gallery cache.** The cache key uses the resolved filter and sort,
+  so junk or differently-cased parameters reuse one entry, and concurrent cold
+  requests compute once.
+- **`db_updater` backfill** no longer rewrites flights that `aircraft_db` cannot
+  fill, and its "Backfilled N" count is now accurate.
+- **Maintenance scripts** (`purge_ghosts`, `purge_bad_gs`,
+  `purge_mlat_gs_spikes`, `rebuild_rollups`) exit with
+  `error: database not found` for a mistyped `--db` instead of creating an
+  empty database.
+- **Telegram bot:** a group message starting with `@` no longer raises
+  `IndexError` in the listener.
+- **ADSBx enrichment:** a `dbFlags` value of `1e999` (or a boolean) is treated as
+  absent instead of aborting the whole area poll.
+- **Outbound HTTPS with an explicit port** (urllib path) used `host:port` as the
+  TLS server name. Nothing in the tree uses such a URL today.
+- **`RSBS_PHOTO_CACHE_DAYS` / `RSBS_ROUTE_CACHE_DAYS`** below 1 fall back to the
+  default 30 (0 meant refetching on every view).
 
 ### Documentation
 
