@@ -880,9 +880,13 @@ class TestApiMetricsQueryValidation:
 
     def test_too_many_distinct_metrics_rejected(self, client):
         # More distinct names than columns exist → reject before the projection.
-        many = ",".join(f"col{i}" for i in range(50))  # 50 distinct > 44 columns
+        # 50 distinct names > len(_METRICS_COLS) (43). Unknown names also give
+        # 400, so assert the exact error to prove the count cap fired (it is
+        # checked before the unknown-name validation).
+        many = ",".join(f"col{i}" for i in range(50))
         r = client.get(f"/api/metrics?from=1000000&to=1000100&metrics={many}")
         assert r.status_code == 400
+        assert r.json() == {"error": "too many metrics"}
 
     def test_overlong_metrics_query_rejected(self, client):
         # The char cap bounds the parse work regardless of dedupe.
@@ -3639,6 +3643,38 @@ class TestPersonalRecords:
         assert f["icao_hex"] == "bb0002"
         assert f["max_gs"] == 600.0
 
+    # A2612-46.3: fastest-record GS cap is per class — military/unknown (flags
+    # & FLAG_MILITARY) up to MAX_GS_MILITARY_KTS, civil up to MAX_GS_CIVIL_KTS.
+    def test_fastest_military_900_allowed_civil_900_excluded(self, client, db_conn):
+        _insert_aircraft_db(db_conn, "ba0001", flags=config.FLAG_MILITARY)
+        insert_flight(db_conn, icao="ba0001", max_gs=900.0)   # military: under 1800
+        insert_flight(db_conn, icao="ba0002", max_gs=600.0)   # civil
+        f = client.get("/api/stats/records").json()["fastest"]
+        assert f["icao_hex"] == "ba0001"
+        assert f["max_gs"] == 900.0
+
+    def test_fastest_civil_900_excluded_falls_back_to_600(self, client, db_conn):
+        insert_flight(db_conn, icao="ba0003", max_gs=900.0)   # civil: over 750
+        insert_flight(db_conn, icao="ba0004", max_gs=600.0)
+        f = client.get("/api/stats/records").json()["fastest"]
+        assert f["icao_hex"] == "ba0004"
+        assert f["max_gs"] == 600.0
+
+    def test_fastest_civil_cap_edge_is_inclusive(self, client, db_conn):
+        insert_flight(db_conn, icao="ba0005", max_gs=float(config.MAX_GS_CIVIL_KTS))
+        insert_flight(db_conn, icao="ba0006", max_gs=config.MAX_GS_CIVIL_KTS + 1.0)
+        f = client.get("/api/stats/records").json()["fastest"]
+        assert f["icao_hex"] == "ba0005"
+
+    def test_fastest_military_cap_edge_is_inclusive(self, client, db_conn):
+        _insert_aircraft_db(db_conn, "ba0007", flags=config.FLAG_MILITARY)
+        _insert_aircraft_db(db_conn, "ba0008", flags=config.FLAG_MILITARY)
+        insert_flight(db_conn, icao="ba0007", max_gs=float(config.MAX_GS_MILITARY_KTS))
+        insert_flight(db_conn, icao="ba0008", max_gs=config.MAX_GS_MILITARY_KTS + 1.0)
+        insert_flight(db_conn, icao="ba0009", max_gs=100.0)
+        f = client.get("/api/stats/records").json()["fastest"]
+        assert f["icao_hex"] == "ba0007"
+
     def test_highest_picks_max_alt_baro(self, client, db_conn):
         insert_flight(db_conn, icao="cc0001", max_alt_baro=35000)
         insert_flight(db_conn, icao="cc0002", max_alt_baro=45000)
@@ -3747,23 +3783,56 @@ class TestAirspaceEndpoint:
         r2 = client.get("/api/airspace")
         assert r1.json() == r2.json()
 
-    def test_non_regular_file_returns_empty_collection(self, client, monkeypatch):
+    def test_non_regular_file_returns_empty_collection(self, client, monkeypatch, caplog):
         # improvements.md #73: a path that resolves but isn't a regular file
         # (device, FIFO, directory) must be rejected with an empty result.
         # /dev/null is portable and definitely not a regular file.
         monkeypatch.setattr(config, "AIRSPACE_GEOJSON", "/dev/null")
         cache._cache.clear()
-        r = client.get("/api/airspace")
+        with caplog.at_level(logging.WARNING, logger="web"):
+            r = client.get("/api/airspace")
         assert r.status_code == 200
         assert r.json() == {"type": "FeatureCollection", "features": []}
+        assert any("is not a regular file" in rec.getMessage() for rec in caplog.records)
 
-    def test_directory_path_returns_empty_collection(self, client, monkeypatch, tmp_path):
+    def test_directory_path_returns_empty_collection(self, client, monkeypatch, tmp_path, caplog):
         # A path that exists but is a directory, not a file.
         monkeypatch.setattr(config, "AIRSPACE_GEOJSON", str(tmp_path))
         cache._cache.clear()
-        r = client.get("/api/airspace")
+        with caplog.at_level(logging.WARNING, logger="web"):
+            r = client.get("/api/airspace")
         assert r.status_code == 200
         assert r.json() == {"type": "FeatureCollection", "features": []}
+        assert any("is not a regular file" in rec.getMessage() for rec in caplog.records)
+
+    def test_oversize_valid_file_returns_empty_collection(self, client, monkeypatch, tmp_path, caplog):
+        # A13-041: a syntactically valid GeoJSON over the 10 MiB cap must be
+        # refused by the size check (not parsed), logging "over ... limit".
+        f = tmp_path / "big.geojson"
+        feat = {"type": "Feature", "properties": {}, "geometry": {"type": "Point", "coordinates": [1, 2]}}
+        body = json.dumps({"type": "FeatureCollection", "features": [feat]})
+        f.write_text(body + " " * (10 * 1024 * 1024 + 1 - len(body)))
+        assert f.stat().st_size > 10 * 1024 * 1024
+        monkeypatch.setattr(config, "AIRSPACE_GEOJSON", str(f))
+        cache._cache.clear()
+        with caplog.at_level(logging.WARNING, logger="web"):
+            r = client.get("/api/airspace")
+        assert r.status_code == 200
+        assert r.json() == {"type": "FeatureCollection", "features": []}
+        assert any("over" in rec.getMessage() and "limit" in rec.getMessage()
+                   for rec in caplog.records)
+
+    def test_file_at_size_limit_is_served(self, client, monkeypatch, tmp_path):
+        # Boundary: exactly 10 MiB is allowed (check is strictly greater-than).
+        f = tmp_path / "edge.geojson"
+        feat = {"type": "Feature", "properties": {}, "geometry": {"type": "Point", "coordinates": [1, 2]}}
+        body = json.dumps({"type": "FeatureCollection", "features": [feat]})
+        f.write_text(body + " " * (10 * 1024 * 1024 - len(body)))
+        assert f.stat().st_size == 10 * 1024 * 1024
+        monkeypatch.setattr(config, "AIRSPACE_GEOJSON", str(f))
+        cache._cache.clear()
+        r = client.get("/api/airspace")
+        assert len(r.json()["features"]) == 1
 
 
 # ---------------------------------------------------------------------------
@@ -4310,6 +4379,65 @@ class TestApiFlaggedAircraft:
         cached = cache._get_cache(f"flagged:all:last_seen:DESC:{config.DEFAULT_PAGE_SIZE}:0")
         assert cached is not None
         assert cached["aircraft"][0]["thumbnail_url"] is None
+
+    def test_good_thumbnail_nulls_only_off_allowlist_large_and_link(self, client, db_conn):
+        # A2612-46.6: with an allowlisted thumbnail, the else-branch nulls ONLY
+        # the individually off-allowlist large_url / link_url.
+        _insert_aircraft_db(db_conn, "aabbcc", flags=1)
+        insert_flight(db_conn, icao="aabbcc")
+        db_conn.execute(
+            "INSERT INTO photos VALUES (?,?,?,?,?,?)",
+            ("aabbcc", "https://t.plnspttrs.net/t.jpg",
+             "https://evil.example.com/l.jpg", "https://evil.example.com/link",
+             "Alice", int(time.time())),
+        )
+        db_conn.commit()
+        ac = client.get("/api/aircraft/flagged").json()["aircraft"][0]
+        assert ac["thumbnail_url"] == "https://t.plnspttrs.net/t.jpg"
+        assert ac["photographer"] == "Alice"
+        assert ac["large_url"] is None
+        assert ac["link_url"] is None
+
+    def test_good_thumbnail_keeps_allowlisted_large_and_wikipedia_link(self, client, db_conn):
+        # en.wikipedia.org is allowed for link_url only (article page), never
+        # for an image field.
+        _insert_aircraft_db(db_conn, "aabbcc", flags=1)
+        _insert_aircraft_db(db_conn, "ddeeff", flags=1)
+        insert_flight(db_conn, icao="aabbcc", last_seen=2_000_000)
+        insert_flight(db_conn, icao="ddeeff", last_seen=1_000_000)
+        now = int(time.time())
+        db_conn.execute(
+            "INSERT INTO photos VALUES (?,?,?,?,?,?)",
+            ("aabbcc", "https://t.plnspttrs.net/t.jpg",
+             "https://t.plnspttrs.net/l.jpg", "https://en.wikipedia.org/wiki/F-16",
+             "Alice", now),
+        )
+        db_conn.execute(
+            "INSERT INTO photos VALUES (?,?,?,?,?,?)",
+            ("ddeeff", "https://t.plnspttrs.net/t2.jpg",
+             "https://en.wikipedia.org/wiki/not-an-image", "https://t.plnspttrs.net/p",
+             "Bob", now),
+        )
+        db_conn.commit()
+        by_icao = {a["icao_hex"]: a for a in
+                   client.get("/api/aircraft/flagged").json()["aircraft"]}
+        a = by_icao["aabbcc"]
+        assert a["large_url"] == "https://t.plnspttrs.net/l.jpg"
+        assert a["link_url"] == "https://en.wikipedia.org/wiki/F-16"
+        b = by_icao["ddeeff"]
+        assert b["large_url"] is None                      # wikipedia page is not an image
+        assert b["link_url"] == "https://t.plnspttrs.net/p"
+
+    def test_beyond_end_page_reports_real_total(self, client, db_conn):
+        # No rows on the page -> COUNT(*) OVER () is unavailable; the fallback
+        # count must still report the true total.
+        for i in range(5):
+            icao = f"aa{i:04x}"
+            _insert_aircraft_db(db_conn, icao, flags=1)
+            insert_flight(db_conn, icao=icao)
+        data = client.get("/api/aircraft/flagged?limit=2&offset=10").json()
+        assert data["aircraft"] == []
+        assert data["total"] == 5
 
     def test_equivalent_requests_share_one_compute_and_cache_key(self, client, monkeypatch):
         # A2612-12: junk sort_by, ASC vs asc, flags=junk vs no flags all resolve

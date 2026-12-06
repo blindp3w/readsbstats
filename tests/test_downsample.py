@@ -109,3 +109,54 @@ def test_boundary_alignment_never_produces_out_of_range_index(n, target):
     assert all(0 <= idx < n for idx in out), (
         f"out-of-range index for n={n} target={target}: {out}"
     )
+
+
+def _reference_lttb(points, target):
+    """Independent LTTB: identical bucket/edge conventions as downsample.py,
+    but the triangle area is the textbook shoelace form
+    |ax(by-cy) + bx(cy-ay) + cx(ay-by)| (A2612-46.2)."""
+    n = len(points)
+    if target >= n or target <= 2 or n <= 2:
+        return list(range(n))
+    bucket_size = (n - 2) / (target - 2)
+    out = [0]
+    a = 0
+    for i in range(target - 2):
+        next_start = int((i + 1) * bucket_size) + 1
+        next_end = min(int((i + 2) * bucket_size) + 1, n)
+        if next_end <= next_start:
+            next_end = min(next_start + 1, n)
+        cx = sum(points[k][0] for k in range(next_start, next_end)) / (next_end - next_start)
+        cy = sum(points[k][1] for k in range(next_start, next_end)) / (next_end - next_start)
+        cur_start = int(i * bucket_size) + 1
+        cur_end = min(int((i + 1) * bucket_size) + 1, n)
+        if cur_end <= cur_start:
+            cur_end = min(cur_start + 1, n)
+        ax, ay = points[a]
+        best_idx = min(cur_start, n - 1)
+        best_area = -1.0
+        for k in range(cur_start, cur_end):
+            bx, by = points[k]
+            area = abs(ax * (by - cy) + bx * (cy - ay) + cx * (ay - by))
+            if area > best_area:
+                best_area = area
+                best_idx = k
+        out.append(best_idx)
+        a = best_idx
+    out.append(n - 1)
+    return out
+
+
+@pytest.mark.parametrize("seed,n,target", [
+    (1, 500, 40),
+    (2, 1000, 100),
+    (3, 777, 25),
+    (4, 300, 150),
+])
+def test_selection_matches_shoelace_reference_with_large_y_offset(seed, n, target):
+    """A2612-46.2: the in-code area expression must equal the standard
+    triangle area. A large y offset makes a sign slip such as
+    (avg_y + ay) pick very different points than the reference."""
+    rng = random.Random(seed)
+    points = [(float(i), 10000.0 + rng.gauss(0, 5.0)) for i in range(n)]
+    assert lttb_indices(points, target) == _reference_lttb(points, target)

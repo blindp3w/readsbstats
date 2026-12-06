@@ -1,6 +1,7 @@
 """Tests for /map page and /api/map/snapshot endpoint."""
 
 import time
+from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
@@ -8,6 +9,7 @@ from fastapi.testclient import TestClient
 from readsbstats import config, enrichment, web
 from readsbstats import cache
 from readsbstats.api import _deps
+from readsbstats.api import map as map_mod
 
 
 # ---------------------------------------------------------------------------
@@ -607,3 +609,59 @@ class TestMapSnapshot:
         aircraft = resp.json()["aircraft"]
         assert len(aircraft) == 1
         assert aircraft[0]["lat"] == pytest.approx(52.0)
+
+
+# ---------------------------------------------------------------------------
+# A2612-46.4: exact day-cutoff boundary of the rollup windows. The clock is
+# frozen on the map module only (never the global time module). The cutoff day
+# is (T - secs) // 86400: a rollup row on that day is IN, the day before is OUT.
+# (The `or 0.0` NULL branches around max_nm are unreachable — the column is
+# NOT NULL — and are deliberately not tested.)
+# ---------------------------------------------------------------------------
+
+_FROZEN_T = 1_800_000_123   # deliberately not a multiple of 86400
+
+
+@pytest.fixture()
+def frozen_map_clock(monkeypatch):
+    monkeypatch.setattr(map_mod, "time", SimpleNamespace(time=lambda: _FROZEN_T))
+    return _FROZEN_T
+
+
+class TestRollupWindowCutoffBoundary:
+    @pytest.mark.parametrize("window,secs,scale,lat_b,lon_b", [
+        ("7d", 7 * 86_400, 100, 5220, 2100),
+        ("30d", 30 * 86_400, 10, 522, 210),
+    ])
+    def test_heatmap_cutoff_day_included_day_before_excluded(
+            self, client, db_conn, frozen_map_clock, window, secs, scale, lat_b, lon_b):
+        cutoff_day = (frozen_map_clock - secs) // 86400
+        for day, lat_off, w in ((cutoff_day, 0, 5), (cutoff_day - 1, 7, 11)):
+            db_conn.execute(
+                "INSERT INTO grid_daily(scale, day, lat_b, lon_b, w) VALUES (?,?,?,?,?)",
+                (scale, day, lat_b + lat_off, lon_b, w))
+        _set_rollups_ready(db_conn)
+        db_conn.commit()
+        cache._cache.clear()
+        body = client.get(f"/api/map/heatmap?window={window}").json()
+        assert body["count"] == 5
+        assert len(body["points"]) == 1
+        assert body["points"][0][:2] == pytest.approx([lat_b / scale, lon_b / scale])
+
+    @pytest.mark.parametrize("window,secs", [("7d", 7 * 86_400), ("30d", 30 * 86_400)])
+    def test_coverage_cutoff_day_included_day_before_excluded(
+            self, client, db_conn, frozen_map_clock, window, secs):
+        cutoff_day = (frozen_map_clock - secs) // 86400
+        db_conn.execute(
+            "INSERT INTO coverage_daily(day, bearing_b, max_nm) VALUES (?, 45, 90.0)",
+            (cutoff_day,))
+        db_conn.execute(  # one day too old — must not count, even though larger
+            "INSERT INTO coverage_daily(day, bearing_b, max_nm) VALUES (?, 135, 250.0)",
+            (cutoff_day - 1,))
+        _set_rollups_ready(db_conn)
+        db_conn.commit()
+        cache._cache.clear()
+        body = client.get(f"/api/map/coverage?window={window}").json()
+        assert body["max_range_nm"] == 90.0
+        receiver = [config.RECEIVER_LAT, config.RECEIVER_LON]
+        assert body["polygon"][13] == pytest.approx(receiver)   # bearing 135 -> bucket 13
