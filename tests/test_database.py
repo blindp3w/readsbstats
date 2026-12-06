@@ -2,6 +2,7 @@
 
 import math
 import sqlite3
+import threading
 from pathlib import Path
 
 import pytest
@@ -283,6 +284,50 @@ class TestMigrate:
         # fast at this size but the assert prevents future regressions if
         # someone re-introduces full-table scans on every iteration.
         assert elapsed < 5.0, f"backfill_bearing took {elapsed:.2f}s for {N} flights"
+
+    def test_backfill_terminates_when_flights_stay_null_forever(self, tmp_path):
+        """A flight with max_distance_nm but no positions can never get a
+        bearing, so it matches the WHERE clause on every pass. The id cursor
+        (``last_id = ids[-1]``) is what guarantees termination; without it the
+        loop spins forever on the same batch. Run in a daemon thread with a
+        timeout so a regression fails the test instead of hanging the suite."""
+        db_path = str(tmp_path / "test.db")
+        database.init_db(db_path)
+        conn = database.connect(db_path)
+        orphan_ids = []
+        for i in range(3):
+            cur = conn.execute(
+                "INSERT INTO flights (icao_hex, first_seen, last_seen, max_distance_nm) "
+                "VALUES (?, ?, ?, ?)",
+                (f"b{i:05x}", 1000 + i, 2000 + i, 40.0 + i),
+            )
+            orphan_ids.append(cur.lastrowid)
+        cur = conn.execute(
+            "INSERT INTO flights (icao_hex, first_seen, last_seen, max_distance_nm) "
+            "VALUES ('c00001', 1100, 2100, 80.0)"
+        )
+        good_id = cur.lastrowid
+        insert_position(conn, good_id, 1500, lat=53.225, lon=20.940)
+        conn.commit()
+        conn.close()
+
+        t = threading.Thread(target=database.backfill_bearing,
+                             args=(db_path,), daemon=True)
+        t.start()
+        t.join(10)
+        assert not t.is_alive(), "backfill_bearing did not terminate (cursor not advancing)"
+
+        conn = database.connect(db_path)
+        try:
+            for fid in orphan_ids:
+                assert conn.execute(
+                    "SELECT max_distance_bearing FROM flights WHERE id = ?", (fid,)
+                ).fetchone()[0] is None
+            assert conn.execute(
+                "SELECT max_distance_bearing FROM flights WHERE id = ?", (good_id,)
+            ).fetchone()[0] is not None
+        finally:
+            conn.close()
 
     def test_backfill_skipped_when_bearing_already_set(self, tmp_path):
         db_path = str(tmp_path / "test.db")
@@ -832,40 +877,9 @@ class TestBackgroundMigrationsConcurrency:
         assert 0.0 <= bad_b < 360.0
 
 
-class TestSnapshotDb:
-    def test_snapshot_creates_sibling_file(self, tmp_path):
-        src = str(tmp_path / "history.db")
-        database.init_db(src)
-        dest = database.snapshot_db(src)
-        assert Path(dest).exists()
-        assert Path(dest).parent == Path(tmp_path)
-        # Dest is a valid sqlite file with the same schema.
-        conn = sqlite3.connect(dest)
-        try:
-            tables = {r[0] for r in conn.execute(
-                "SELECT name FROM sqlite_master WHERE type='table'"
-            ).fetchall()}
-            assert "flights" in tables
-        finally:
-            conn.close()
-
-    def test_snapshot_explicit_dest(self, tmp_path):
-        src = str(tmp_path / "history.db")
-        database.init_db(src)
-        dest = str(tmp_path / "explicit.db")
-        result = database.snapshot_db(src, dest)
-        assert result == dest
-        assert Path(dest).exists()
-
-    def test_snapshot_refuses_to_clobber_existing(self, tmp_path):
-        src = str(tmp_path / "history.db")
-        database.init_db(src)
-        dest = str(tmp_path / "exists.db")
-        Path(dest).write_text("placeholder")
-        with pytest.raises(FileExistsError):
-            database.snapshot_db(src, dest)
-        # Original placeholder must be untouched.
-        assert Path(dest).read_text() == "placeholder"
+class TestPrimarySourceBackfill:
+    """flights.primary_source backfill lives in run_background_migrations()
+    (collector-only); _migrate() must stay fast and not touch it."""
 
     def test_primary_source_backfill_on_closed_flights(self, tmp_path):
         """Backfill runs in run_background_migrations() (collector-only),
@@ -926,6 +940,42 @@ class TestSnapshotDb:
         ).fetchone()
         assert row[0] is None
         conn.close()
+
+
+class TestSnapshotDb:
+    def test_snapshot_creates_sibling_file(self, tmp_path):
+        src = str(tmp_path / "history.db")
+        database.init_db(src)
+        dest = database.snapshot_db(src)
+        assert Path(dest).exists()
+        assert Path(dest).parent == Path(tmp_path)
+        # Dest is a valid sqlite file with the same schema.
+        conn = sqlite3.connect(dest)
+        try:
+            tables = {r[0] for r in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type='table'"
+            ).fetchall()}
+            assert "flights" in tables
+        finally:
+            conn.close()
+
+    def test_snapshot_explicit_dest(self, tmp_path):
+        src = str(tmp_path / "history.db")
+        database.init_db(src)
+        dest = str(tmp_path / "explicit.db")
+        result = database.snapshot_db(src, dest)
+        assert result == dest
+        assert Path(dest).exists()
+
+    def test_snapshot_refuses_to_clobber_existing(self, tmp_path):
+        src = str(tmp_path / "history.db")
+        database.init_db(src)
+        dest = str(tmp_path / "exists.db")
+        Path(dest).write_text("placeholder")
+        with pytest.raises(FileExistsError):
+            database.snapshot_db(src, dest)
+        # Original placeholder must be untouched.
+        assert Path(dest).read_text() == "placeholder"
 
     def test_migrate_creates_airports_and_callsign_routes(self, tmp_path):
         """Regression for #140 — both tables defined in DDL but historically

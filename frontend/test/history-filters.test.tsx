@@ -153,6 +153,94 @@ describe('History date param epoch mapping (BUG-1)', () => {
     expect(params.has('from')).toBe(true);
     expect(Number(params.get('from'))).toBeGreaterThan(0);
   });
+
+  // A2612-45: TZ is pinned to UTC by test/setup.ts, so local midnight == UTC midnight.
+  it('maps date_from to local midnight and date_to to the NEXT local midnight (half-open)', async () => {
+    renderHistory('/history?date_from=2026-01-15&date_to=2026-01-15');
+    await waitFor(() => {
+      expect(flightsUrls().length).toBeGreaterThan(0);
+    });
+    const params = new URLSearchParams(flightsUrls().at(-1)!.split('?')[1]);
+    expect(Number(params.get('from'))).toBe(Date.UTC(2026, 0, 15) / 1000);
+    expect(Number(params.get('to'))).toBe(Date.UTC(2026, 0, 16) / 1000);
+  });
+
+  it('rolls date_to over a month boundary', async () => {
+    renderHistory('/history?date_to=2026-01-31');
+    await waitFor(() => {
+      expect(flightsUrls().length).toBeGreaterThan(0);
+    });
+    const params = new URLSearchParams(flightsUrls().at(-1)!.split('?')[1]);
+    expect(Number(params.get('to'))).toBe(Date.UTC(2026, 1, 1) / 1000);
+  });
+});
+
+describe('History query params (A2612-45)', () => {
+  const F = {
+    id: 1,
+    icao_hex: 'aabb01',
+    callsign: 'TEST',
+    registration: 'X-TEST',
+    aircraft_type: 'A320',
+    flags: 0,
+    primary_source: 'adsb',
+    first_seen: 1_700_000_000,
+    last_seen: 1_700_000_060,
+    duration_sec: 60,
+    max_alt_baro: 10000,
+    max_gs: 400,
+    max_distance_nm: 50,
+    total_positions: 100,
+  };
+  function stubWithFlight() {
+    globalThis.fetch = vi.fn(async () =>
+      new Response(JSON.stringify({ total: 500, limit: 100, offset: 0, flights: [F] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    ) as unknown as typeof fetch;
+  }
+  const lastParams = () => new URLSearchParams(flightsUrls().at(-1)!.split('?')[1]);
+
+  it('defaults to sort_by=first_seen, sort_dir=desc, limit=100, offset=0', async () => {
+    renderHistory('/history');
+    await waitFor(() => expect(flightsUrls().length).toBeGreaterThan(0));
+    const p = lastParams();
+    expect(p.get('sort_by')).toBe('first_seen');
+    expect(p.get('sort_dir')).toBe('desc');
+    expect(p.get('limit')).toBe('100');
+    expect(p.get('offset')).toBe('0');
+  });
+
+  it('forwards ?sort_dir=asc and ?offset=200 to the request', async () => {
+    renderHistory('/history?sort_dir=asc&offset=200');
+    await waitFor(() => expect(flightsUrls().length).toBeGreaterThan(0));
+    const p = lastParams();
+    expect(p.get('sort_dir')).toBe('asc');
+    expect(p.get('offset')).toBe('200');
+  });
+
+  it('treats an unknown sort_dir as desc', async () => {
+    renderHistory('/history?sort_dir=sideways');
+    await waitFor(() => expect(flightsUrls().length).toBeGreaterThan(0));
+    expect(lastParams().get('sort_dir')).toBe('desc');
+  });
+
+  it('changing the sort drops offset from the URL and re-queries from page 1', async () => {
+    stubWithFlight();
+    const { getByTestId, findByTestId } = renderHistory('/history?offset=200');
+    fireEvent.click(await findByTestId('flights-sort-max_alt_baro'));
+    await waitFor(() => {
+      expect(getByTestId('probe-params').textContent).not.toContain('offset');
+    });
+    expect(getByTestId('probe-params').textContent).toContain('sort_by=max_alt_baro');
+    expect(getByTestId('probe-params').textContent).toContain('sort_dir=desc');
+    await waitFor(() => {
+      const p = lastParams();
+      expect(p.get('sort_by')).toBe('max_alt_baro');
+      expect(p.get('offset')).toBe('0');
+    });
+  });
 });
 
 describe('History has_acars param vs the VDL2 config flag', () => {

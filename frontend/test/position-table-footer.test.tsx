@@ -111,3 +111,24 @@ describe('Position log footer (review fix #1)', () => {
     expect(queryByText(/fixes/i)).toBeNull();
   });
 });
+
+// A2612-45: the exact (full-URL) requests the Flight page makes for positions.
+// The footer copy above is only correct if the page really asks for 2000/page.
+describe('Flight page positions requests', () => {
+  it('asks for limit=2000&offset=0 for the table and target=2000 for the chart', async () => {
+    installFetch(5, 5);
+    renderPage();
+    const fetchMock = globalThis.fetch as unknown as { mock: { calls: unknown[][] } };
+    const urls = () => fetchMock.mock.calls.map((c) => String(c[0]));
+    await vi.waitFor(() => {
+      expect(urls().some((u) => u.includes('/api/flights/555/positions?'))).toBe(true);
+      expect(urls().some((u) => u.includes('/api/flights/555/positions/chart?'))).toBe(true);
+    });
+    const table = urls().find((u) => u.includes('/api/flights/555/positions?'))!;
+    const tp = new URLSearchParams(table.split('?')[1]);
+    expect(tp.get('limit')).toBe('2000');
+    expect(tp.get('offset')).toBe('0');
+    const chart = urls().find((u) => u.includes('/api/flights/555/positions/chart?'))!;
+    expect(new URLSearchParams(chart.split('?')[1]).get('target')).toBe('2000');
+  });
+});

@@ -625,6 +625,51 @@ class TestUrlHostMatches:
         assert not photo_sources._url_host_matches(None, ("upload.wikimedia.org",))
 
 
+class TestHostSuffixMatches:
+    """A2612-46.5: _host_suffix_matches edge cases against the real suffix list."""
+
+    SUF = photo_sources._PLANESPOTTERS_HOSTS   # ("plnspttrs.net", "planespotters.net")
+
+    @pytest.mark.parametrize("url", [
+        "https://t.plnspttrs.net/x.jpg",            # subdomain
+        "https://plnspttrs.net/x.jpg",              # exact host
+        "https://a.b.planespotters.net/x.jpg",      # deeper subdomain
+        "https://T.PLNSPTTRS.NET/x.jpg",            # uppercase host
+        "https://t.plnspttrs.net:8443/x.jpg",       # port is not part of hostname
+        "https://user@t.plnspttrs.net/x.jpg",       # userinfo is not part of hostname
+        "https://user:pw@t.plnspttrs.net:443/x.jpg",
+    ])
+    def test_allowed(self, url):
+        assert photo_sources._host_suffix_matches(url, self.SUF) is True
+
+    @pytest.mark.parametrize("url", [
+        "https://evilplnspttrs.net/x",              # lookalike: suffix without dot boundary
+        "https://notplanespotters.net/x",
+        "https://plnspttrs.net.evil.com/x",         # allowed name as a prefix label
+        "https://t.plnspttrs.net@evil.com/x",       # allowed name only in userinfo
+        "http://t.plnspttrs.net/x",                 # wrong scheme
+        "ftp://t.plnspttrs.net/x",
+        "//t.plnspttrs.net/x",                      # scheme-relative: no scheme
+        "https:///x",                               # no host
+        "https://[::1/x",                           # unparseable (ValueError)
+        "not a url",
+    ])
+    def test_rejected(self, url):
+        assert photo_sources._host_suffix_matches(url, self.SUF) is False
+
+    def test_empty_and_none_match_by_contract(self):
+        # Nothing to render => allowed (the API boundary only strips real URLs).
+        assert photo_sources._host_suffix_matches("", self.SUF) is True
+        assert photo_sources._host_suffix_matches(None, self.SUF) is True
+
+    def test_public_wrappers_use_real_lists(self):
+        assert photo_sources.is_photo_image_url_allowed("https://t.plnspttrs.net/x.jpg")
+        assert not photo_sources.is_photo_image_url_allowed("https://evilplnspttrs.net/x.jpg")
+        assert not photo_sources.is_photo_image_url_allowed("http://t.plnspttrs.net/x.jpg")
+        assert photo_sources.is_photo_link_url_allowed("https://en.wikipedia.org/wiki/X")
+        assert not photo_sources.is_photo_image_url_allowed("https://en.wikipedia.org/wiki/X")
+
+
 # ---------------------------------------------------------------------------
 # fetch_photo — chain behaviour
 # ---------------------------------------------------------------------------
@@ -710,6 +755,78 @@ class TestResolvePhoto:
 
     def _now(self) -> int:
         return int(time.time())
+
+    # A2612-46.7: cache TTL boundary. The clock is frozen on the photo_sources
+    # module only (not the global time module). A row is fresh iff
+    # fetched_at > now - cache_seconds, so fetched_at == cutoff is stale.
+    _T = 1_800_000_000
+    _TTL = 1000
+
+    def _freeze(self, monkeypatch):
+        import types
+        monkeypatch.setattr(photo_sources, "time", types.SimpleNamespace(
+            time=lambda: self._T, monotonic=time.monotonic))
+
+    def test_specific_cache_row_at_cutoff_is_stale(self, monkeypatch):
+        self._freeze(monkeypatch)
+        self.conn.execute(
+            "INSERT INTO photos VALUES ('abc123', 'https://ps.com/old.jpg', NULL, NULL, NULL, ?)",
+            (self._T - self._TTL,),
+        )
+        self.conn.commit()
+        called = []
+        photo_sources.resolve_photo(
+            self.conn, "abc123", None, cache_seconds=self._TTL,
+            fetcher=lambda h: called.append(h) or None,
+        )
+        assert called == ["abc123"]
+
+    def test_specific_cache_row_one_second_inside_ttl_is_hit(self, monkeypatch):
+        self._freeze(monkeypatch)
+        self.conn.execute(
+            "INSERT INTO photos VALUES ('abc123', 'https://ps.com/new.jpg', NULL, NULL, NULL, ?)",
+            (self._T - self._TTL + 1,),
+        )
+        self.conn.commit()
+        called = []
+        result, is_type = photo_sources.resolve_photo(
+            self.conn, "abc123", None, cache_seconds=self._TTL,
+            fetcher=lambda h: called.append(h) or None,
+        )
+        assert called == []
+        assert result["thumbnail_url"] == "https://ps.com/new.jpg"
+        assert is_type is False
+
+    def test_type_cache_row_at_cutoff_is_stale(self, monkeypatch):
+        self._freeze(monkeypatch)
+        self.conn.execute(
+            "INSERT INTO type_photos VALUES ('B738', 'https://ps.com/old.jpg', NULL, NULL, NULL, ?)",
+            (self._T - self._TTL,),
+        )
+        self.conn.commit()
+        called = []
+        result, _ = photo_sources.resolve_photo(
+            self.conn, "abc123", "B738", cache_seconds=self._TTL,
+            fetcher=lambda h: called.append(h) or None,
+        )
+        assert called == ["abc123"]
+        assert result is None or result["thumbnail_url"] != "https://ps.com/old.jpg"
+
+    def test_type_cache_row_one_second_inside_ttl_is_hit(self, monkeypatch):
+        self._freeze(monkeypatch)
+        self.conn.execute(
+            "INSERT INTO type_photos VALUES ('B738', 'https://ps.com/new.jpg', NULL, NULL, NULL, ?)",
+            (self._T - self._TTL + 1,),
+        )
+        self.conn.commit()
+        called = []
+        result, is_type = photo_sources.resolve_photo(
+            self.conn, "abc123", "B738", cache_seconds=self._TTL,
+            fetcher=lambda h: called.append(h) or None,
+        )
+        assert called == []
+        assert result["thumbnail_url"] == "https://ps.com/new.jpg"
+        assert is_type is True
 
     def test_specific_cache_hit_returns_url(self):
         now = self._now()

@@ -133,3 +133,25 @@ describe('useMapDataQueries — HIST parked at the oldest edge', () => {
     expect(snapshotAts().length).toBe(fetched);
   });
 });
+
+// A2612-45: Live mode polls the snapshot every 10 s (and only while the tab is
+// visible — refetchIntervalInBackground is false).
+describe('useMapDataQueries — Live polling', () => {
+  it('refetches the snapshot every 10 s in live mode', async () => {
+    expect(document.visibilityState).toBe('visible');
+    const hook = renderHook(() => useBoth(), { wrapper: makeWrapper() });
+    expect(hook.result.current.playback.mode).toBe('live');
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    const initial = snapshotAts().length;
+    expect(initial).toBe(1);
+
+    await advanceSeconds(9);
+    expect(snapshotAts().length).toBe(initial); // not before the interval elapses
+    await advanceSeconds(1);
+    expect(snapshotAts().length).toBe(initial + 1);
+    await advanceSeconds(10);
+    expect(snapshotAts().length).toBe(initial + 2);
+  });
+});

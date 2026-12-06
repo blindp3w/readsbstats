@@ -110,3 +110,39 @@ describe('Aircraft page sort keys (A2612-07)', () => {
     expect(flightUrls[0]).toContain('sort_by=first_seen');
   });
 });
+
+// A2612-45: the exact query the page builds.
+describe('Aircraft page flights query (A2612-45)', () => {
+  const params = (url: string) => new URLSearchParams(url.split('?')[1]);
+
+  it('default request: sort_by=first_seen, sort_dir=desc, limit=100, offset=0', async () => {
+    renderAircraft();
+    await waitFor(() => expect(flightUrls.length).toBeGreaterThan(0));
+    expect(flightUrls[0]).toContain('/aircraft/48e95d/flights?');
+    const p = params(flightUrls[0]);
+    expect(p.get('sort_by')).toBe('first_seen');
+    expect(p.get('sort_dir')).toBe('desc');
+    expect(p.get('limit')).toBe('100');
+    expect(p.get('offset')).toBe('0');
+  });
+
+  it('forwards ?sort_dir=asc and ?offset=100', async () => {
+    renderAircraft('?sort_dir=asc&offset=100');
+    await waitFor(() => expect(flightUrls.length).toBeGreaterThan(0));
+    const p = params(flightUrls[0]);
+    expect(p.get('sort_dir')).toBe('asc');
+    expect(p.get('offset')).toBe('100');
+  });
+
+  it('changing the sort from page 2 resets offset to 0', async () => {
+    renderAircraft('?offset=100');
+    await waitFor(() => expect(params(flightUrls.at(-1)!).get('offset')).toBe('100'));
+    fireEvent.click(await screen.findByTestId('flights-sort-primary_source'));
+    await waitFor(() => {
+      const p = params(flightUrls.at(-1)!);
+      expect(p.get('sort_by')).toBe('primary_source');
+      expect(p.get('sort_dir')).toBe('asc');
+      expect(p.get('offset')).toBe('0');
+    });
+  });
+});

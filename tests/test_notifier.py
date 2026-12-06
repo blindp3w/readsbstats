@@ -2261,7 +2261,7 @@ class TestNotifyWithPhoto:
         url, cap = sent_photos[0]
         assert url == "https://example.com/mil.jpg"
         assert "Military aircraft" in cap
-        assert "is_type_photo" not in cap  # no type note for specific photo
+        assert "not this specific aircraft" not in cap  # no type note for specific photo
 
     def test_notify_military_with_type_photo_appends_type_note(self, monkeypatch):
         now = int(time.time())
@@ -2445,6 +2445,14 @@ class TestClampCaption:
         body = out[:-1]
         lt = body.rfind("<")
         assert lt == -1 or ">" in body[lt:]
+        # Structure survives: the cut is at a line boundary (whole rows kept,
+        # formatting intact), not the tag-stripping single-line fallback —
+        # which would also be balanced but lose all the <b> formatting.
+        assert out.endswith("\n…")
+        assert "<b>Row 000</b> detail text padding xyzzy" in out
+        assert "<b>Row 023</b> detail text padding xyzzy" in out
+        assert "Row 024" not in out
+        assert out.count("<b>") == 24
 
 
 class TestDispatchTruncates:

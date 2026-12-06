@@ -2,6 +2,7 @@
 Tests for scripts/import_rrd.py — RRD history import.
 """
 
+import os
 
 import pytest
 
@@ -104,19 +105,30 @@ class TestParseFetchOutput:
 # ---------------------------------------------------------------------------
 
 class TestDeriveConversion:
-    def test_derive_multiplied_by_60(self):
-        """DERIVE values (per-second rate) should be multiplied by 60."""
-        # Simulate what merge_tier does for a DERIVE column
-        rate_per_second = 44.24
-        expected_per_minute = rate_per_second * 60.0
-        result = rate_per_second * import_rrd.DERIVE_FACTOR
-        assert result == pytest.approx(expected_per_minute)
+    """Drive the real merge_tier with stub files; fake fetch keyed by filename."""
 
-    def test_gauge_not_multiplied(self):
-        """GAUGE values should be stored as-is."""
-        signal_dbfs = -15.4
-        # For GAUGE, is_derive=False, so no multiplication
-        assert signal_dbfs == -15.4  # no conversion
+    def _merge(self, monkeypatch, tmp_path, values):
+        for fname in values:
+            (tmp_path / fname).write_text("")
+
+        def fake_fetch(path, *_):
+            return [(1000, [values[os.path.basename(path)]])]
+
+        monkeypatch.setattr(import_rrd, "fetch_rrd", fake_fetch)
+        return import_rrd.merge_tier(str(tmp_path), 60, 0, 2000)
+
+    def test_derive_multiplied_by_60_gauge_unchanged(self, monkeypatch, tmp_path):
+        merged = self._merge(monkeypatch, tmp_path, {
+            "dump1090_messages-local_accepted.rrd": 2.0,   # DERIVE -> messages
+            "dump1090_messages-strong_signals.rrd": 0.5,   # DERIVE -> strong_signals
+            "dump1090_dbfs-signal.rrd": -15.4,             # GAUGE  -> signal
+            "dump1090_range-max_range.rrd": 250000.0,      # GAUGE  -> max_distance_m
+        })
+        row = merged[1000]
+        assert row["messages"] == 120.0
+        assert row["strong_signals"] == 30.0
+        assert row["signal"] == -15.4
+        assert row["max_distance_m"] == 250000.0
 
 
 # ---------------------------------------------------------------------------

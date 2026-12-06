@@ -151,8 +151,10 @@ class TestStates:
         assert set(sim.STATES.keys()) == expected
 
     def test_each_state_has_all_fields(self):
+        expected = {"radius_nm", "bearing0", "speed_dps", "source",
+                    "alt_ft", "gs_kts", "squawk", "rssi"}
         for icao, state in sim.STATES.items():
-            assert "radius_nm" in state, f"missing radius_nm for {icao}"
+            assert set(state) == expected, f"state keys mismatch for {icao}"
 
 
 # ---------------------------------------------------------------------------
