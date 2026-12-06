@@ -343,7 +343,10 @@ def build_server(api: ApiClient, limiter: limits.Limiter) -> MCPServer:
         busiest hours, new aircraft, furthest flight and more."""
         async def body(_, located):
             _check_stats_period(period)
-            frm, to = timeparse.resolve_period(period, max_days=92, allow_all=True)
+            now = timeparse.time.time()
+            frm, to = timeparse.resolve_period(period, max_days=92, allow_all=True, now=now)
+            if to is not None:
+                to = timeparse.clamp_open_end(to, now=now)      # day window containing now
             names = list(dict.fromkeys(sections)) if sections else None
             raw = _dict(await api.call("stats", query={"from": frm, "to": to}))
             return {"period": _period_info(frm, to), **shaping.shape_stats(raw, names)}

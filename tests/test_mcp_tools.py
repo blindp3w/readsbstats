@@ -8,6 +8,7 @@ in-memory SQLite database.
 import json
 import logging
 import time
+from datetime import date
 
 import httpx
 import pytest
@@ -17,6 +18,7 @@ from starlette.testclient import TestClient
 from readsbstats import cache, config, enrichment, photo_sources, web
 from readsbstats.api import _deps, _photos
 from readsbstats.api import feeders as feeders_mod
+from readsbstats.mcp_server import timeparse
 from readsbstats.mcp_server.auth import Client, hash_token, normalize_scopes
 from readsbstats.mcp_server.client import ApiClient
 from readsbstats.mcp_server.limits import Limiter
@@ -482,6 +484,77 @@ class TestStatsTools:
             s.call("stats", {"period": "24h"})
             s.call("stats", {"period": "24h"})
         assert seen[0] == seen[1] and seen[0]["from"] % 600 == 0
+
+    # ---- day windows containing now end at now rounded up (A2612-05) ---------
+    @pytest.fixture()
+    def clocked(self, api, db, tz, monkeypatch):
+        """A pinned local clock (2026-06-10 12:03:20 Warsaw), a spy on the stats query
+        and a one-flight-so-far database. ``clk.now`` moves the global ``time.time``."""
+        tz("Europe/Warsaw")
+        midnight, _ = timeparse.day_bounds(date(2026, 6, 10))
+
+        class Clk:
+            now = midnight + 12 * 3600 + 200.0
+        Clk.midnight = midnight
+        monkeypatch.setattr(timeparse.time, "time", lambda: Clk.now)
+        add_flight(db, icao="a00001", callsign="AAA1", first_seen=int(Clk.now) - 3600)
+        seen = []
+        orig = api.call
+
+        async def spy(route, **kw):
+            if route == "stats":
+                seen.append(kw.get("query"))
+            return await orig(route, **kw)
+        monkeypatch.setattr(api, "call", spy)
+        with TestClient(build_app(TOKENS, api=api, limiter=generous_limiter()),
+                        base_url=BASE_URL) as c:
+            Clk.session, Clk.seen, Clk.db = Session(c), seen, db
+            yield Clk
+
+    @staticmethod
+    def _slot_end(now):
+        return (int(now) // 600 + 1) * 600
+
+    def test_today_window_ends_at_next_slot_boundary(self, clocked):
+        out = clocked.session.call("stats", {"period": "today"})
+        q = clocked.seen[0]
+        assert q == {"from": clocked.midnight, "to": self._slot_end(clocked.now)}
+        assert out["period"] == {"from": timeparse.to_local_iso(clocked.midnight),
+                                 "to": timeparse.to_local_iso(self._slot_end(clocked.now))}
+        assert out["total_flights"] == 1
+
+    def test_today_stats_are_fresh_after_the_slot_rolls(self, clocked):
+        s = clocked.session
+        assert s.call("stats", {"period": "today"})["total_flights"] == 1
+        add_flight(clocked.db, icao="a00002", callsign="AAA2", first_seen=int(clocked.now) + 1)
+        assert s.call("stats", {"period": "today"})["total_flights"] == 1      # same slot: cached
+        assert len(clocked.seen) == 2 and clocked.seen[0] == clocked.seen[1]
+        clocked.now = self._slot_end(clocked.now) + 5.0                        # next slot
+        assert s.call("stats", {"period": "today"})["total_flights"] == 2
+        assert clocked.seen[2]["to"] == clocked.seen[0]["to"] + 600
+
+    def test_explicit_todays_date_matches_today(self, clocked):
+        clocked.session.call("stats", {"period": "today"})
+        clocked.session.call("stats", {"period": "2026-06-10"})
+        assert clocked.seen[0] == clocked.seen[1]
+        assert clocked.seen[1]["to"] == self._slot_end(clocked.now)
+
+    def test_closed_windows_are_not_clamped(self, clocked):
+        for period in ("yesterday", "2026-06-01"):
+            clocked.seen.clear()
+            clocked.session.call("stats", {"period": period})
+            frm, to = timeparse.resolve_period(period, now=clocked.now)
+            assert clocked.seen == [{"from": frm, "to": to}]
+        clocked.seen.clear()
+        clocked.session.call("stats", {"period": "all"})
+        assert clocked.seen == [{"from": None, "to": None}]
+
+    def test_trends_previous_window_mirrors_the_clamped_window(self, clocked):
+        out = clocked.session.call("stats", {"period": "today", "sections": ["trends"]})
+        end = self._slot_end(clocked.now)
+        pw = out["trends"]["previous_window"]
+        assert pw["to"] == timeparse.to_local_iso(clocked.midnight)
+        assert pw["from"] == timeparse.to_local_iso(clocked.midnight - (end - clocked.midnight))
 
     def test_records(self, mcp):
         out = mcp.call("records")
