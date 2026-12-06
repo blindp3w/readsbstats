@@ -5,6 +5,27 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 2.35.16 — 2026-12-06
+
+Documentation fixes from the 2026-12-05 documentation audit. No code or schema
+changes; nothing to deploy.
+
+### Documentation
+
+- **Who reads `readsbstats.env`.** README, Operations and Integrations still
+  listed only the collector, the web service and `notify-telegram@`; since
+  2.35.15 the updater and both integrity-check units read it too. All pages now
+  agree with [Configuration](docs/configuration.md).
+- **SECURITY.md.** The CSP note now matches the shipped policy:
+  `style-src 'unsafe-inline'` is the known trade-off, while `script-src` allows
+  no inline scripts. The "past security work" examples now point only at
+  changelog entries that have a Security section (v1.8.1 had none).
+- **CONTRIBUTING.md** documents the second Dependabot ignore rule
+  (`@airframes/acars-decoder` minors and majors, bundle budget + VDL2 freeze).
+- **ADR index** lists ADR-0010's 2026-12-04 revision.
+- **API reference** mentions the `/favicon.svg` and app-root routes next to the
+  SPA routes.
+
 ## 2.35.15 — 2026-12-04
 
 Operations safety fixes from the 2026-12-04 audit. No schema changes. Deploy as
