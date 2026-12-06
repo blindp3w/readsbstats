@@ -6,16 +6,10 @@ import { useFormat } from '@/hooks/useFormat';
 import { CHART_COLORS } from './theme';
 import { polarToXY } from './chartMath';
 
-interface Bucket {
+// One bearing bucket as /api/stats/polar returns it (api/stats.py).
+export interface Bucket {
   bearing: number; // degrees
-  // /api/stats/polar returns `max_dist_nm`; older notes elsewhere use
-  // `max_distance_nm`. We only consume the dist value, so accept either.
-  max_dist_nm?: number;
-  max_distance_nm?: number;
-}
-
-function bucketDist(b: Bucket): number {
-  return b.max_dist_nm ?? b.max_distance_nm ?? 0;
+  max_dist_nm: number;
 }
 
 interface Props {
@@ -34,7 +28,7 @@ export function PolarRange({ buckets, size = SIZE_DEFAULT }: Props) {
       </div>
     );
   }
-  const max = Math.max(...buckets.map((b) => Math.max(0, bucketDist(b)))) || 1;
+  const max = Math.max(...buckets.map((b) => Math.max(0, b.max_dist_nm))) || 1;
   const cx = size / 2;
   const cy = size / 2;
   const radius = size / 2 - 24;
@@ -47,7 +41,7 @@ export function PolarRange({ buckets, size = SIZE_DEFAULT }: Props) {
 
   // Build polygon path through buckets (sorted by bearing).
   const sorted = [...buckets].sort((a, b) => a.bearing - b.bearing);
-  const pathPoints = sorted.map((b) => toXY(b.bearing, Math.max(0, bucketDist(b))));
+  const pathPoints = sorted.map((b) => toXY(b.bearing, Math.max(0, b.max_dist_nm)));
   const polygon = pathPoints.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(' ');
 
   // Concentric rings at 25/50/75/100 % of max

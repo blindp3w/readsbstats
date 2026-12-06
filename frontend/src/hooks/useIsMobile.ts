@@ -31,3 +31,10 @@ export const MOBILE_QUERY = 'not all and (min-width: 48rem)';
 export function useIsMobile(): boolean {
   return useMatchMedia(MOBILE_QUERY);
 }
+
+// Tailwind v4 `sm:` is `min-width: 40rem` (rem, like MOBILE_QUERY above).
+export const SM_QUERY = '(min-width: 40rem)';
+
+// Tailwind v4 `xl:` is `min-width: 80rem`. Used to mount exactly one of two
+// responsive layouts instead of rendering both and hiding one with CSS.
+export const XL_QUERY = '(min-width: 80rem)';

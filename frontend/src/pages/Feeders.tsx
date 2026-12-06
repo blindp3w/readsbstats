@@ -1,3 +1,4 @@
+import { Fragment } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiJson } from '@/lib/api';
 import { errMsg } from '@/lib/errMsg';
@@ -7,6 +8,7 @@ import { Button } from '@/components/ui/Button';
 import { Skeleton } from '@/components/ui/Skeleton';
 import { Alert } from '@/components/ui/Alert';
 import { Badge } from '@/components/ui/Badge';
+import { SM_QUERY, useMatchMedia } from '@/hooks/useIsMobile';
 
 interface FeederStatus {
   name: string;
@@ -14,7 +16,8 @@ interface FeederStatus {
   systemd?: 'active' | 'inactive' | 'failed' | 'unavailable' | string;
   port_status?: 'open' | 'closed' | string;
   overall: 'ok' | 'error' | 'unknown';
-  details?: Record<string, string | number | null>;
+  // [key, value] pairs (api/feeders.py serialises tuples as JSON arrays).
+  details?: [string, string | number][];
 }
 
 interface FeedersResponse {
@@ -34,6 +37,32 @@ function systemdBadge(s: FeederStatus['systemd']) {
   if (s === 'unavailable') return <Badge variant="muted">{s}</Badge>;
   if (s === 'inactive' || s === 'failed') return <Badge variant="danger">{s}</Badge>;
   return <Badge variant="warn">{s}</Badge>;
+}
+
+// readsb reports its max range as a bare number of nautical miles.
+function detailValue(key: string, v: string | number): string {
+  return key === 'Max range' ? `${v} nm` : String(v);
+}
+
+// Native <details> (same pattern as stats/AboutReceiverFooter): open from `sm`
+// up, collapsed on mobile where the table is already cramped.
+function FeederDetails({ details }: { details: [string, string | number][] }) {
+  const wide = useMatchMedia(SM_QUERY);
+  return (
+    <details open={wide}>
+      <summary className="cursor-pointer select-none text-xs text-[var(--color-text-dim)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)]">
+        Details
+      </summary>
+      <dl className="mt-2 grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1 text-xs">
+        {details.map(([k, v]) => (
+          <Fragment key={k}>
+            <dt className="text-[var(--color-text-dim)]">{k}</dt>
+            <dd className="tabnum">{detailValue(k, v)}</dd>
+          </Fragment>
+        ))}
+      </dl>
+    </details>
+  );
 }
 
 export default function FeedersPage() {
@@ -104,23 +133,35 @@ export default function FeedersPage() {
               </THead>
               <TBody>
                 {q.data.feeders.map((f) => (
-                  <TR key={f.unit} data-testid={`feeders-row-${f.name}`}>
-                    <TD className="font-medium">{f.name}</TD>
-                    <TD className="hidden font-mono text-xs sm:table-cell">{f.unit}</TD>
-                    <TD>{systemdBadge(f.systemd)}</TD>
-                    <TD className="hidden sm:table-cell">
-                      {f.port_status ? (
-                        f.port_status === 'open' ? (
-                          <Badge variant="success">open</Badge>
+                  <Fragment key={f.unit}>
+                    <TR
+                      data-testid={`feeders-row-${f.name}`}
+                      className={f.details && f.details.length > 0 ? 'border-b-0' : undefined}
+                    >
+                      <TD className="font-medium">{f.name}</TD>
+                      <TD className="hidden font-mono text-xs sm:table-cell">{f.unit}</TD>
+                      <TD>{systemdBadge(f.systemd)}</TD>
+                      <TD className="hidden sm:table-cell">
+                        {f.port_status ? (
+                          f.port_status === 'open' ? (
+                            <Badge variant="success">open</Badge>
+                          ) : (
+                            <Badge variant="danger">{f.port_status}</Badge>
+                          )
                         ) : (
-                          <Badge variant="danger">{f.port_status}</Badge>
-                        )
-                      ) : (
-                        <span className="text-[var(--color-text-dim)]">—</span>
-                      )}
-                    </TD>
-                    <TD>{overallBadge(f.overall)}</TD>
-                  </TR>
+                          <span className="text-[var(--color-text-dim)]">—</span>
+                        )}
+                      </TD>
+                      <TD>{overallBadge(f.overall)}</TD>
+                    </TR>
+                    {f.details && f.details.length > 0 && (
+                      <TR data-testid={`feeders-details-${f.name}`}>
+                        <TD colSpan={5} className="pt-0">
+                          <FeederDetails details={f.details} />
+                        </TD>
+                      </TR>
+                    )}
+                  </Fragment>
                 ))}
               </TBody>
             </Table>

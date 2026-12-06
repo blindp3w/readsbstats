@@ -10,9 +10,10 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/Card';
 import { Skeleton } from '@/components/ui/Skeleton';
 import { Alert } from '@/components/ui/Alert';
 import { ActivityHeatmap } from '@/components/charts/Heatmap';
-import { PolarRange } from '@/components/charts/PolarRange';
+import { PolarRange, type Bucket } from '@/components/charts/PolarRange';
 import { Table, THead, TBody, TR, TH, TD } from '@/components/ui/Table';
 import { useFormat } from '@/hooks/useFormat';
+import { XL_QUERY, useMatchMedia } from '@/hooks/useIsMobile';
 import { cn } from '@/lib/cn';
 import { EChart } from '@/components/charts/EChart';
 import { TopChart } from '@/components/charts/TopChart';
@@ -33,7 +34,7 @@ import { buildBarOption, type StatsResponse } from './statsCharts';
 // imports the builder directly from ./statsCharts.
 
 interface PolarResponse {
-  buckets: { bucket: number; bearing: number; max_distance_nm: number }[];
+  buckets: Bucket[];
 }
 
 interface RecordEntry {
@@ -53,6 +54,7 @@ interface RecordsResponse {
 
 export default function StatsPage() {
   const { state: range, setPreset, setCustom } = useRange('7d');
+  const isXl = useMatchMedia(XL_QUERY);
 
   const filterQs = new URLSearchParams();
   if (range.from) filterQs.set('from', String(range.from));
@@ -239,18 +241,9 @@ export default function StatsPage() {
         <h2 id="rankings-heading" className="sr-only">
           Rankings
         </h2>
-        <div className="xl:hidden">
-          <TopChart
-            loading={statsQ.isLoading}
-            top_aircraft_types={stats?.top_aircraft_types}
-            top_airlines={stats?.top_airlines}
-            top_countries={stats?.top_countries}
-            frequent_aircraft={stats?.frequent_aircraft}
-            top_routes={stats?.top_routes}
-            top_airports={stats?.top_airports}
-          />
-        </div>
-        <div className="hidden xl:block">
+        {/* Mount ONE layout, not both CSS-hidden: 7 charts at every width
+            was wasted work (A2612-23). XL_QUERY mirrors Tailwind's `xl:`. */}
+        {isXl ? (
           <TopChartMultiples
             loading={statsQ.isLoading}
             top_aircraft_types={stats?.top_aircraft_types}
@@ -260,7 +253,17 @@ export default function StatsPage() {
             top_routes={stats?.top_routes}
             top_airports={stats?.top_airports}
           />
-        </div>
+        ) : (
+          <TopChart
+            loading={statsQ.isLoading}
+            top_aircraft_types={stats?.top_aircraft_types}
+            top_airlines={stats?.top_airlines}
+            top_countries={stats?.top_countries}
+            frequent_aircraft={stats?.frequent_aircraft}
+            top_routes={stats?.top_routes}
+            top_airports={stats?.top_airports}
+          />
+        )}
 
         <Records q={recordsQ} />
       </section>

@@ -19,7 +19,8 @@ import {
 import { Label } from '@/components/ui/Label';
 import { Button, buttonClass } from '@/components/ui/Button';
 import { Popover, PopoverTrigger, PopoverContent } from '@/components/ui/Popover';
-import { FlightsTable, type Flight, type SortKey, type SortDir } from '@/components/FlightsTable';
+import { FlightsTable, type Flight, type SortDir } from '@/components/FlightsTable';
+import { isSortKey, type SortKey } from '@/components/flightsSort';
 import { Pagination } from '@/components/Pagination';
 import { useFormat } from '@/hooks/useFormat';
 import { parseEpochWindow } from '@/lib/epochWindow';
@@ -35,25 +36,6 @@ const PAGE_SIZE = 100;
 // Radix Select forbids "" as an Item value; use this sentinel for "no
 // filter" in the source/flags dropdowns and translate at the boundary.
 const ANY_VALUE = '__any__';
-
-const SORT_KEYS: SortKey[] = [
-  'first_seen',
-  'icao_hex',
-  'callsign',
-  'registration',
-  'aircraft_type',
-  'primary_source',
-  'duration_sec',
-  'max_alt_baro',
-  'max_gs',
-  'max_distance_nm',
-  'total_positions',
-  'origin_icao',
-];
-
-function isSortKey(s: string): s is SortKey {
-  return (SORT_KEYS as string[]).includes(s);
-}
 
 // Returns the local-midnight epoch (seconds) for a YYYY-MM-DD string, or
 // `null` when the input doesn't match. Callers MUST skip emitting the
