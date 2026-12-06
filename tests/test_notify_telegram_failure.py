@@ -7,6 +7,7 @@ the script writes the bot URL into.
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -32,7 +33,12 @@ _CURL = r"""#!/usr/bin/env bash
 printf '%s\0' "$@" > "$STUB_DIR/argv"
 prev=""
 for a in "$@"; do
-  if [[ "$prev" == "--config" ]]; then cp "$a" "$STUB_DIR/config"; fi
+  if [[ "$prev" == "--config" ]]; then
+    cp "$a" "$STUB_DIR/config"
+    printf '%s' "$a" > "$STUB_DIR/config_path"
+    # GNU stat first, BSD (macOS) fallback: octal permission bits of the file.
+    { stat -c %a "$a" 2>/dev/null || stat -f %Lp "$a"; } > "$STUB_DIR/config_mode"
+  fi
   prev="$a"
 done
 if [[ "${CURL_RC:-0}" != 0 ]]; then
@@ -47,24 +53,38 @@ def setup():
     yield
 
 
-def _run(tmp_path, *, curl_rc=0, token=TOKEN, pad=0):
+_DEFAULT_UNIT = "readsbstats-collector.service"
+_REAL_MKTEMP = shutil.which("mktemp")
+
+
+def _run(tmp_path, *, curl_rc=0, token=TOKEN, pad=0, chat_id="42", unit=_DEFAULT_UNIT):
+    """Run the script against the stubs. Returns (proc, curl_argv, config_text);
+    the proc also carries `.stub` (stub dir) and `.tmpdir` (the TMPDIR the
+    script's mktemp used) for the temp-file assertions."""
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     for name, body in (("systemctl", _SYSTEMCTL), ("curl", _CURL),
-                       ("hostname", "#!/usr/bin/env bash\necho 'pi&<host>'\n")):
+                       ("hostname", "#!/usr/bin/env bash\necho 'pi&<host>'\n"),
+                       # macOS's `mktemp` (no template) ignores $TMPDIR; GNU's honours it.
+                       # Force $TMPDIR on both so the leftover check is portable.
+                       ("mktemp", f'#!/usr/bin/env bash\nexec {_REAL_MKTEMP} "$TMPDIR/tmp.XXXXXXXXXX"\n')):
         (bin_dir / name).write_text(body)
         (bin_dir / name).chmod(0o755)
     stub = tmp_path / "stub"
     stub.mkdir()
+    tmpdir = tmp_path / "tmpdir"
+    tmpdir.mkdir()
     env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "STUB_DIR": str(stub),
-           "RSBS_TELEGRAM_CHAT_ID": "42", "CURL_RC": str(curl_rc), "LC_ALL": "C.UTF-8",
-           "PAD": str(pad)}
-    if token is not None:
-        env["RSBS_TELEGRAM_TOKEN"] = token
-    else:
-        env.pop("RSBS_TELEGRAM_TOKEN", None)
-    r = subprocess.run(["bash", str(SCRIPT), "readsbstats-collector.service"],
+           "CURL_RC": str(curl_rc), "LC_ALL": "C.UTF-8", "PAD": str(pad),
+           "TMPDIR": str(tmpdir)}
+    for key, val in (("RSBS_TELEGRAM_TOKEN", token), ("RSBS_TELEGRAM_CHAT_ID", chat_id)):
+        if val is not None:
+            env[key] = val
+        else:
+            env.pop(key, None)
+    r = subprocess.run(["bash", str(SCRIPT)] + ([unit] if unit is not None else []),
                        capture_output=True, env=env)
+    r.stub, r.tmpdir = stub, tmpdir
     argv = (stub / "argv").read_bytes().split(b"\0")[:-1] if (stub / "argv").exists() else None
     config = (stub / "config").read_text() if (stub / "config").exists() else None
     return r, argv, config
@@ -126,3 +146,46 @@ def test_missing_token_exits_before_curl(tmp_path):
     assert r.returncode != 0
     assert argv is None
     assert b"RSBS_TELEGRAM_TOKEN" in r.stderr
+
+
+def test_missing_chat_id_exits_before_curl(tmp_path):
+    r, argv, _ = _run(tmp_path, chat_id=None)
+    assert r.returncode != 0
+    assert argv is None
+    # The explicit `:?` guard message, not a generic `set -u` "unbound variable".
+    assert b"RSBS_TELEGRAM_CHAT_ID not set" in r.stderr
+    assert b"unbound variable" not in r.stderr
+
+
+def test_missing_unit_argument_exits_before_curl(tmp_path):
+    r, argv, _ = _run(tmp_path, unit=None)
+    assert r.returncode != 0
+    assert argv is None
+    assert b"unit name required" in r.stderr
+
+
+def test_curl_receives_chat_id_unit_and_html_parse_mode(tmp_path):
+    r, argv, _ = _run(tmp_path)
+    assert r.returncode == 0, r.stderr
+    assert b"chat_id=42" in argv
+    assert b"parse_mode=HTML" in argv
+    assert _DEFAULT_UNIT in _text(argv).split("<pre>", 1)[0]
+
+
+def test_config_file_is_mode_600_and_removed_on_exit(tmp_path):
+    r, argv, config = _run(tmp_path)
+    assert r.returncode == 0, r.stderr
+    cfg_path = (r.stub / "config_path").read_text()
+    # The URL (with the bot token) went through a file inside our TMPDIR ...
+    assert cfg_path.startswith(str(r.tmpdir)), cfg_path
+    # ... which was owner-only while curl read it ...
+    assert (r.stub / "config_mode").read_text().strip() == "600"
+    # ... and is gone once the script has exited (EXIT trap).
+    assert not Path(cfg_path).exists()
+    assert list(r.tmpdir.iterdir()) == []
+
+
+def test_config_file_removed_even_when_curl_fails(tmp_path):
+    r, _, _ = _run(tmp_path, curl_rc=22)
+    assert r.returncode == 0
+    assert list(r.tmpdir.iterdir()) == []

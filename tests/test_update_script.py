@@ -328,6 +328,8 @@ case "$*" in
     if [[ -f "$STUB_DIR/skip_resets" ]]; then echo 0 > "$STUB_DIR/ts"
     elif [[ ! -f "$STUB_DIR/skip" ]]; then echo $(( $(cat "$STUB_DIR/ts") + 1 )) > "$STUB_DIR/ts"; fi
     exit "$(cat "$STUB_DIR/start_rc" 2>/dev/null || echo 0)" ;;
+  "start readsbstats-collector.service")
+    exit "$(cat "$STUB_DIR/collector_rc" 2>/dev/null || echo 0)" ;;
 esac
 exit 0
 """
@@ -339,7 +341,7 @@ echo "UPDATER LOG LINE"
 
 
 def _run_db_update(tmp_path, *, states=("active",), start_rc=0, skip=False,
-                   skip_resets=False, settle_tries=5) -> "tuple[subprocess.CompletedProcess, list[str]]":
+                   skip_resets=False, settle_tries=5, collector_rc=0) -> "tuple[subprocess.CompletedProcess, list[str]]":
     import os
     import subprocess
 
@@ -353,6 +355,7 @@ def _run_db_update(tmp_path, *, states=("active",), start_rc=0, skip=False,
     (stub / "states").write_text("\n".join(states) + "\n")
     (stub / "ts").write_text("100\n")
     (stub / "start_rc").write_text(f"{start_rc}\n")
+    (stub / "collector_rc").write_text(f"{collector_rc}\n")
     if skip:
         (stub / "skip").write_text("")
     if skip_resets:
@@ -410,6 +413,22 @@ def test_run_db_update_failure_returns_nonzero_and_still_starts_the_collector(tm
     assert "UPDATER LOG LINE" in r.stdout
     assert "ERROR" in r.stderr
     assert calls[-1] == "systemctl start readsbstats-collector.service"
+
+
+def test_run_db_update_collector_start_failure_is_propagated(tmp_path):
+    """A2612-48d: the updater succeeded but the collector could not be started
+    afterwards — that must not be swallowed (the deploy would report success
+    with the collector down)."""
+    r, calls = _run_db_update(tmp_path, collector_rc=3)
+    assert r.returncode == 3, (r.returncode, r.stderr)
+    assert "DONE" not in r.stdout
+    assert calls[-1] == "systemctl start readsbstats-collector.service"
+
+
+def test_run_db_update_collector_start_failure_wins_over_updater_failure(tmp_path):
+    r, _ = _run_db_update(tmp_path, start_rc=1, collector_rc=5)
+    assert r.returncode == 5
+    assert "DONE" not in r.stdout
 
 
 def test_run_db_update_reports_a_skipped_run(tmp_path):
