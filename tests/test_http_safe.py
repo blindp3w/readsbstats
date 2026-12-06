@@ -1,6 +1,7 @@
 """Tests for the shared SSRF-safe HTTP helpers."""
 from __future__ import annotations
 
+import re
 import socket
 import urllib.error
 import urllib.parse
@@ -1151,7 +1152,12 @@ class TestUnsafeURLErrorRedaction:
 
     @staticmethod
     def _assert_redacted(msg: str):
-        assert "https://user-less.example.com:8443" in msg
+        # Exact match on the extracted URL (a substring check would also pass
+        # for an unredacted URL, and CodeQL flags it as URL sanitization).
+        urls = re.findall(r"https?://[^\s']+", msg)
+        # The first URL is the request's; a redirect message also names the
+        # Location target after it.
+        assert urls and urls[0] == "https://user-less.example.com:8443", msg
         for leaked in ("/point", "52.1", "21.0", "250", "secret", "key="):
             assert leaked not in msg
 
