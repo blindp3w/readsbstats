@@ -5,7 +5,37 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## 2.35.16 — 2026-12-06
+## 2.35.17 — 2026-12-06
+
+UI fixes from the 2026-12-04 codebase audit. No schema changes; a normal code
+deploy.
+
+### Fixed
+
+- **Aircraft page sorting.** Clicking the Source column header did nothing (the
+  list stayed sorted by first seen). Source now sorts; ICAO and Reg, which are
+  the same on every row of one aircraft, are no longer clickable.
+- **`RSBS_TIME_FORMAT` changes reach every browser.** The server's 12h/24h
+  setting was saved in the browser on the first visit and never read again.
+  The browser now follows the server value on every load. An explicit local
+  override moved to `localStorage.rsbs_clock_format_override`; the old
+  `rsbs_clock_format` key is removed once, so any value set there by hand
+  must be set again under the new key.
+- **Map history: no HTTP 400 at the oldest end.** Rewinding or picking a
+  historical time at the edge of `RSBS_MAP_HISTORY_HOURS` could fail with
+  "Failed to load snapshot: HTTP 400" (clock skew, or a paused position
+  drifting past the limit). The map now stays 60 s inside the limit, and the
+  API tolerates 60 s past it, as it already did for the future.
+- **Stats rankings** mount only the layout for the current screen width
+  instead of both (7 charts, 6 of them hidden on phones).
+
+### Changed
+
+- **Feeders page shows feeder details** that the API already collected: signal,
+  noise, message rate and range for readsb; version, link status, radar code
+  and MLAT for FR24; component status for PiAware; MLAT peers and rate. Open
+  by default on wider screens, collapsed on phones.
+
 
 API hardening from the 2026-12-04 codebase audit, plus documentation fixes from
 the 2026-12-05 documentation audit. No schema changes; a normal code deploy.
