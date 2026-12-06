@@ -10,6 +10,7 @@ import base64
 import hashlib
 import re
 from dataclasses import dataclass, field
+from html.parser import HTMLParser
 from pathlib import Path
 
 import pytest
@@ -118,11 +119,36 @@ def test_parser_separates_parent_and_child_directives():
 # A2612-48a: CSP script hash == inline theme bootstrap in frontend/index.html
 # ---------------------------------------------------------------------------
 
+class _InlineScripts(HTMLParser):
+    """Collect the exact text of every <script> without a src attribute
+    (an HTML parser, not a regex: any case, attributes, whitespace)."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=False)
+        self.bodies: list[str] = []
+        self._cur: list[str] | None = None
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "script" and not any(k == "src" for k, _ in attrs):
+            self._cur = []
+
+    def handle_data(self, data):
+        if self._cur is not None:
+            self._cur.append(data)
+
+    def handle_endtag(self, tag):
+        if tag == "script" and self._cur is not None:
+            self.bodies.append("".join(self._cur))
+            self._cur = None
+
+
 def _inline_script_hash() -> str:
-    html = INDEX_HTML.read_text()
-    m = re.search(r"<script>([\s\S]*?)</script>", html)
-    assert m, "no inline <script> in frontend/index.html"
-    digest = hashlib.sha256(m.group(1).encode("utf-8")).digest()
+    parser = _InlineScripts()
+    parser.feed(INDEX_HTML.read_text())
+    parser.close()
+    assert len(parser.bodies) == 1, (
+        f"expected exactly one inline <script> in frontend/index.html, found {len(parser.bodies)}")
+    digest = hashlib.sha256(parser.bodies[0].encode("utf-8")).digest()
     return base64.b64encode(digest).decode()
 
 
