@@ -696,3 +696,16 @@ class TestNullCoordinateGuard:
         # Before the fix: TypeError(math.radians(None)) aborts the scan.
         ghosts = find_ghost_ids(self.conn, MAX_SPEED)
         assert ghosts == {}  # neighbouring rows are slow enough not to be ghosts
+
+
+def test_main_rejects_missing_db(tmp_path, monkeypatch):
+    """A mistyped --db must exit 1 and not create a stray DB (A2612-14)."""
+    import os
+    from purge_ghosts import main
+    missing = str(tmp_path / "nope.db")
+    monkeypatch.setattr("sys.argv", ["purge_ghosts.py", "--db", missing, "--lat", "52.0", "--lon", "21.0"])
+    with pytest.raises(SystemExit) as exc:
+        main()
+    assert exc.value.code == 1
+    assert not os.path.exists(missing)
+    assert not os.path.exists(missing + "-wal")

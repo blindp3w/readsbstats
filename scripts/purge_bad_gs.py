@@ -38,7 +38,9 @@ from readsbstats import config, database, geo, posenc
 # purge_mlat_gs_spikes.py. Aliased to the shared helper so a fix lands
 # in both places at once. _BATCH_SIZE (A13-084) is the single source of truth
 # for the batch-commit cadence shared by the three purge scripts.
-from _purge_helpers import new_max_gs as _new_max_gs, BATCH_SIZE as _BATCH_SIZE
+from _purge_helpers import (
+    new_max_gs as _new_max_gs, BATCH_SIZE as _BATCH_SIZE, require_existing_db,
+)
 
 haversine_nm = geo.haversine_nm
 
@@ -235,6 +237,7 @@ def main() -> None:
                         help="Skip the automatic VACUUM INTO snapshot taken "
                              "before --apply (you've made one yourself)")
     args = parser.parse_args()
+    require_existing_db(args.db)
 
     # Audit-13 A13-056: use database.connect() for WAL + busy_timeout=30s.
     conn = database.connect(args.db)

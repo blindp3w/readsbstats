@@ -1107,6 +1107,35 @@ class TestHandleUpdate:
         notifier._handle_update(self._upd("99", "/help@mybot"), db_conn)
         assert called == ["help"]
 
+    def test_message_starting_with_at_is_ignored(self, db_conn, monkeypatch, caplog):
+        """'@somebot hello' used to IndexError on ''.split()[0] (A2612-15)."""
+        sent = []
+        monkeypatch.setattr(notifier, "_send", lambda txt: sent.append(txt))
+        monkeypatch.setattr(config, "TELEGRAM_CHAT_ID", "99")
+        with caplog.at_level("DEBUG"):
+            notifier._handle_update(self._upd("99", "@somebot hello"), db_conn)
+        assert not sent
+        assert "Traceback" not in caplog.text
+
+    def test_bare_at_is_ignored(self, db_conn, monkeypatch):
+        monkeypatch.setattr(config, "TELEGRAM_CHAT_ID", "99")
+        notifier._handle_update(self._upd("99", "@"), db_conn)
+
+    def test_status_with_bot_suffix_dispatches(self, db_conn, monkeypatch):
+        called = []
+        monkeypatch.setattr(notifier, "_send_status", lambda c: called.append("status"))
+        monkeypatch.setattr(config, "TELEGRAM_CHAT_ID", "99")
+        notifier._handle_update(self._upd("99", "/status@mybot"), db_conn)
+        assert called == ["status"]
+
+    def test_watch_with_bot_suffix_keeps_argument(self, db_conn, monkeypatch):
+        monkeypatch.setattr(notifier, "_send", lambda txt: None)
+        monkeypatch.setattr(config, "TELEGRAM_CHAT_ID", "99")
+        notifier._handle_update(self._upd("99", "/watch@mybot abcdef"), db_conn)
+        row = db_conn.execute(
+            "SELECT match_type FROM watchlist WHERE value = 'abcdef'").fetchone()
+        assert row is not None
+
     def test_unknown_command_is_silently_ignored(self, db_conn, monkeypatch):
         sent = []
         monkeypatch.setattr(notifier, "_send", lambda txt: sent.append(txt))

@@ -341,6 +341,27 @@ class TestConfigValidation:
         importlib.reload(readsbstats.config)
         assert readsbstats.config.ROUTE_BATCH_SIZE >= 1
 
+    @pytest.mark.parametrize("var,attr", [
+        ("RSBS_PHOTO_CACHE_DAYS", "PHOTO_CACHE_DAYS"),
+        ("RSBS_ROUTE_CACHE_DAYS", "ROUTE_CACHE_DAYS"),
+    ])
+    @pytest.mark.parametrize("bad", ["0", "-5"])
+    def test_cache_days_below_one_fall_back_to_default(self, monkeypatch, var, attr, bad):
+        monkeypatch.setenv(var, bad)
+        import readsbstats.config
+        importlib.reload(readsbstats.config)
+        assert getattr(readsbstats.config, attr) == 30
+
+    @pytest.mark.parametrize("var,attr", [
+        ("RSBS_PHOTO_CACHE_DAYS", "PHOTO_CACHE_DAYS"),
+        ("RSBS_ROUTE_CACHE_DAYS", "ROUTE_CACHE_DAYS"),
+    ])
+    def test_cache_days_valid_value_kept(self, monkeypatch, var, attr):
+        monkeypatch.setenv(var, "7")
+        import readsbstats.config
+        importlib.reload(readsbstats.config)
+        assert getattr(readsbstats.config, attr) == 7
+
     def test_route_rate_limit_negative_falls_back_to_default(self, monkeypatch):
         # STY-1: a negative rate limit is nonsensical; fall back to the 1.0s default.
         monkeypatch.setenv("RSBS_ROUTE_RATE_LIMIT", "-1")

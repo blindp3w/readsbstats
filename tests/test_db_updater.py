@@ -804,6 +804,35 @@ class TestBackfillFlights:
         updated = db_updater.backfill_flights(conn)
         assert updated == 2
 
+    def test_noop_when_flight_missing_reg_but_db_has_no_reg(self):
+        """Flight has a type but no registration; aircraft_db row has a type but
+        no registration -> nothing to fill, so nothing is rewritten (A2612-13)."""
+        conn = self.conn
+        conn.execute(
+            "INSERT INTO aircraft_db (icao_hex, registration, type_code) VALUES ('488001',NULL,'B738')"
+        )
+        self._insert_flight(conn, "488001", aircraft_type="B738")
+        assert db_updater.backfill_flights(conn) == 0
+
+    def test_noop_when_both_sides_have_neither(self):
+        conn = self.conn
+        conn.execute(
+            "INSERT INTO aircraft_db (icao_hex, registration, type_code) VALUES ('488001',NULL,NULL)"
+        )
+        self._insert_flight(conn, "488001")
+        assert db_updater.backfill_flights(conn) == 0
+
+    def test_fills_only_the_column_aircraft_db_can_supply(self):
+        conn = self.conn
+        conn.execute(
+            "INSERT INTO aircraft_db (icao_hex, registration, type_code) VALUES ('488001','SP-ABC',NULL)"
+        )
+        self._insert_flight(conn, "488001")
+        assert db_updater.backfill_flights(conn) == 1
+        row = conn.execute("SELECT registration, aircraft_type FROM flights WHERE icao_hex='488001'").fetchone()
+        assert row["registration"] == "SP-ABC"
+        assert row["aircraft_type"] is None
+
 
 # ---------------------------------------------------------------------------
 # _fetch()

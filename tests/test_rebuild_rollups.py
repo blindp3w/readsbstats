@@ -355,3 +355,17 @@ def _day_rows(conn, day):
                 "SELECT * FROM grid_daily WHERE day=?", (day,))),
             sorted(tuple(r) for r in conn.execute(
                 "SELECT * FROM coverage_daily WHERE day=?", (day,))))
+
+
+@pytest.mark.parametrize("extra", [[], ["--apply"]])
+def test_main_rejects_missing_db(tmp_path, monkeypatch, extra):
+    """A mistyped --db must exit 1 and not create a stray DB (A2612-14).
+    Dry run used to raise sqlite3.OperationalError instead."""
+    monkeypatch.delenv("RSBS_LAT", raising=False)
+    monkeypatch.delenv("RSBS_LON", raising=False)
+    missing = tmp_path / "nope.db"
+    with pytest.raises(SystemExit) as exc:
+        main(["--db", str(missing), "--lat", "52.0", "--lon", "21.0", *extra])
+    assert exc.value.code == 1
+    assert not missing.exists()
+    assert not (tmp_path / "nope.db-wal").exists()

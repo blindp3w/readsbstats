@@ -915,7 +915,9 @@ def _handle_update(update: dict, conn: sqlite3.Connection) -> None:
         return
 
     # Strip bot username suffix and normalise (/Summary → /summary)
-    cmd = text.split("@")[0].split()[0].lower() if text else ""
+    # (split first: a message starting with "@" would leave an empty head)
+    parts = text.split()
+    cmd = parts[0].split("@")[0].lower() if parts else ""
 
     if cmd == "/summary":
         send_daily_summary(conn)

@@ -577,3 +577,16 @@ def test_scan_statistical_outliers_floors_min_readings():
         assert scan_statistical_outliers(conn, 2.0, min_readings=1) == {}
     finally:
         conn.close()
+
+
+def test_main_rejects_missing_db(tmp_path, monkeypatch):
+    """A mistyped --db must exit 1 and not create a stray DB (A2612-14)."""
+    import os
+    from purge_mlat_gs_spikes import main
+    missing = str(tmp_path / "nope.db")
+    monkeypatch.setattr("sys.argv", ["purge_mlat_gs_spikes.py", "--db", missing])
+    with pytest.raises(SystemExit) as exc:
+        main()
+    assert exc.value.code == 1
+    assert not os.path.exists(missing)
+    assert not os.path.exists(missing + "-wal")
