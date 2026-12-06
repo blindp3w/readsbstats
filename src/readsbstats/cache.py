@@ -49,8 +49,9 @@ _CACHE_MAX_ENTRIES = 256
 _CACHE_TTLS: dict[str, int] = {
     "stats":        7200,  # 2 h — all-time payload is prewarmed & very stable. Filtered
                            # stats:{from}:{to} keys inherit this via the prefix fallback,
-                           # but the SPA quantizes the window to 5-min buckets so their
-                           # effective freshness stays ~5 min (new bucket → new key).
+                           # but the SPA quantizes the window to 5-min buckets and the MCP
+                           # stats tool ends a window containing now at the next 10-min
+                           # mark, so a new bucket gives a new key (~5/10 min freshness).
     "stats:all":    7200,  # cadence key the prewarm loop reads via f"{kind}:{window}";
                            # nothing is stored here — the payload lives under bare "stats".
     "polar":        300,   # seconds — max range rarely shifts

@@ -101,7 +101,7 @@ The server exposes 19 tools. Each returns JSON.
 - Airports are 4-letter ICAO codes (`EPWA`), not city names.
 - Callsign, registration and aircraft-type filters are prefixes or exact codes, not free text.
 - Flight ids come from `search_flights` or `aircraft_history`.
-- `stats` accepts only `24h`, `7d`, `30d`, `90d`, `today`, `yesterday`, a single day `YYYY-MM-DD`, or `all`; anything else is refused, so that repeated questions hit the response cache. `receiver_metrics` periods go up to 7 days.
+- `stats` accepts only `24h`, `7d`, `30d`, `90d`, `today`, `yesterday`, a single day `YYYY-MM-DD`, or `all`; anything else is refused, so that repeated questions hit the response cache. For `today` (or today's date) the window ends at the next 10-minute mark after now, so the answer is at most about 10 minutes old; `period.to` shows that end, and the trend comparison covers the equally long window just before it. `receiver_metrics` periods go up to 7 days.
 - Scope: the `read` scope covers every tool except `watchlist_add` and `watchlist_remove`, which need `watchlist`. The `location` scope only adds coordinates to `live_aircraft`, `sky_at` and `flight_profile`.
 - Budgets: each call costs one token from the client's budget. `aircraft_photo` uses the photo budget, the two watchlist writes use the write budget, and the rest use the read budget. A call counts even if it changes nothing.
 - A watchlist alert fires on the aircraft's next new flight.
