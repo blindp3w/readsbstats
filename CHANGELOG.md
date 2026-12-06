@@ -37,6 +37,8 @@ deploy.
   by default on wider screens, collapsed on phones.
 
 
+## 2.35.16 — 2026-12-06
+
 API hardening from the 2026-12-04 codebase audit, plus documentation fixes from
 the 2026-12-05 documentation audit. No schema changes; a normal code deploy.
 
