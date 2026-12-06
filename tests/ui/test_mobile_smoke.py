@@ -5,7 +5,8 @@ targets /stats/* URLs. Uses data-testid selectors — keep those stable across
 UI refactors. (The `v2_` prefixes are historical; the SPA is the only UI.)
 
 Coverage:
-  - per-device render checks for every page (parametrized over DEVICES)
+  - per-device render checks (parametrized over DEVICES) for settings,
+    feeders, history, gallery, stats, metrics, flight, map and aircraft
   - interaction flows: watchlist add/delete, history filters in the URL,
     gallery filter/sort, map heatmap/coverage/rewind/playback, range picker
   - settings page does not leak secrets
@@ -23,7 +24,7 @@ from playwright.sync_api import expect
 pytestmark = pytest.mark.ui
 
 
-# Six-device matrix — same shape as test_mobile_smoke.py's parametrise. The
+# Six-device matrix used by the per-device tests below. The
 # Lenovo tablet has portrait + landscape variants; we use landscape here
 # (matches typical use). Hours of CI is the trade-off; adjust if needed.
 DEVICES = [

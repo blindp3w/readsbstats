@@ -18,7 +18,7 @@ changes; nothing to deploy.
   agree with [Configuration](docs/configuration.md).
 - **SECURITY.md.** The CSP note now matches the shipped policy:
   `style-src 'unsafe-inline'` is the known trade-off, while `script-src` allows
-  no inline scripts. The "past security work" examples now point only at
+  only the hashed theme bootstrap. The "past security work" examples now point only at
   changelog entries that have a Security section (v1.8.1 had none).
 - **CONTRIBUTING.md** documents the second Dependabot ignore rule
   (`@airframes/acars-decoder` minors and majors, bundle budget + VDL2 freeze).
