@@ -49,7 +49,7 @@ class TestDayBounds:
 
 
 class TestClampOpenEnd:
-    SLOT = local(2026, 6, 10, 12, 0, 0)         # a 600 s boundary (host TZ is whole-hour)
+    SLOT = 1781092800                            # 2026-06-10 12:00 UTC, a 600 s boundary in any TZ
 
     def test_mid_slot_goes_to_next_boundary(self):
         end = local(2026, 6, 11)
