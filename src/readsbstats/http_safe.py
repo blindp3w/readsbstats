@@ -102,9 +102,14 @@ def describe_exc(exc: BaseException) -> str:
 
     ``str(httpx.HTTPStatusError)`` ends with a second "For more information
     check: https://developer.mozilla.org/..." line, which journald stores as a
-    separate entry. Log status + request URL instead, and collapse whitespace
-    in any other message. Not for urllib/Telegram errors — those go through
-    ``notifier._describe_exc`` (the request URL there carries the bot token)."""
+    separate entry. Log status + method + host (the original ``host[:port]``
+    from the request's Host header, else the URL host) instead -- never the
+    path or query, which can carry the receiver coordinates (A2612-18: ADSBx
+    ``/point/{lat}/{lon}/{range}``), nor the pinned IP. Whitespace is
+    collapsed in any other message (httpx network errors such as
+    ConnectError/TimeoutException carry no URL). Not for urllib/Telegram
+    errors — those go through ``notifier._describe_exc`` (the request URL
+    there carries the bot token)."""
     if httpx is not None and isinstance(exc, httpx.HTTPStatusError):
         resp = exc.response
         code = getattr(resp, "status_code", "?")
@@ -113,7 +118,8 @@ def describe_exc(exc: BaseException) -> str:
         except RuntimeError:
             req = None
         if req is not None:
-            return f"HTTP {code} for {req.method} {req.url}"
+            host = req.headers.get("host") or req.url.host
+            return f"HTTP {code} for {req.method} {host}"
         return f"HTTP {code}"
     msg = " ".join(str(exc).split())
     name = type(exc).__name__
@@ -131,6 +137,25 @@ class UnsafeURLError(ValueError):
     DNS resolution failures are plain ``ValueError`` — they are transient
     and should not be treated as permanent.
     """
+
+
+def _redact_url(url: str) -> str:
+    """``scheme://host[:port]`` of *url* for error messages (A2612-18).
+
+    Drops userinfo, path and query: the ADSBx area call carries the receiver
+    coordinates in the path (``/point/{lat}/{lon}/{range}``) and these
+    messages end up in the journal."""
+    try:
+        parsed = urllib.parse.urlparse(url)
+        host = parsed.hostname
+        if not host:
+            return "<invalid URL>"
+        if ":" in host:
+            host = f"[{host}]"
+        port = f":{parsed.port}" if parsed.port else ""
+        return f"{parsed.scheme}://{host}{port}"
+    except ValueError:
+        return "<invalid URL>"
 
 
 # Captured at import so test monkey-patches of ``socket.getaddrinfo``
@@ -229,7 +254,7 @@ def _resolve_and_validate(
         addr = info[4][0]
         if not _ip_is_public(addr):
             raise UnsafeURLError(
-                f"URL {url!r} resolves to non-public address {addr!r}"
+                f"URL {_redact_url(url)!r} resolves to non-public address {addr!r}"
             )
     return parsed, infos
 
@@ -302,21 +327,21 @@ class _PinnedHTTPSHandler(urllib.request.HTTPSHandler):
         self._context = context
 
     def https_open(self, req):
-        # The `do_open` helper instantiates the connection class with
-        # (host, timeout, context) and then issues the request. Our
-        # connection class ignores the `host` arg and uses the pre-pinned
-        # IP — but we still pass the original hostname so urllib's Host
-        # header generation is correct.
+        # `do_open` instantiates the connection factory with (host, timeout,
+        # context=...) where `host` is `req.host` — hostname[:port], port
+        # included. `_make_connection` ignores it and builds the connection
+        # from the clean hostname/port captured at construction.
         return self.do_open(self._make_connection, req)
 
     def _make_connection(self, host, timeout=None, context=None,
                          **_kwargs):
-        # Note: urllib passes `host` as the URL's host (which we want for
-        # the Host header) plus `timeout` and `context` from the request.
-        # We honour the timeout arg if present, else fall back to our
-        # constructor default.
+        # `host` (req.host) may carry ":port"; using it as the connection
+        # host would put "example.com:8443" into SNI / cert verification
+        # (server_hostname=self.host) — so use the bare parsed hostname and
+        # the separate pinned port. We honour the timeout arg if present,
+        # else fall back to our constructor default.
         return _PinnedHTTPSConnection(
-            hostname=host,
+            hostname=self._hostname,
             target_ip=self._target_ip,
             port=self._port,
             timeout=timeout if timeout is not None else self._timeout,
@@ -395,7 +420,7 @@ def safe_urlopen(
         body = resp.read(max_bytes + 1)
         if len(body) > max_bytes:
             raise ValueError(
-                f"response from {url} exceeded max_bytes={max_bytes}"
+                f"response from {_redact_url(url)} exceeded max_bytes={max_bytes}"
             )
         out_headers = resp.headers
     return body, out_headers
@@ -510,7 +535,7 @@ def safe_httpx_get(
         with client.stream("GET", pinned_url, **kwargs) as resp:
             if resp.status_code in _REDIRECT_CODES:
                 raise UnsafeURLError(
-                    f"redirect blocked: GET {url} -> {resp.status_code} "
+                    f"redirect blocked: GET {_redact_url(url)} -> {resp.status_code} "
                     f"-> {resp.headers.get('Location', '?')!r}"
                 )
             # Defence in depth, mirroring the urllib path's final-URL re-validation
@@ -520,7 +545,7 @@ def safe_httpx_get(
             # getattr keeps this robust to non-httpx response stand-ins in tests.
             if getattr(resp, "history", None):
                 raise UnsafeURLError(
-                    f"redirect chain blocked: GET {url} arrived via "
+                    f"redirect chain blocked: GET {_redact_url(url)} arrived via "
                     f"{len(resp.history)} redirect(s)"
                 )
             buf = bytearray()
@@ -528,7 +553,7 @@ def safe_httpx_get(
                 buf.extend(chunk)
                 if len(buf) > max_bytes:
                     raise UnsafeURLError(
-                        f"response from {url} exceeded max_bytes={max_bytes} "
+                        f"response from {_redact_url(url)} exceeded max_bytes={max_bytes} "
                         f"(streamed {len(buf)} before cutoff)"
                     )
             # iter_bytes consumed the stream; patch the body in for
@@ -539,7 +564,7 @@ def safe_httpx_get(
     resp = client.get(pinned_url, **kwargs)
     if resp.status_code in _REDIRECT_CODES:
         raise UnsafeURLError(
-            f"redirect blocked: GET {url} -> {resp.status_code} "
+            f"redirect blocked: GET {_redact_url(url)} -> {resp.status_code} "
             f"-> {resp.headers.get('Location', '?')!r}"
         )
     # Defence in depth (mirror of the streaming branch + urllib path): reject a
@@ -547,12 +572,12 @@ def safe_httpx_get(
     # robust to non-httpx response stand-ins in tests.
     if getattr(resp, "history", None):
         raise UnsafeURLError(
-            f"redirect chain blocked: GET {url} arrived via "
+            f"redirect chain blocked: GET {_redact_url(url)} arrived via "
             f"{len(resp.history)} redirect(s)"
         )
     if len(resp.content) > max_bytes:
         raise UnsafeURLError(
-            f"response from {url} exceeded max_bytes={max_bytes} "
+            f"response from {_redact_url(url)} exceeded max_bytes={max_bytes} "
             f"(got {len(resp.content)})"
         )
     return resp
