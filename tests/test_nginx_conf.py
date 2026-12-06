@@ -1,0 +1,165 @@
+"""Static checks of nginx-readsbstats.conf (A2612-48a, A2612-48b).
+
+No nginx binary needed: the conf is parsed with a tiny brace/quote-aware
+tokenizer that yields a tree of ``location`` blocks and their own directives.
+"""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import re
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parent.parent
+CONF = ROOT / "nginx-readsbstats.conf"
+INDEX_HTML = ROOT / "frontend" / "index.html"
+
+
+@dataclass
+class Block:
+    header: str                                            # e.g. "location = /stats/favicon.svg"
+    directives: list[tuple[str, str]] = field(default_factory=list)   # (name, args) of THIS block only
+    children: list["Block"] = field(default_factory=list)
+
+    def add_headers(self) -> dict[str, str]:
+        """add_header name (lowercased) -> unquoted value of the first one."""
+        out: dict[str, str] = {}
+        for name, args in self.directives:
+            if name != "add_header":
+                continue
+            m = re.match(r'\s*(\S+)\s+"([^"]*)"', args)
+            assert m, f"unparsable add_header: {args!r}"
+            out.setdefault(m.group(1).lower(), m.group(2))
+        return out
+
+
+def _strip_comments(text: str) -> str:
+    # Whole-line comments only (the conf has no trailing comments, and '#'
+    # may legitimately occur inside quoted values).
+    return "\n".join(l for l in text.splitlines() if not l.lstrip().startswith("#"))
+
+
+def _parse(text: str) -> list[Block]:
+    """Parse into top-level blocks; directives outside any block are ignored."""
+    text = _strip_comments(text)
+    root = Block("root")
+    stack = [root]
+    buf: list[str] = []
+    quote: str | None = None
+    for ch in text:
+        if quote:
+            buf.append(ch)
+            if ch == quote:
+                quote = None
+            continue
+        if ch in "\"'":
+            quote = ch
+            buf.append(ch)
+        elif ch == "{":
+            blk = Block(" ".join("".join(buf).split()))
+            stack[-1].children.append(blk)
+            stack.append(blk)
+            buf = []
+        elif ch == "}":
+            stack.pop()
+            buf = []
+        elif ch == ";":
+            stmt = "".join(buf).strip()
+            buf = []
+            if stmt:
+                name, _, args = stmt.partition(" ")
+                stack[-1].directives.append((name, args.strip()))
+        else:
+            buf.append(ch)
+    assert quote is None and len(stack) == 1, "unbalanced quotes/braces in conf"
+    return root.children
+
+
+def _walk(blocks: list[Block]):
+    for b in blocks:
+        yield b
+        yield from _walk(b.children)
+
+
+def _locations() -> dict[str, Block]:
+    locs = {}
+    for b in _walk(_parse(CONF.read_text())):
+        if b.header.startswith("location"):
+            locs[b.header] = b
+    return locs
+
+
+# ---------------------------------------------------------------------------
+# Parser self-checks (so a parser regression can't make the policy tests vacuous)
+# ---------------------------------------------------------------------------
+
+def test_parser_finds_expected_locations():
+    assert set(_locations()) == {
+        "location /stats/",
+        "location /stats/api/",
+        "location /stats/assets/",
+        "location = /stats/favicon.svg",
+    }
+
+
+def test_parser_separates_parent_and_child_directives():
+    locs = _locations()
+    # Child add_headers must not leak into the parent block, nor vice versa.
+    assert locs["location /stats/"].add_headers()["cross-origin-opener-policy"] == "same-origin"
+    assert "cache-control" not in locs["location /stats/"].add_headers()
+    assert "cache-control" in locs["location /stats/assets/"].add_headers()
+
+
+# ---------------------------------------------------------------------------
+# A2612-48a: CSP script hash == inline theme bootstrap in frontend/index.html
+# ---------------------------------------------------------------------------
+
+def _inline_script_hash() -> str:
+    html = INDEX_HTML.read_text()
+    m = re.search(r"<script>([\s\S]*?)</script>", html)
+    assert m, "no inline <script> in frontend/index.html"
+    digest = hashlib.sha256(m.group(1).encode("utf-8")).digest()
+    return base64.b64encode(digest).decode()
+
+
+def test_stats_csp_contains_hash_of_inline_theme_script():
+    csp = _locations()["location /stats/"].add_headers()["content-security-policy"]
+    script_src = re.search(r"script-src([^;]*)", csp)
+    assert script_src, "CSP has no script-src"
+    assert f"'sha256-{_inline_script_hash()}'" in script_src.group(1), (
+        "frontend/index.html inline <script> changed: recompute the sha256 in the "
+        "location /stats/ CSP (see the comment above it in nginx-readsbstats.conf)"
+    )
+
+
+def test_api_location_csp_is_default_none_without_script_hash():
+    # The hash belongs only to the SPA shell; the API block stays maximally strict.
+    csp = _locations()["location /stats/api/"].add_headers()["content-security-policy"]
+    assert csp == "default-src 'none'"
+
+
+# ---------------------------------------------------------------------------
+# A2612-48b: add_header inheritance trap (A13-052) — every location restates
+# the baseline security headers; CSP required on the three non-asset blocks.
+# ---------------------------------------------------------------------------
+
+BASELINE = {"x-frame-options", "x-content-type-options", "referrer-policy"}
+NEEDS_CSP = {"location /stats/", "location /stats/api/", "location = /stats/favicon.svg"}
+
+
+@pytest.mark.parametrize("header", sorted(_locations()))
+def test_location_sets_baseline_security_headers(header):
+    got = set(_locations()[header].add_headers())
+    missing = BASELINE - got
+    assert not missing, f"{header} is missing add_header {sorted(missing)}"
+
+
+@pytest.mark.parametrize("header", sorted(NEEDS_CSP))
+def test_location_sets_content_security_policy(header):
+    assert "content-security-policy" in _locations()[header].add_headers(), (
+        f"{header} has no Content-Security-Policy"
+    )
