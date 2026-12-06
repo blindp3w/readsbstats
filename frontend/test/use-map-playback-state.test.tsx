@@ -9,6 +9,7 @@ import { renderHook, act } from '@testing-library/react';
 import { useMapPlaybackState } from '@/hooks/useMapPlaybackState';
 
 const MAX_REWIND = 86400; // 1 day
+const MARGIN = 60; // HISTORY_EDGE_MARGIN_SEC: stay inside the server's history limit
 
 describe('useMapPlaybackState', () => {
   it('handleModeChange switches modes; onJumpNow returns to live', () => {
@@ -31,8 +32,87 @@ describe('useMapPlaybackState', () => {
     expect(result.current.rewindOffsetSec).toBe(0);
     act(() => result.current.onSeek(-600));   // clamp at 0 (lower bound)
     expect(result.current.rewindOffsetSec).toBe(0);
-    act(() => result.current.onSeek(MAX_REWIND + 600));  // clamp at max (upper bound)
-    expect(result.current.rewindOffsetSec).toBe(MAX_REWIND);
+    act(() => result.current.onSeek(MAX_REWIND + 600));  // clamp at max-margin (upper bound)
+    expect(result.current.rewindOffsetSec).toBe(MAX_REWIND - MARGIN);
+  });
+
+  it('rewind scrubMax is one margin inside the max rewind window', () => {
+    const { result } = renderHook(() => useMapPlaybackState(MAX_REWIND));
+    act(() => result.current.handleModeChange('rewind'));
+    expect(result.current.scrubMax).toBe(MAX_REWIND - MARGIN);
+  });
+});
+
+// A2612-09 — reaching the oldest end of the history must never send an `at`
+// older than the server accepts (HTTP 400). Fake timers advance Date too, so
+// real time passing while the position is paused is simulated.
+describe('useMapPlaybackState oldest-edge bounds (A2612-09)', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  const nowS = () => Math.floor(Date.now() / 1000);
+  const oldestAllowed = () => nowS() - MAX_REWIND + MARGIN;
+
+  function startHistAtOldest() {
+    const hook = renderHook(() => useMapPlaybackState(MAX_REWIND));
+    act(() => hook.result.current.handleModeChange('hist'));
+    act(() => hook.result.current.onSeek(MAX_REWIND * 2)); // back past the limit
+    return hook;
+  }
+
+  it('HIST seek past the limit lands one margin inside it', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-06-05T12:00:00Z'));
+    const { result } = startHistAtOldest();
+    expect(result.current.histAt).toBe(oldestAllowed());
+  });
+
+  it('HIST paused at the oldest edge stays in bounds as real time passes', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-06-05T12:00:00Z'));
+    const { result } = startHistAtOldest();
+    act(() => {
+      vi.advanceTimersByTime(10_000); // nowSec refresh tick
+    });
+    expect(result.current.histAt).not.toBeNull();
+    expect(result.current.histAt!).toBeGreaterThanOrEqual(oldestAllowed());
+    expect(result.current.histAt!).toBeGreaterThan(nowS() - MAX_REWIND);
+  });
+
+  it('HIST scrubMin is one margin inside the limit', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-06-05T12:00:00Z'));
+    const { result } = startHistAtOldest();
+    // TZ is pinned to UTC and noon leaves the oldest edge inside the day window.
+    expect(result.current.scrubMin).toBe(result.current.nowSec - MAX_REWIND + MARGIN);
+  });
+
+  it('HIST -> rewind from the oldest edge caps the offset one margin inside the limit', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-06-05T12:00:00Z'));
+    const { result } = startHistAtOldest();
+    act(() => {
+      vi.advanceTimersByTime(5_000); // clock moves on, nowSec (10 s refresh) is stale
+    });
+    act(() => result.current.handleModeChange('rewind'));
+    expect(result.current.mode).toBe('rewind');
+    expect(result.current.rewindOffsetSec).toBe(MAX_REWIND - MARGIN);
+  });
+
+  it('HIST playback tick re-clamps against the fresh oldest edge', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-06-05T12:00:00Z'));
+    const { result } = startHistAtOldest();
+    act(() => {
+      vi.advanceTimersByTime(5_000); // paused: the raw position falls behind the edge
+    });
+    act(() => result.current.setPlaying(true));
+    act(() => {
+      vi.advanceTimersByTime(1_000); // one tick at 1x
+    });
+    expect(result.current.mode).toBe('hist');
+    expect(result.current.histAt!).toBeGreaterThanOrEqual(oldestAllowed());
   });
 });
 

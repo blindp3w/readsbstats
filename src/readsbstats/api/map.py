@@ -20,6 +20,9 @@ from . import _deps
 log = logging.getLogger("web")
 router = APIRouter()
 
+# Clock-skew tolerance (s) for `/api/map/snapshot?at=` on both ends of the window.
+_AT_TOLERANCE_SEC = 60
+
 
 # Heat of the densest 0.1° cell. Weights are normalised against the densest
 # 0.1° cell for every window (fine 0.01° cells are summed into 0.1° first), so
@@ -347,10 +350,13 @@ def api_map_snapshot(
         at = now
         is_live = True
     else:
-        if at > now + 60:
+        if at > now + _AT_TOLERANCE_SEC:
             raise HTTPException(400, "at timestamp cannot be in the future")
+        # Same tolerance on the old side: the SPA's rewind/HIST `at` is computed
+        # from its own clock, so a second rollover or small skew at the oldest
+        # end of the window must not turn into a 400 (A2612-09).
         oldest = now - config.MAP_HISTORY_HOURS * 3600
-        if at < oldest:
+        if at < oldest - _AT_TOLERANCE_SEC:
             raise HTTPException(
                 400,
                 f"at timestamp exceeds history limit ({config.MAP_HISTORY_HOURS}h)",

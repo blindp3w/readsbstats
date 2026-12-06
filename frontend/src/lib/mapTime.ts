@@ -47,9 +47,20 @@ export function startOfDayLocal(sec: number): number {
   return Math.floor(d.getTime() / 1000);
 }
 
-// Clamp a HIST timestamp into the allowed scrub window [nowSec - maxRewindSec,
-// nowSec]. Previously a closure over the page's `nowSecForBounds` /
-// `MAX_REWIND_SEC`; now takes its bounds as args so it stays pure.
+// The server rejects `at` older than now - MAP_HISTORY_HOURS (it tolerates 60 s of
+// skew). The SPA stays this many seconds inside that limit so a clock skew, a
+// second rollover or a paused position drifting with real time never produces a
+// 400 at the oldest end of the history. MAP_HISTORY_HOURS has a 1 h minimum, so
+// the margin can never exceed the window.
+export const HISTORY_EDGE_MARGIN_SEC = 60;
+
+// Largest rewind offset that is still safe to send (`maxRewindSec` minus margin).
+export function oldestOffsetSec(maxRewindSec: number): number {
+  return maxRewindSec - HISTORY_EDGE_MARGIN_SEC;
+}
+
+// Clamp a HIST timestamp into the allowed scrub window [nowSec - maxRewindSec +
+// margin, nowSec]. Takes its bounds as args so it stays pure.
 export function clampHist(v: number, nowSec: number, maxRewindSec: number): number {
-  return Math.max(nowSec - maxRewindSec, Math.min(nowSec, v));
+  return Math.max(nowSec - oldestOffsetSec(maxRewindSec), Math.min(nowSec, v));
 }
