@@ -80,9 +80,27 @@ class TestOverflowGuard:
 
 
 class TestSourceCodec:
+    def test_source_codes_pinned(self):
+        # These codes are persisted in positions.source on disk. They must
+        # NEVER be renumbered or reused: append new types only. A literal dict
+        # (not derived from SOURCE_TO_CODE) is what makes this test meaningful.
+        assert posenc.SOURCE_TO_CODE == {
+            "adsb_icao": 0, "mlat": 1, "adsr_icao": 2, "mode_s": 3,
+            "adsb_icao_nt": 4, "tisb_icao": 5, "tisb_trackfile": 6,
+            "tisb_other": 7, "adsb_other": 8, "adsr_other": 9,
+            "mode_ac": 10, "unknown": 11, "adsc": 12,
+        }
+        assert posenc.OTHER_CODE == 99
+
     def test_known_round_trip(self):
         for name, code in posenc.SOURCE_TO_CODE.items():
             assert posenc.CODE_TO_SOURCE[code] == name
+            assert posenc.decode_source(posenc.encode_source(name)) == name
+
+    def test_decode_unassigned_code_and_none(self):
+        assert posenc.decode_source(50) == "other"
+        assert posenc.decode_source(None) is None
+        assert posenc.encode_source(None) is None
 
     def test_is_adsb_contract_covered(self):
         """collector._is_adsb/_is_mlat classify these five types — they must
