@@ -14,6 +14,7 @@ for the same pos_ts.
 from __future__ import annotations
 
 import json
+import logging
 import time
 
 import pytest
@@ -28,6 +29,9 @@ def setup(monkeypatch, tmp_path):
     collector._notified_icao.clear()
     collector._squawk_notified.clear()
     collector._last_mtime = 0.0
+    # per-aircraft error-log rate-limit state (as tests/test_collector.py)
+    collector._ingest_err_logged.clear()
+    collector._skip_summary_logged_at = None
     enrichment.clear_cache()
 
     monkeypatch.setattr(notifier, "notify_military",    lambda *a, **k: None)
@@ -42,7 +46,7 @@ def _write_json(path, aircraft, now):
     path.write_text(json.dumps({"now": now, "aircraft": aircraft}))
 
 
-def test_equal_pos_ts_does_not_insert_second_position(monkeypatch, tmp_path):
+def test_equal_pos_ts_does_not_insert_second_position(monkeypatch, tmp_path, caplog):
     """Two polls report the same pos_ts for one aircraft → exactly one row."""
     conn = make_db()
     json_path = tmp_path / "aircraft.json"
@@ -62,7 +66,14 @@ def test_equal_pos_ts_does_not_insert_second_position(monkeypatch, tmp_path):
     # The ghost filter's `dt <= 0` must drop this, no second row inserted.
     _write_json(json_path, [{"hex": "aabbcc", "lat": 52.5, "lon": 21.5, "seen_pos": 0}], now)
     os.utime(json_path, (now + 1, now + 1))
-    collector._poll(conn)
+    with caplog.at_level(logging.DEBUG, logger="collector"):
+        collector._poll(conn)
+
+    # The drop must be the clean `dt <= 0` early return, not an exception
+    # (e.g. ZeroDivisionError in the implied-speed math) absorbed by the
+    # per-aircraft savepoint — that would also leave exactly one row.
+    assert not [r for r in caplog.records
+                if "Ingest error" in r.getMessage() or r.exc_info]
 
     rows = conn.execute(
         "SELECT lat / 100000.0 AS lat, lon / 100000.0 AS lon FROM positions "

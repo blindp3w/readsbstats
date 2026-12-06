@@ -6,6 +6,7 @@ lookup_* helpers under-asserted.  See improvements.md #131.
 """
 
 import threading
+from collections import OrderedDict
 
 import pytest
 
@@ -115,10 +116,49 @@ class TestLRUDictBasics:
 # ---------------------------------------------------------------------------
 
 class TestLRUDictThreadSafety:
+    def test_mutations_always_run_under_the_lock(self):
+        """Deterministic complement to the thread tests (races are flaky under
+        the GIL): swap the backing dict for one that asserts the cache lock is
+        held on every mutating call, then exercise every write path."""
+        cache = _LRUDict(maxsize=2)
+
+        class _LockCheckedDict(OrderedDict):
+            def _held(self):
+                assert cache._lock.locked(), "mutation outside cache._lock"
+
+            def __setitem__(self, k, v):
+                self._held()
+                super().__setitem__(k, v)
+
+            def move_to_end(self, *a, **kw):
+                self._held()
+                super().move_to_end(*a, **kw)
+
+            def popitem(self, *a, **kw):
+                self._held()
+                return super().popitem(*a, **kw)
+
+            def pop(self, *a, **kw):
+                self._held()
+                return super().pop(*a, **kw)
+
+            def clear(self):
+                self._held()
+                super().clear()
+
+        cache._d = _LockCheckedDict()
+        cache.put("a", 1)
+        cache.put("b", 2)
+        cache.get_cached("a")          # move_to_end under lock
+        cache.put("c", 3)              # evicts via popitem under lock
+        assert "b" not in cache and len(cache) == 2
+        cache.invalidate("a")
+        cache.clear_locked()
+        assert len(cache) == 0
+
     def test_concurrent_put_and_get_does_not_crash(self):
         cache = _LRUDict(maxsize=64)
         errors = []
-        stop = threading.Event()
 
         def writer():
             try:
@@ -138,7 +178,6 @@ class TestLRUDictThreadSafety:
                   [threading.Thread(target=reader) for _ in range(4)]
         for t in threads: t.start()
         for t in threads: t.join(timeout=5.0)
-        stop.set()
         assert errors == [], f"concurrent ops raised: {errors!r}"
         # And cache size respects maxsize regardless of write order:
         assert len(cache) <= 64
@@ -164,6 +203,8 @@ class TestLRUDictThreadSafety:
         for t in threads: t.start()
         for t in threads: t.join(timeout=5.0)
         assert errors == []
+        cache.clear_locked()
+        assert len(cache) == 0
 
 
 # ---------------------------------------------------------------------------
@@ -215,6 +256,7 @@ class TestLookupAircraft:
         db_conn.commit()
         out2 = enrichment.lookup_aircraft(db_conn, "aabbcc")
         assert out2 == out1
+        assert out2 is out1  # same dict object served from the cache
 
 
 # ---------------------------------------------------------------------------
@@ -260,6 +302,20 @@ class TestLookupAirline:
         )
         db_conn.commit()
         assert enrichment.lookup_airline(db_conn, "ZZZ999") is None
+
+    def test_hit_is_cached(self, db_conn):
+        db_conn.execute(
+            "INSERT INTO airlines (icao_code, name, iata_code, country, active) "
+            "VALUES (?,?,?,?,?)",
+            ("LOT", "LOT Polish Airlines", "LO", "Poland", 1),
+        )
+        db_conn.commit()
+        assert enrichment.lookup_airline(db_conn, "LOT123") == "LOT Polish Airlines"
+        # DELETE the row; a different callsign with the same prefix must still
+        # resolve from the cache, proving the DB was not consulted again.
+        db_conn.execute("DELETE FROM airlines")
+        db_conn.commit()
+        assert enrichment.lookup_airline(db_conn, "LOT456") == "LOT Polish Airlines"
 
     def test_uppercases_prefix(self, db_conn):
         db_conn.execute(

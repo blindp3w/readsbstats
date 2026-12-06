@@ -125,12 +125,67 @@ class TestAccumulatorFlush:
         assert self.conn.execute("SELECT COUNT(*) FROM coverage_daily").fetchone()[0] == 0
 
 
+
+    def test_utc_day_boundary_matches_rebuild_day(self):
+        """46.1: the live accumulator's ``ts // 86400`` and ``rebuild_day``'s
+        ``[day*86400, (day+1)*86400)`` window must agree on the UTC day
+        boundary: the last second of day D belongs to D, the first second of
+        D+1 to D+1. Both days are fully in the past (no clock dependence)."""
+        d = int(time.time()) // 86400 - 10
+        # (ts, lat, lon): distinct cells so the two days can't be confused.
+        samples = [(d * 86400 + 86399, 52.5, 21.5),
+                   ((d + 1) * 86400, 53.0, 20.5)]
+
+        # --- live path: accumulator -> flush ---
+        acc = rollups.RollupAccumulator()
+        for ts, lat, lon in samples:
+            acc.add(ts, lat, lon,
+                    dist_nm=geo.haversine_nm(RLAT, RLON, lat, lon),
+                    bearing_deg=geo.bearing(RLAT, RLON, lat, lon))
+        rollups.flush(self.conn, acc)
+        live_grid = {(r[0], r[1], r[2], r[3]): r[4] for r in self.conn.execute(
+            "SELECT scale, day, lat_b, lon_b, w FROM grid_daily")}
+        assert live_grid == {
+            (rollups.FINE_SCALE, d, 5250, 2150): 1,
+            (rollups.COARSE_SCALE, d, 525, 215): 1,
+            (rollups.FINE_SCALE, d + 1, 5300, 2050): 1,
+            (rollups.COARSE_SCALE, d + 1, 530, 205): 1,
+        }
+        assert {r[0] for r in self.conn.execute(
+            "SELECT day FROM coverage_daily")} == {d, d + 1}
+
+        # --- repair path: same positions in a second DB, rebuild_day ---
+        other = make_db()
+        try:
+            fid = _seed_flight(other)
+            for ts, lat, lon in samples:
+                insert_position(other, fid, ts, lat=lat, lon=lon)
+            other.commit()
+            for day in (d, d + 1):
+                with other:
+                    rollups.rebuild_day(other, day, RLAT, RLON, replace=True)
+            for day in (d, d + 1):
+                live_g, live_c = _rollup_state(self.conn, day)
+                reb_g, reb_c = _rollup_state(other, day)
+                assert live_g == reb_g, f"grid mismatch on day {day}"
+                assert live_g, f"no live rows for day {day}"
+                assert set(live_c) == set(reb_c)
+                assert live_c == pytest.approx(reb_c, rel=1e-6)
+        finally:
+            other.close()
+
+
 class TestBackfill:
     def test_backfill_matches_raw_group_by(self, tmp_path):
         path = str(tmp_path / "bf.db")
         conn = database.connect(path)
         conn.executescript(database.DDL)
         database._migrate(conn)
+        # Legacy production indexes that backfill finalisation must drop —
+        # a fresh DB never has them, so create them or the assertion below
+        # would pass vacuously.
+        conn.execute("CREATE INDEX idx_positions_ts_flight ON positions(ts, flight_id)")
+        conn.execute("CREATE INDEX idx_positions_ts_lat_lon ON positions(ts, lat, lon)")
         conn.execute(
             "INSERT INTO flights (icao_hex, first_seen, last_seen) VALUES ('abc123', 0, 0)")
         fid = conn.execute("SELECT id FROM flights").fetchone()[0]
@@ -146,6 +201,9 @@ class TestBackfill:
                             source_type="adsb_icao")
         insert_position(conn, fid, now - 2 * 86400, source_type="mlat")
         conn.commit()
+        pre = {r[0] for r in conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='positions'")}
+        assert {"idx_positions_ts_flight", "idx_positions_ts_lat_lon"} <= pre
         conn.close()
 
         rollups.backfill_and_finalize(path)
@@ -395,6 +453,29 @@ class TestBackfill:
         finally:
             conn.close()
 
+    def test_backfill_is_idempotent(self, tmp_path):
+        path = str(tmp_path / "bf2.db")
+        conn = database.connect(path)
+        conn.executescript(database.DDL)
+        database._migrate(conn)
+        conn.execute(
+            "INSERT INTO flights (icao_hex, first_seen, last_seen) VALUES ('abc123', 0, 0)")
+        fid = conn.execute("SELECT id FROM flights").fetchone()[0]
+        insert_position(conn, fid, int(time.time()) - 2 * 86400,
+                        lat=52.2, lon=21.0, source_type="adsb_icao")
+        conn.commit()
+        conn.close()
+
+        rollups.backfill_and_finalize(path)
+        rollups.backfill_and_finalize(path)   # short-circuits on ready flag
+
+        conn = database.connect(path)
+        try:
+            assert conn.execute(
+                "SELECT SUM(w) FROM grid_daily WHERE scale = 100").fetchone()[0] == 1
+        finally:
+            conn.close()
+
 
 class TestMarkLiveStart:
     """A2611-38: ``mark_live_start`` records the first live-flush day once."""
@@ -499,30 +580,6 @@ class TestPruneFine:
             "SELECT day FROM grid_daily WHERE scale = 100")}
         assert today in days
         assert today - 1 in days  # yesterday survives via the max(1, …) floor
-
-
-    def test_backfill_is_idempotent(self, tmp_path):
-        path = str(tmp_path / "bf2.db")
-        conn = database.connect(path)
-        conn.executescript(database.DDL)
-        database._migrate(conn)
-        conn.execute(
-            "INSERT INTO flights (icao_hex, first_seen, last_seen) VALUES ('abc123', 0, 0)")
-        fid = conn.execute("SELECT id FROM flights").fetchone()[0]
-        insert_position(conn, fid, int(time.time()) - 2 * 86400,
-                        lat=52.2, lon=21.0, source_type="adsb_icao")
-        conn.commit()
-        conn.close()
-
-        rollups.backfill_and_finalize(path)
-        rollups.backfill_and_finalize(path)   # short-circuits on ready flag
-
-        conn = database.connect(path)
-        try:
-            assert conn.execute(
-                "SELECT SUM(w) FROM grid_daily WHERE scale = 100").fetchone()[0] == 1
-        finally:
-            conn.close()
 
 
 RLAT, RLON = 52.0, 21.0

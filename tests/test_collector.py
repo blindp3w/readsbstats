@@ -3927,46 +3927,6 @@ class TestReadAircraftJson:
 
 
 # ---------------------------------------------------------------------------
-# enrichment — cache hit and short callsign paths
-# ---------------------------------------------------------------------------
-
-class TestEnrichmentCachePaths:
-    @pytest.fixture(autouse=True)
-    def setup(self):
-        enrichment.clear_cache()
-        self.conn = make_db()
-        yield
-        self.conn.close()
-
-    def test_lookup_airline_short_callsign_returns_none(self):
-        assert enrichment.lookup_airline(self.conn, "LO") is None   # 2 chars
-        assert enrichment.lookup_airline(self.conn, "") is None     # empty
-        assert enrichment.lookup_airline(self.conn, None) is None   # None
-
-    def test_lookup_airline_cache_hit(self):
-        self.conn.execute(
-            "INSERT INTO airlines (icao_code, name) VALUES ('LOT', 'LOT Polish Airlines')"
-        )
-        self.conn.commit()
-        # First call populates cache
-        result1 = enrichment.lookup_airline(self.conn, "LOT123")
-        assert result1 == "LOT Polish Airlines"
-        # Second call hits cache (line 48)
-        result2 = enrichment.lookup_airline(self.conn, "LOT456")
-        assert result2 == "LOT Polish Airlines"
-
-    def test_lookup_aircraft_cache_hit(self):
-        self.conn.execute(
-            "INSERT INTO aircraft_db (icao_hex, registration, type_code) "
-            "VALUES ('488001', 'SP-ABC', 'B738')"
-        )
-        self.conn.commit()
-        r1 = enrichment.lookup_aircraft(self.conn, "488001")
-        r2 = enrichment.lookup_aircraft(self.conn, "488001")  # cache hit
-        assert r1 is r2  # same dict object from cache
-
-
-# ---------------------------------------------------------------------------
 # _close_flight: row is None — line 194
 # ---------------------------------------------------------------------------
 
