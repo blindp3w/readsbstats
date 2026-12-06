@@ -5,6 +5,25 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 2.35.18 — 2026-12-07
+
+MCP and VDL2 fixes from the 2026-12-04 codebase audit. No schema changes; a
+normal code deploy.
+
+### Fixed
+
+- **MCP `stats` for today is current.** `stats(period="today")`, and a single
+  day equal to today, could return data up to 2 hours old because the window
+  ran to the next midnight and its cache entry never changed during the day.
+  The window now ends at the next 10-minute mark after now, so the answer is
+  at most about 10 minutes old. `period.to` in the result shows that end
+  instead of midnight, and the trend comparison (`previous_window`) now covers
+  the equally long window just before it rather than all of yesterday.
+- **VDL2 search with punctuation.** A search term made only of punctuation,
+  such as `-`, `.` or `_` (for example `SP-LYF -`), made the whole search
+  return nothing. Such terms are now ignored; a search of punctuation alone
+  still returns no messages rather than the full feed.
+
 ## 2.35.17 — 2026-12-06
 
 UI fixes from the 2026-12-04 codebase audit. No schema changes; a normal code

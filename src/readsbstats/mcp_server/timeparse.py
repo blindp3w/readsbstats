@@ -5,6 +5,13 @@ the same slot get identical (from, to). Relative windows end at *now* floored
 to 10 minutes (1 hour when the span exceeds 7 days). Only the cached ``stats``
 tool snaps; uncached tools pass ``snap=False`` so the window ends just after
 *now* and a flight seen seconds ago is not cut off.
+
+A calendar-day window that contains *now* (``today``, today's ``YYYY-MM-DD``)
+ends at the next local midnight in :func:`resolve_period`; the cached ``stats``
+tool then ends it at *now* rounded **up** to 10 minutes via
+:func:`clamp_open_end`, so its cache key rolls every slot and a flight seen in
+the last few minutes is included. (Relative windows are floored, day windows
+rounded up: the half-open ``to`` must lie past *now*.)
 """
 
 from __future__ import annotations
@@ -118,6 +125,17 @@ def resolve_period(period: str | None, *, now: float | None = None, default: str
     if max_days is not None and (to - frm) > max_days * 86400 + _DST_SLACK_S:
         raise ValueError(f"period longer than {max_days} days; use a shorter window")
     return frm, to
+
+
+def clamp_open_end(to: int, *, now: float | None = None, step: int = 600) -> int:
+    """End a window that reaches past *now* at the next *step* boundary after it.
+
+    The boundary is strictly greater than *now* (half-open ``to``), so a flight
+    first seen this second is inside. A *to* already at or below that boundary
+    (a past day, a floored relative window) is returned unchanged.
+    """
+    ts = time.time() if now is None else now
+    return min(to, (int(ts) // step + 1) * step)
 
 
 def to_local_iso(ts: int | float | None) -> str | None:

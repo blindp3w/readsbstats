@@ -7,7 +7,7 @@ from datetime import date, datetime
 import pytest
 
 from readsbstats.mcp_server.timeparse import (
-    day_bounds, parse_instant, resolve_period, to_local_iso,
+    clamp_open_end, day_bounds, parse_instant, resolve_period, to_local_iso,
 )
 
 
@@ -46,6 +46,43 @@ class TestDayBounds:
 
     def test_returns_ints(self):
         assert all(type(x) is int for x in day_bounds(date(2026, 6, 1)))
+
+
+class TestClampOpenEnd:
+    SLOT = 1781092800                            # 2026-06-10 12:00 UTC, a 600 s boundary in any TZ
+
+    def test_mid_slot_goes_to_next_boundary(self):
+        end = local(2026, 6, 11)
+        assert clamp_open_end(end, now=self.SLOT + 203.7) == self.SLOT + 600
+
+    def test_now_on_a_boundary_goes_one_slot_further(self):
+        assert clamp_open_end(local(2026, 6, 11), now=self.SLOT) == self.SLOT + 600
+
+    def test_end_in_the_past_is_unchanged(self):
+        end = local(2026, 6, 10)                   # midnight, before now
+        assert clamp_open_end(end, now=self.SLOT + 5) == end
+
+    def test_end_below_the_boundary_is_unchanged(self):
+        end = self.SLOT + 120
+        assert clamp_open_end(end, now=self.SLOT + 30) == end
+
+    def test_clock_default(self, monkeypatch):
+        monkeypatch.setattr(time, "time", lambda: self.SLOT + 1)
+        assert clamp_open_end(local(2026, 6, 11)) == self.SLOT + 600
+
+    def test_returns_int(self):
+        assert type(clamp_open_end(local(2026, 6, 11), now=self.SLOT + 0.5)) is int
+
+    @pytest.mark.parametrize("day", [date(2026, 3, 29), date(2026, 10, 25)])
+    def test_dst_days(self, day):
+        a, b = day_bounds(day)
+        for now in (a + 7, a + 3 * 3600 + 1234.5, b - 1):
+            end = clamp_open_end(b, now=now)
+            assert end % 600 == 0 and now < end <= b
+
+    def test_dst_day_end_wins_when_nearer(self):
+        _, b = day_bounds(date(2026, 3, 29))
+        assert clamp_open_end(b, now=b - 1) == b
 
 
 class TestParseInstant:

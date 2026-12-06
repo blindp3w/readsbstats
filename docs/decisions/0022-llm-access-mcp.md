@@ -67,8 +67,13 @@ the operator's home.
 4. **Limits, all charged per tool call.** Each client has a read budget per minute, a
    write budget per hour and a photo budget per hour. A global semaphore with a short
    acquire timeout caps concurrent API calls. Windows for `/api/stats` are snapped (named
-   days to local midnight, relative windows floored), so repeated questions hit the
-   response cache instead of recomputing under the stats lock. Windows are bounded: for
+   days start at local midnight, relative windows are floored to 10 minutes), so repeated
+   questions hit the response cache instead of recomputing under the stats lock. A named
+   day that contains now (`today`, or today's date) ends at the next 10-minute mark after
+   now instead of the next midnight; otherwise its cache key would not change all day and
+   the answer could be up to 2 hours old (fixed in 2.35.18). Both kinds of window are at
+   most about 10 minutes behind: relative windows lose the last partial slot, today's
+   window includes it. Windows are bounded: for
    stats only a fixed set (`24h`, `7d`, `30d`, `90d`, `today`, `yesterday`, one day
    `YYYY-MM-DD`, or the prewarmed all-time payload), because any other window would miss
    the cache; at most 7 days for receiver metrics.
