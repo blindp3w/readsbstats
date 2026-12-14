@@ -5,6 +5,27 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 2.35.20 — 2026-12-14
+
+Collector unit fix. No schema or application code changes. The new unit takes
+effect when `update.sh` renders and reloads the systemd units during a normal
+code deploy.
+
+### Fixed
+
+- **Collector starts while readsb is down.** The collector unit had
+  `ReadOnlyPaths=/run/readsb`. `/run/readsb` is readsb's runtime directory,
+  and systemd removes it whenever readsb stops, so every start or restart of
+  `readsbstats-collector` in that window failed with `status=226/NAMESPACE`
+  (`Failed to set up mount namespacing: /run/readsb: No such file or
+  directory`). After an SDR USB loss left readsb restarting, the weekly
+  updater's collector restart failed until the unit hit its start limit and
+  stayed down. The path is now `ReadOnlyPaths=-/run/readsb`: systemd skips
+  it while it is missing, the collector starts and waits for
+  `aircraft.json`, and the directory shows up once readsb is back. A new test
+  requires the `-` prefix on every sandbox path a unit does not own (anything
+  other than the data directory).
+
 ## 2.35.19 — 2026-12-07
 
 Test hardening from the 2026-12-04 codebase audit, plus one nginx header

@@ -322,3 +322,54 @@ def test_timer_unit_check_catches_service_pulls():
     # outside [Unit] it is not this check's business
     assert _timer_unit_violation(
         ["[Unit]", "[Timer]", "Wants=a.service"]) is None
+
+
+# ---- sandbox paths owned by other services (2026-12-14 incident) -------------
+# readsb's RuntimeDirectory /run/readsb disappears whenever readsb is stopped.
+# A sandbox path that does not exist fails namespace setup (status=226/NAMESPACE),
+# so the collector could not (re)start while readsb was down and hit StartLimit.
+# Every path the unit does not own must carry systemd's `-` (ignore if missing).
+_SANDBOX_PATH_KEYS = ("ReadOnlyPaths", "ReadWritePaths", "InaccessiblePaths",
+                      "ExecPaths", "NoExecPaths", "BindPaths", "BindReadOnlyPaths")
+_OWN_PATHS = ("@DATA_DIR@",)
+
+
+def _foreign_required_paths(lines: list[str]) -> list[str]:
+    """Sandbox path entries not owned by readsbstats and not `-`-prefixed."""
+    bad = []
+    for ln in lines:
+        key, sep, value = ln.partition("=")
+        if not sep or key.strip() not in _SANDBOX_PATH_KEYS:
+            continue
+        for entry in value.split():
+            path = entry.split(":", 1)[0]  # Bind*Paths= take SRC[:DEST[:OPTS]]
+            if path.startswith("-"):
+                continue
+            if path.lstrip("+") in _OWN_PATHS:
+                continue
+            bad.append(f"{key.strip()}={entry}")
+    return bad
+
+
+def test_sandbox_paths_of_other_services_are_optional():
+    units = sorted(SYSTEMD.glob("*.service"))
+    assert units, "no units found"
+    for unit in units:
+        bad = _foreign_required_paths(_lines(unit))
+        assert not bad, f"{unit.name}: {bad}"
+
+
+def test_collector_reads_readsb_runtime_dir_optionally():
+    assert "ReadOnlyPaths=-/run/readsb" in _lines(_unit("collector"))
+
+
+def test_foreign_path_check_catches_required_paths():
+    assert _foreign_required_paths(["ReadOnlyPaths=/run/readsb"]) == [
+        "ReadOnlyPaths=/run/readsb"]
+    assert _foreign_required_paths(["ReadWritePaths=@DATA_DIR@ /run/x"]) == [
+        "ReadWritePaths=/run/x"]
+    assert _foreign_required_paths(["BindReadOnlyPaths=/run/x:/y"]) == [
+        "BindReadOnlyPaths=/run/x:/y"]
+    assert _foreign_required_paths(["ReadOnlyPaths=-/run/readsb"]) == []
+    assert _foreign_required_paths(["ReadWritePaths=@DATA_DIR@"]) == []
+    assert _foreign_required_paths(["# ReadOnlyPaths=/run/readsb"]) == []

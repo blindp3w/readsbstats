@@ -49,7 +49,11 @@ PrivateDevices=yes
 ProtectHome=yes
 ProtectSystem=strict
 ReadWritePaths=@DATA_DIR@
-ReadOnlyPaths=/run/readsb
+# `-`: readsb owns /run/readsb (its RuntimeDirectory) and systemd removes it
+# whenever readsb is stopped. Without the prefix a missing path fails namespace
+# setup (status=226/NAMESPACE), so the collector could not start while readsb
+# was down. The directory reappears inside the namespace once readsb is back.
+ReadOnlyPaths=-/run/readsb
 
 # Audit-13 A13-046: kernel + namespace hardening. Targets systemd-analyze
 # security score < 5. MemoryDenyWriteExecute is not set yet: it has not
