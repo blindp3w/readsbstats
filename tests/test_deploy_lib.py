@@ -208,6 +208,9 @@ class TestRenderUnits:
             assert "Environment=RSBS_DATA_DIR=/srv/rsbs" in text
         mcp = (unit_dir / "readsbstats-mcp.service").read_text()
         assert "InaccessiblePaths=-/srv/rsbs" in mcp
+        # readsb's runtime dir vanishes while readsb is down: optional (`-`).
+        collector = (unit_dir / "readsbstats-collector.service").read_text()
+        assert "ReadOnlyPaths=-/run/readsb" in collector.splitlines()
 
     def test_default_dir_render_only_changes_placeholder_lines(self, tmp_path):
         proc, _, unit_dir = _run(
