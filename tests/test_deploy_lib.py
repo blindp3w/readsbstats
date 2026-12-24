@@ -384,8 +384,140 @@ class TestPruneBackups:
 def test_update_uses_keep_backups_helpers():
     text = (ROOT / "scripts" / "update.sh").read_text()
     assert 'KEEP_BACKUPS="$(keep_backups_value)"' in text
-    assert 'prune_backups "$DB_FILE" "$KEEP_BACKUPS"' in text
     assert "-printf" not in text
+    backup = text.index('backup_database "$DB_FILE" || exit 1')
+    # Pruning only ever follows a completed backup, and both precede the sync.
+    assert backup < text.index('prune_backups "$DB_FILE" "$KEEP_BACKUPS"')
+    assert backup < text.index("rsync -a --delete")
+    assert "VACUUM INTO" not in text, "back up only through backup_database"
+
+
+# ---- backup_database (A2612-71) ------------------------------------------------
+
+def _mk_db(tmp_path, rows=1):
+    import sqlite3
+    d = tmp_path / "data"
+    d.mkdir(exist_ok=True)
+    conn = sqlite3.connect(d / "history.db")
+    conn.execute("CREATE TABLE t (x)")
+    conn.executemany("INSERT INTO t VALUES (?)", [(i,) for i in range(rows)])
+    conn.commit()
+    conn.close()
+    return d
+
+
+def _shim(tmp_path, name: str, body: str) -> dict:
+    """Put a fake `name` first on PATH; returns the extra env."""
+    b = tmp_path / "bin"
+    b.mkdir(exist_ok=True)
+    f = b / name
+    f.write_text("#!/usr/bin/env bash\n" + body)
+    f.chmod(0o755)
+    return {"PATH": f"{b}:{os.environ['PATH']}"}
+
+
+# Shell line for a fake sqlite3: $out = the target of "VACUUM INTO '<target>'".
+_OUT_FROM_SQL = '''out="$(printf '%s' "${@: -1}" | cut -d"'" -f2)"\n'''
+
+
+def _fake_df(tmp_path, avail_kb: int) -> dict:
+    return _shim(tmp_path, "df", (
+        "echo 'Filesystem 1024-blocks Used Available Capacity Mounted'\n"
+        f"echo '/dev/sda1 1000 1 {avail_kb} 98% /mnt'\n"))
+
+
+@pytest.mark.skipif(shutil.which("sqlite3") is None, reason="sqlite3 CLI required")
+class TestBackupDatabase:
+    def test_writes_a_complete_backup_with_a_prunable_name(self, tmp_path):
+        import sqlite3
+        d = _mk_db(tmp_path, rows=5)
+        proc, _, _ = _run(tmp_path, f"backup_database '{d}/history.db'")
+        assert proc.returncode == 0, proc.stderr
+        left = _left(d)
+        assert len(left) == 1 and re.fullmatch(r"\d{8}_\d{6}", left[0]), left
+        conn = sqlite3.connect(d / f"history.db.backup.{left[0]}")
+        assert conn.execute("SELECT COUNT(*) FROM t").fetchone()[0] == 5
+        conn.close()
+
+    def test_failed_vacuum_leaves_nothing_behind_and_fails(self, tmp_path):
+        d = _mk_db(tmp_path)
+        # Like a full disk: a partial output file and a journal, then an error.
+        env = _shim(tmp_path, "sqlite3", (
+            _OUT_FROM_SQL +
+            'echo partial > "$out"; echo j > "$out-journal"\nexit 1\n'))
+        proc, _, _ = _run(tmp_path, f"backup_database '{d}/history.db' || exit 1",
+                          extra_env=env)
+        assert proc.returncode == 1
+        assert "backup" in proc.stderr.lower()
+        assert _left(d) == []
+
+    def test_partial_file_never_has_a_final_name(self, tmp_path):
+        """While the copy is being written its name must not match the pattern
+        prune_backups counts, or a crash would push out a good backup."""
+        d = _mk_db(tmp_path)
+        env = _shim(tmp_path, "sqlite3", (
+            _OUT_FROM_SQL +
+            f'echo partial > "$out"; echo "$out" > {tmp_path}/seen\n'))
+        proc, _, _ = _run(tmp_path, f"backup_database '{d}/history.db'", extra_env=env)
+        assert proc.returncode == 0, proc.stderr
+        seen = (tmp_path / "seen").read_text().strip()
+        assert re.search(r"\.backup\.\d{8}_\d{6}\.tmp$", seen), seen
+
+    def test_interrupted_script_removes_the_partial_file(self, tmp_path):
+        """The script dies in the middle of the copy (SIGTERM, lost session):
+        the EXIT trap clears the partial file."""
+        d = _mk_db(tmp_path)
+        env = _shim(tmp_path, "sqlite3", (
+            _OUT_FROM_SQL +
+            'echo partial > "$out"\nkill -TERM "$PPID"\nsleep 0.2\n'))
+        proc, _, _ = _run(tmp_path, f"backup_database '{d}/history.db'; echo survived",
+                          extra_env=env)
+        assert proc.returncode != 0
+        assert "survived" not in proc.stdout
+        assert _left(d) == []
+
+    def test_clears_stale_partials_but_no_other_file(self, tmp_path):
+        d = _mk_db(tmp_path)
+        _mk_backups(tmp_path, ["20260101_000001.tmp", "20260101_000001.tmp-journal",
+                               "20260102_000001", "pre-v6", "mine.tmp"])
+        proc, _, _ = _run(tmp_path, f"backup_database '{d}/history.db'")
+        assert proc.returncode == 0, proc.stderr
+        left = _left(d)
+        assert "20260101_000001.tmp" not in left
+        assert "20260101_000001.tmp-journal" not in left
+        assert {"20260102_000001", "pre-v6", "mine.tmp"} <= set(left)
+        assert len(left) == 4
+
+    def test_refuses_without_free_space_for_db_wal_and_margin(self, tmp_path):
+        d = _mk_db(tmp_path)
+        (d / "history.db").write_bytes(b"x" * 3 * 1024 * 1024)
+        (d / "history.db-wal").write_bytes(b"x" * 2 * 1024 * 1024)
+        # needs 3 MB + 2 MB + 1 MB margin = 6144 kB
+        env = _fake_df(tmp_path, 6143) | {"BACKUP_MARGIN_KB": "1024"}
+        marker = tmp_path / "ran"
+        _shim(tmp_path, "sqlite3", f"touch {marker}\n")
+        proc, _, _ = _run(tmp_path, f"backup_database '{d}/history.db' || exit 1",
+                          extra_env=env)
+        assert proc.returncode == 1
+        assert "free space" in proc.stderr
+        assert not marker.exists() and _left(d) == []
+
+    def test_accepts_exactly_enough_free_space(self, tmp_path):
+        d = _mk_db(tmp_path)
+        size_kb = -(-(d / "history.db").stat().st_size // 1024)
+        env = _fake_df(tmp_path, size_kb + 1024) | {"BACKUP_MARGIN_KB": "1024"}
+        proc, _, _ = _run(tmp_path, f"backup_database '{d}/history.db'", extra_env=env)
+        assert proc.returncode == 0, proc.stderr
+        assert len(_left(d)) == 1
+
+    def test_unreadable_free_space_refuses(self, tmp_path):
+        d = _mk_db(tmp_path)
+        env = _shim(tmp_path, "df", "exit 1\n")
+        proc, _, _ = _run(tmp_path, f"backup_database '{d}/history.db' || exit 1",
+                          extra_env=env)
+        assert proc.returncode == 1
+        assert "free space" in proc.stderr
+        assert _left(d) == []
 
 
 # ---- wait_for_web_health -------------------------------------------------------

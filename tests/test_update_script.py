@@ -60,7 +60,7 @@ def test_update_installs_units_by_rendering_not_copying():
 
 def test_update_resolves_data_dir_before_backup_rsync_and_migration():
     resolve = UPDATE_SH.index("\nresolve_data_dir\n")
-    for marker in ("VACUUM INTO", "rsync -a --delete", "migrate_v6.py"):
+    for marker in ("backup_database", "rsync -a --delete", "migrate_v6.py"):
         assert resolve < UPDATE_SH.index(marker), marker
     assert 'DB_FILE="$DATA_DIR/history.db"' in UPDATE_SH
     assert "Data dir: $DATA_DIR (source: $DATA_DIR_SOURCE)" in UPDATE_SH
@@ -71,7 +71,7 @@ def test_update_aborts_for_an_existing_install_without_history_db():
         r'if \[\[ -f "\$UNIT_DEST/readsbstats-collector\.service" '
         r'&& ! -f "\$DB_FILE" \]\]; then.*?exit 1\nfi', UPDATE_SH, re.S)
     assert guard, "missing-history.db guard not found"
-    assert guard.start() < UPDATE_SH.index("VACUUM INTO")
+    assert guard.start() < UPDATE_SH.index("backup_database")
     assert "RSBS_DATA_DIR" in guard.group(0)
 
 

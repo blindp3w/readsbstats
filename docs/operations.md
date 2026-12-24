@@ -22,7 +22,10 @@ The restart modes (default and `--full`) restart `readsbstats-collector` and `re
 Every run first snapshots `history.db` with `VACUUM INTO` to
 `history.db.backup.<YYYYMMDD_HHMMSS>` next to the database and keeps the newest
 `RSBS_KEEP_BACKUPS` (default 3; see [Configuration](configuration.md#deploy-script-updatesh)). On a large database this is the slowest step (~10 minutes for 1.6 GB on
-a Pi 4 with a USB disk) and needs free space roughly equal to the DB size.
+a Pi 4 with a USB disk). It needs free space for the database, its `-wal` file and 1 GB
+to spare; with less, `update.sh` stops before changing anything. The copy is written as
+`….tmp` and gets its final name only when complete, so an interrupted run never leaves a
+partial file that looks like a backup. A leftover `.tmp` is removed by the next run.
 
 After a restart the web server's cache prewarmer rebuilds the map caches, so the
 first heatmap/coverage request can take a while to render — that is not an error.

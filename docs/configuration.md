@@ -283,7 +283,7 @@ A `WARNING` appears whenever adsbdb.com is unreachable; it resolves automaticall
 
 ## Airspace overlay
 
-The bundled `static/airspace/poland.geojson` contains Warsaw-area zones. **For navigation use only** — replace with your own airspace data if your receiver is not in Poland.
+The bundled `static/airspace/poland.geojson` contains Warsaw-area zones. **Not for navigation use**: replace it with your own airspace data if your receiver is not in Poland.
 
 To use custom airspace data, download a GeoJSON from [openaip.net](https://www.openaip.net/) and point to it:
 
