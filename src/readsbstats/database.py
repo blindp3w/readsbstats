@@ -705,7 +705,7 @@ def _drop_dead_watchlist_alerted_column(path: str = config.DB_PATH) -> None:
     """Drop the legacy watchlist_alerted column from existing DBs.
 
     The column was added by an earlier _migrate() but never read or written —
-    watchlist dedup is handled by ``is_new_flight`` in the collector. Lives in
+    watchlist dedup lives in the collector (``wl_alerted`` in ``_active``). Lives in
     background migrations because SQLite rewrites the entire flights table on
     DROP COLUMN, which is too slow for _migrate()."""
     _log = logging.getLogger(__name__)
@@ -790,15 +790,16 @@ def run_background_migrations(path: str = config.DB_PATH) -> None:
     """Run slow one-time migrations in a background thread (after READY=1).
     Builds positions indexes, backfills the heatmap/coverage rollups (then
     drops the legacy ts-composite indexes and sets rollups_ready), backfills
-    max_distance_bearing, and sets primary_source='other' on closed flights
-    crashed mid-write."""
+    max_distance_bearing, sets primary_source='other' on closed flights
+    crashed mid-write, and gives old flights their cached route."""
     _build_positions_indexes(path)
-    from . import rollups  # lazy: rollups.backfill_and_finalize imports us back
+    from . import rollups, route_enricher  # lazy: they import us back
     rollups.backfill_and_finalize(path)
     backfill_bearing(path)
     _backfill_primary_source(path)
     _backfill_flights_enrichment(path)
     _drop_dead_watchlist_alerted_column(path)
+    route_enricher.backfill_cached_routes(path)
 
 
 def snapshot_db(src_path: str, dest_path: str | None = None) -> str:

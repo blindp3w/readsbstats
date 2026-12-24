@@ -5195,6 +5195,77 @@ class TestWatchlistAlerts:
         _poll(self.conn)  # no new notification → no thread started
         assert len(self.wl_calls) == 1  # still only one alert
 
+    def _fly(self, *samples, step=5):
+        """One poll per sample dict, all of the same aircraft, plausible moves."""
+        now = time.time() - 60
+        for i, extra in enumerate(samples):
+            if callable(extra):
+                extra()
+                extra = {}
+            self._write_json([{"hex": "aabbcc", "lat": 52.0 + i * 0.005, "lon": 21.0,
+                               "seen_pos": 0, **extra}], now + i * step)
+            os.utime(self.json_path, (now + i, now + i))    # always a new mtime
+            self._poll_and_join()
+        assert self.conn.execute(
+            "SELECT total_positions FROM flights").fetchone()[0] == len(samples)
+
+    @pytest.mark.parametrize("entry, late", [
+        (("callsign_prefix", "lot"), {"flight": "LOT123"}),
+        (("registration", "sp-lrf"), {"r": "SP-LRF"}),
+    ])
+    def test_match_known_only_later_alerts_once(self, entry, late):
+        """The first position often has no callsign yet."""
+        self._add_watchlist(*entry)
+        self._fly({}, {}, late, late, {}, late)
+        assert len(self.wl_calls) == 1
+
+    def test_entry_added_while_in_view_alerts_once(self):
+        self._fly({}, lambda: self._add_watchlist("icao", "aabbcc"), {}, {})
+        assert len(self.wl_calls) == 1
+
+    def test_second_matching_entry_is_silent_for_the_same_flight(self):
+        self._add_watchlist("icao", "aabbcc", label="first")
+        self._add_watchlist("callsign_prefix", "lot", label="second")
+        self._fly({}, {"flight": "LOT123"}, {"flight": "LOT123"})
+        assert [c[6] for c in self.wl_calls] == ["first"]
+
+    def test_undone_alert_is_sent_by_the_next_poll(self, monkeypatch):
+        """The alert of a rolled-back sample must not count as sent."""
+        from readsbstats import collector
+        self._add_watchlist("callsign_prefix", "lot")
+        orig = collector._ingest_aircraft
+
+        def late_fail(*a):
+            orig(*a)
+            raise ValueError("late failure")
+        self._fly({})
+        self._write_json([{"hex": "aabbcc", "lat": 52.001, "lon": 21.0,
+                           "seen_pos": 0, "flight": "LOT123"}])
+        collector._last_mtime = 0.0
+        monkeypatch.setattr(collector, "_ingest_aircraft", late_fail)
+        self._poll_and_join()
+        assert self.wl_calls == []
+        monkeypatch.setattr(collector, "_ingest_aircraft", orig)
+        collector._last_mtime = 0.0
+        self._poll_and_join()
+        assert len(self.wl_calls) == 1
+
+    @pytest.mark.parametrize("before, after, alerts", [
+        ({"flight": "LOT123"}, {"flight": "LOT123"}, 1),    # alerted before the restart
+        ({}, {"flight": "LOT123"}, 1),                      # known only after it
+        ({"r": "SP-LRF"}, {"r": "SP-LRF"}, 1),
+    ])
+    def test_restart_neither_repeats_nor_loses_an_alert(self, before, after, alerts):
+        from readsbstats import collector
+        self._add_watchlist("callsign_prefix", "lot")
+        self._add_watchlist("registration", "sp-lrf")
+
+        def restart():
+            collector._active.clear()
+            collector._load_active(self.conn)
+        self._fly(before, restart, after, after)
+        assert len(self.wl_calls) == alerts
+
     def test_label_passed_to_notify(self):
         self._add_watchlist("icao", "aabbcc", label="Neighbour's plane")
         self._write_json([{"hex": "aabbcc", "lat": 52.0, "lon": 21.0, "seen_pos": 0}])

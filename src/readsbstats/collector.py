@@ -94,7 +94,8 @@ log = logging.getLogger("collector")
 # { icao_hex: {"flight_id": int, "last_seen": int, "last_pos_ts": int,
 #              "last_lat": float|None, "last_lon": float|None,
 #              "last_gs": float|None, "last_gs_ts": int,
-#              "rollup_hold": tuple[tuple, ...] | None} }
+#              "rollup_hold": tuple[tuple, ...] | None,
+#              "wl_alerted": bool} }
 # `rollup_hold` is an immutable tuple of held (ts, lat, lon, dist_nm, bearing)
 # samples, None once released (see `_open_flight`).
 _active: dict[str, dict] = {}
@@ -296,7 +297,8 @@ def _load_active(conn: sqlite3.Connection) -> None:
         """
         SELECT af.icao_hex, af.flight_id,
                COALESCE(f.last_seen, af.last_seen) AS last_seen,
-               f.squawk AS squawk,
+               f.squawk AS squawk, f.callsign AS callsign,
+               f.registration AS registration,
                p.lat / 100000.0 AS lat, p.lon / 100000.0 AS lon,
                p.ts AS pos_ts, p.gs / 10.0 AS gs,
                f.total_positions AS total_positions
@@ -310,6 +312,7 @@ def _load_active(conn: sqlite3.Connection) -> None:
         )
         """
     ).fetchall()
+    watchlist = _load_watchlist(conn)
     for row in rows:
         # Audit 17: test `pos_ts is not None`, not truthiness — a LEFT JOIN with
         # no positions row yields NULL (→ None), but a real epoch `0` is a
@@ -326,6 +329,12 @@ def _load_active(conn: sqlite3.Connection) -> None:
             "last_gs_ts": row["pos_ts"] if has_pos else row["last_seen"],
             "rollup_hold": _rebuild_rollup_hold(conn, row["flight_id"],
                                                 row["total_positions"]),
+            # A match on the stored identity was alerted before the restart.
+            # Without one the flight can still alert, e.g. once its callsign
+            # is known.
+            "wl_alerted": _watchlist_hit(
+                watchlist, icao=row["icao_hex"], registration=row["registration"],
+                callsign=row["callsign"]) is not None,
         }
         if row["squawk"] in notifier.EMERGENCY_SQUAWKS:
             _squawk_notified.add(row["flight_id"])
@@ -435,6 +444,7 @@ def _open_flight(
         # rebuilt, never mutated — so the one-level `dict(v)` snapshots of
         # `_active` stay valid restore points; None once released.
         "rollup_hold": (),
+        "wl_alerted": False,    # one watchlist alert per flight
     }
     return flight_id
 
@@ -530,6 +540,7 @@ def _close_flight(conn: sqlite3.Connection, icao: str) -> tuple:
         "UPDATE flights SET primary_source = ? WHERE id = ?",
         (primary, flight_id),
     )
+    route_enricher.copy_cached_route(conn, flight_id)
     return state.get("rollup_hold") or ()
 
 
@@ -1145,6 +1156,68 @@ def _parse_aircraft(ac, ref_time: float) -> _Sample | None:
     )
 
 
+def _watchlist_hit(watchlist: list, *, icao, registration, callsign) -> tuple | None:
+    """First ``(match_type, value, label)`` entry that matches, or None."""
+    for entry in watchlist:
+        if cleaners.watch_matches(entry[0], entry[1], icao=icao,
+                                  registration=registration, callsign=callsign):
+            return entry
+    return None
+
+
+def _queue_alerts(
+    conn: sqlite3.Connection, icao: str, flight_id: int, flags: int,
+    registration: str | None, callsign: str | None, type_desc: str | None,
+    aircraft_type: str | None, squawk: str | None, distance_nm: float,
+    watchlist: list, pending: list[tuple], notified_added: list[str],
+) -> None:
+    """Append this sample's alerts to *pending* (sent after the commit) and
+    update the dedupe state, which rolls back with the savepoint."""
+    # Military / interesting / anonymous: only on first-ever sighting of this ICAO.
+    # Also fires mid-flight when ADSBx enricher confirms military status
+    # (late-discovery: ADSBx polls every ~60s, may arrive after flight opens).
+    # Precedence (highest first): military > interesting > anonymous. A
+    # single ICAO gets at most one alert kind per first sighting.
+    interest_mask = config.FLAG_MILITARY | config.FLAG_INTERESTING
+    if config.TELEGRAM_ANONYMOUS_ALERT:
+        interest_mask |= config.FLAG_ANONYMOUS
+    if (flags & interest_mask) and icao not in _notified_icao:
+        prev = conn.execute(
+            "SELECT COUNT(*) FROM flights WHERE icao_hex = ? AND id != ?",
+            (icao, flight_id),
+        ).fetchone()[0]
+        if prev == 0:
+            if flags & config.FLAG_MILITARY:
+                kind = "mil"
+            elif flags & config.FLAG_INTERESTING:
+                kind = "int"
+            else:
+                kind = "anon"
+            pending.append(
+                (kind, icao, registration, callsign, type_desc, aircraft_type, distance_nm)
+            )
+        _notified_icao.add(icao)
+        notified_added.append(icao)
+
+    # Emergency squawk: once per flight
+    if squawk in notifier.EMERGENCY_SQUAWKS and flight_id not in _squawk_notified:
+        _squawk_notified.add(flight_id)
+        pending.append(("sqk", icao, registration, callsign, squawk, distance_nm))
+
+    # Watchlist: once per flight, on the first sample that matches. That may
+    # be a later one: the callsign often arrives after the first position, and
+    # an entry can be added while the aircraft is in view.
+    if not _active[icao]["wl_alerted"]:
+        hit = _watchlist_hit(watchlist, icao=icao, registration=registration,
+                             callsign=callsign)
+        if hit is not None:
+            _active[icao]["wl_alerted"] = True
+            pending.append(
+                ("wl", icao, registration, callsign, type_desc, aircraft_type,
+                 distance_nm, hit[2], flight_id)
+            )
+
+
 def _ingest_aircraft(
     conn: sqlite3.Connection,
     s: _Sample,
@@ -1324,58 +1397,12 @@ def _ingest_aircraft(
         _active[icao]["last_gs"] = gs
         _active[icao]["last_gs_ts"] = pos_ts
 
-    # ----------------------------------------------------------------
-    # Queue notifications (sent after transaction commits).
-    # Runs AFTER the ghost/GS filters and the position write so a
-    # rejected sample cannot produce a spurious alert or poison the
-    # dedupe sets.
-    # ----------------------------------------------------------------
+    # After the ghost/GS filters and the position write, so a rejected sample
+    # cannot produce a spurious alert or poison the dedupe sets.
     if tg:
-        # Military / interesting / anonymous: only on first-ever sighting of this ICAO.
-        # Also fires mid-flight when ADSBx enricher confirms military status
-        # (late-discovery: ADSBx polls every ~60s, may arrive after flight opens).
-        # Precedence (highest first): military > interesting > anonymous. A
-        # single ICAO gets at most one alert kind per first sighting.
-        interest_mask = config.FLAG_MILITARY | config.FLAG_INTERESTING
-        if config.TELEGRAM_ANONYMOUS_ALERT:
-            interest_mask |= config.FLAG_ANONYMOUS
-        if (flags & interest_mask) and icao not in _notified_icao:
-            prev = conn.execute(
-                "SELECT COUNT(*) FROM flights WHERE icao_hex = ? AND id != ?",
-                (icao, flight_id),
-            ).fetchone()[0]
-            if prev == 0:
-                if flags & config.FLAG_MILITARY:
-                    kind = "mil"
-                elif flags & config.FLAG_INTERESTING:
-                    kind = "int"
-                else:
-                    kind = "anon"
-                pending.append(
-                    (kind, icao, registration, callsign, type_desc, aircraft_type, distance_nm)
-                )
-            _notified_icao.add(icao)
-            notified_added.append(icao)
-
-        # Emergency squawk: once per flight
-        if squawk in notifier.EMERGENCY_SQUAWKS and flight_id not in _squawk_notified:
-            _squawk_notified.add(flight_id)
-            pending.append(("sqk", icao, registration, callsign, squawk, distance_nm))
-
-        # Watchlist: once per flight (deduped via is_new_flight check)
-        if is_new_flight and watchlist:
-            hit = False
-            hit_label = None
-            for mt, val, lbl in watchlist:
-                if cleaners.watch_matches(mt, val, icao=icao,
-                                          registration=registration,
-                                          callsign=callsign):
-                    hit, hit_label = True, lbl; break
-            if hit:
-                pending.append(
-                    ("wl", icao, registration, callsign, type_desc, aircraft_type,
-                     distance_nm, hit_label, flight_id)
-                )
+        _queue_alerts(
+            conn, icao, flight_id, flags, registration, callsign, type_desc,
+            aircraft_type, squawk, distance_nm, watchlist, pending, notified_added)
 
     sample = (pos_ts, lat, lon, distance_nm, distance_bearing)
     hold = _active[icao]["rollup_hold"]
