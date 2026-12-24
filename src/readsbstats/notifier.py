@@ -914,11 +914,11 @@ def _watch_add(conn: sqlite3.Connection, value_raw: str) -> None:
     if existing:
         _send(f"Already watching: {_h(value.upper())}")
         return
-    conn.execute(
-        "INSERT INTO watchlist (match_type, value, label, created_at) VALUES (?,?,NULL,strftime('%s','now'))",
-        (match_type, value),
-    )
-    conn.commit()
+    with conn:
+        conn.execute(
+            "INSERT INTO watchlist (match_type, value, label, created_at) VALUES (?,?,NULL,strftime('%s','now'))",
+            (match_type, value),
+        )
     tl = _WATCHLIST_TYPE_LABELS[match_type]
     _send(f"👁 Added to watchlist: <b>{_h(value.upper())}</b> [{tl}]")
 
@@ -939,11 +939,11 @@ def _watch_remove(conn: sqlite3.Connection, value_raw: str) -> None:
     primary = "icao" if re.fullmatch(r"[0-9a-f]{6}", value) else "registration"
     fallback = "registration" if primary == "icao" else "icao"
     for match_type in (primary, fallback, "callsign_prefix"):
-        cur = conn.execute(
-            "DELETE FROM watchlist WHERE match_type = ? AND value = ?",
-            (match_type, value),
-        )
-        conn.commit()
+        with conn:
+            cur = conn.execute(
+                "DELETE FROM watchlist WHERE match_type = ? AND value = ?",
+                (match_type, value),
+            )
         if cur.rowcount:
             _send(f"Removed from watchlist: <b>{_h(value.upper())}</b>")
             return
