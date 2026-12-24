@@ -5,6 +5,30 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 2.35.21 — 2026-12-24
+
+Dependabot updates. No application code, schema or config changes. The
+shipped bundle changes (MapLibre, Radix UI, TanStack), so rebuild and deploy
+as usual.
+
+### Changed
+
+- **Frontend dependencies** (#153): MapLibre GL 6.21.0 (style-spec 27.1.0),
+  patch updates of the Radix UI components (dialog, dropdown menu, popover,
+  select, toggle group, tooltip) and TanStack Query/Virtual. Build and lint
+  tools: Vite 8.4.1, `@vitejs/plugin-react` 6.3.1, ESLint 10.16.0, Prettier
+  3.10.2, globals 17.15.0.
+- **Playwright 1.65.3** for the UI tests (#152).
+- **CI actions** (#148): `setup-uv` v10.4.2 and `setup-node` v7.2.0.
+
+### Security
+
+- **CodeQL action v4.39.7** (#148) fixes GHSA-r4rr-x8p7-qv2x, which could
+  expose registry and repository tokens passed to its `init` step. Our
+  workflow passes none.
+- **minimatch 11.0.13** in the frontend lockfile (#151, GHSA-3924-r96c-gp9w).
+  Development-only; it is not part of the shipped bundle.
+
 ## 2.35.20 — 2026-12-14
 
 Collector unit fix. No schema or application code changes. The new unit takes
