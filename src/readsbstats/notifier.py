@@ -32,6 +32,7 @@ import urllib.error
 import urllib.parse
 
 from . import cleaners, config, database, http_safe, icao_ranges, photo_sources
+from .outage_log import OutageLog
 
 log = logging.getLogger("notifier")
 
@@ -155,8 +156,36 @@ def _describe_exc(exc: Exception) -> str:
     return type(exc).__name__
 
 
-def _send(text: str) -> bool:
-    """POST a message to the configured Telegram bot. Returns True on success.
+class RetryLater:
+    """Falsy result of a send that failed for a passing reason (no network,
+    HTTP 429 or 5xx), so the same message is worth sending again. ``after`` is
+    the wait in seconds Telegram asked for, 0 when it named none."""
+
+    def __init__(self, after: float = 0) -> None:
+        self.after = after
+
+    def __bool__(self) -> bool:
+        return False
+
+
+def _failure_result(exc: Exception) -> "bool | RetryLater":
+    """Whether a failed send is final (False) or worth a retry. Only an HTTP
+    error other than 429 / 5xx is final: Telegram refused this very message."""
+    if not isinstance(exc, urllib.error.HTTPError):
+        return RetryLater()
+    if exc.code != 429:
+        return RetryLater() if exc.code >= 500 else False
+    try:
+        after = json.loads(exc.read(4096))["parameters"]["retry_after"]
+        return RetryLater(max(0.0, min(float(after), _RETRY_AFTER_MAX_SEC)))
+    except Exception:       # no body, or not the documented shape
+        return RetryLater()
+
+
+def _send(text: str) -> "bool | RetryLater":
+    """POST a message to the configured Telegram bot. Returns True on success,
+    else a falsy value: False, or `RetryLater` when a retry may succeed. Never
+    raises and never retries itself: the dispatch consumer does.
 
     Routes through :func:`http_safe.safe_urlopen` so the policy is consistent
     with every other outbound call (HTTPS-only, no-redirect, size cap).
@@ -187,7 +216,7 @@ def _send(text: str) -> bool:
         return True
     except Exception as exc:
         log.warning("Telegram send failed: %s", _describe_exc(exc))
-        return False
+        return _failure_result(exc)
 
 
 # ---------------------------------------------------------------------------
@@ -254,6 +283,7 @@ def _get_photo_result(
 _MAX_PHOTO_BYTES = 10 * 1024 * 1024  # Telegram's sendPhoto limit
 _PHOTO_CAPTION_MAX = 1024            # Telegram's caption limit on sendPhoto
 _MESSAGE_MAX = 4096                  # Telegram's text limit on sendMessage
+_RETRY_AFTER_MAX_SEC = 6 * 3600      # never wait longer than this on a 429
 
 _MIME_TO_FILENAME: dict[str, str] = {
     "image/jpeg": "photo.jpg",
@@ -320,7 +350,7 @@ def _multipart_photo(
 
 
 def _send_photo(photo_url: str, caption: str, *,
-                fallback_caption: str | None = None) -> bool:
+                fallback_caption: str | None = None) -> "bool | RetryLater":
     """POST a photo message to Telegram.
 
     Images are downloaded first and uploaded as multipart bytes —
@@ -452,13 +482,23 @@ def _clamp_caption(caption: str, limit: int = _PHOTO_CAPTION_MAX) -> str:
     return cut + "…"
 
 
+def _with_delay_note(text: str) -> str:
+    """Prefix *text* with the time it was first due, when the dispatch consumer
+    is retrying it. At the front, because `_clamp_caption` trims the end."""
+    due = getattr(_thread_local, "delayed_since", None)
+    if due is None:
+        return text
+    return f"⏱ <i>Delayed, from {datetime.datetime.fromtimestamp(due):%H:%M}</i>\n{text}"
+
+
 def _dispatch_with_photo(
     caption: str,
     icao: str,
     aircraft_type: str | None,
     type_desc: str | None,
-) -> None:
+) -> "bool | RetryLater":
     """Send *caption* via sendPhoto if a photo is available, else sendMessage."""
+    caption = _with_delay_note(caption)
     if config.TELEGRAM_PHOTOS:
         photo_url, is_type = _get_photo_result(icao, aircraft_type)
         photo_caption = caption
@@ -470,10 +510,9 @@ def _dispatch_with_photo(
         if photo_url:
             # A2611-R12a: the text fallback of a failed sendPhoto gets the base
             # caption — no photo note, and the sendMessage limit, not 1024.
-            _send_photo(photo_url, _clamp_caption(photo_caption),
-                        fallback_caption=caption)
-            return
-    _send(caption)
+            return _send_photo(photo_url, _clamp_caption(photo_caption),
+                               fallback_caption=caption)
+    return _send(caption)
 
 
 def notify_military(
@@ -483,7 +522,7 @@ def notify_military(
     type_desc:     str | None,
     aircraft_type: str | None,
     distance_nm:   float | None,
-) -> None:
+) -> "bool | RetryLater":
     reg, cs, ac = _fmt_aircraft_line(icao, registration, callsign, type_desc, aircraft_type)
     country = _h(icao_ranges.icao_to_country(icao))
     url = f"{config.TELEGRAM_BASE_URL}/aircraft/{_h(icao)}"
@@ -494,7 +533,7 @@ def notify_military(
         f"Distance: {_fmt_dist(distance_nm)}\n"
         f'<a href="{url}">View profile</a>'
     )
-    _dispatch_with_photo(caption, icao, aircraft_type, type_desc)
+    return _dispatch_with_photo(caption, icao, aircraft_type, type_desc)
 
 
 def notify_interesting(
@@ -504,7 +543,7 @@ def notify_interesting(
     type_desc:     str | None,
     aircraft_type: str | None,
     distance_nm:   float | None,
-) -> None:
+) -> "bool | RetryLater":
     reg, cs, ac = _fmt_aircraft_line(icao, registration, callsign, type_desc, aircraft_type)
     country = _h(icao_ranges.icao_to_country(icao))
     url = f"{config.TELEGRAM_BASE_URL}/aircraft/{_h(icao)}"
@@ -515,7 +554,7 @@ def notify_interesting(
         f"Distance: {_fmt_dist(distance_nm)}\n"
         f'<a href="{url}">View profile</a>'
     )
-    _dispatch_with_photo(caption, icao, aircraft_type, type_desc)
+    return _dispatch_with_photo(caption, icao, aircraft_type, type_desc)
 
 
 def notify_anonymous(
@@ -525,7 +564,7 @@ def notify_anonymous(
     type_desc:     str | None,
     aircraft_type: str | None,
     distance_nm:   float | None,
-) -> None:
+) -> "bool | RetryLater":
     """First-sighting alert for an aircraft whose Mode-S address falls outside
     every ICAO state-allocated block (FLAG_ANONYMOUS / "non-ICAO hex").  These
     are often military/OPSEC contacts or TIS-B rebroadcasts — interesting on a
@@ -540,7 +579,7 @@ def notify_anonymous(
         f"Distance: {_fmt_dist(distance_nm)}\n"
         f'<a href="{url}">View profile</a>'
     )
-    _dispatch_with_photo(caption, icao, aircraft_type, type_desc)
+    return _dispatch_with_photo(caption, icao, aircraft_type, type_desc)
 
 
 def notify_watchlist(
@@ -552,7 +591,7 @@ def notify_watchlist(
     distance_nm:   float | None,
     label:         str | None,
     flight_id:     int,
-) -> None:
+) -> "bool | RetryLater":
     reg, cs, ac  = _fmt_aircraft_line(icao, registration, callsign, type_desc, aircraft_type)
     label_line   = f"Label: {_h(label)}\n" if label else ""
     aircraft_url = f"{config.TELEGRAM_BASE_URL}/aircraft/{_h(icao)}"
@@ -564,7 +603,7 @@ def notify_watchlist(
         f"Distance: {_fmt_dist(distance_nm)}\n"
         f'<a href="{flight_url}">View flight</a> · <a href="{aircraft_url}">View aircraft</a>'
     )
-    _dispatch_with_photo(caption, icao, aircraft_type, type_desc)
+    return _dispatch_with_photo(caption, icao, aircraft_type, type_desc)
 
 
 def notify_squawk(
@@ -573,19 +612,19 @@ def notify_squawk(
     callsign:     str | None,
     squawk:       str,
     distance_nm:  float | None,
-) -> None:
+) -> "bool | RetryLater":
     # _SQUAWK_LABELS values are static strings ("Hijack", "Radio failure",
     # "Emergency") so they don't need escaping, but the squawk code itself
     # comes from readsb output; escape both for defence-in-depth.
     label = _h(_SQUAWK_LABELS.get(squawk, squawk))
     reg, cs, _ = _fmt_aircraft_line(icao, registration, callsign)
     url = f"{config.TELEGRAM_BASE_URL}/aircraft/{_h(icao)}"
-    _send(
+    return _send(_with_delay_note(
         f"🚨 <b>Squawk {_h(squawk)} — {label}</b>\n"
         f"<b>{reg}</b>{cs}\n"
         f"Distance: {_fmt_dist(distance_nm)}\n"
         f'<a href="{url}">View profile</a>'
-    )
+    ))
 
 
 # ---------------------------------------------------------------------------
@@ -608,6 +647,12 @@ _TYPE_DESC_SQL = (
 
 
 def send_daily_summary(conn: sqlite3.Connection) -> None:
+    """Send today's summary now (the /summary command)."""
+    _send(build_daily_summary(conn))
+
+
+def build_daily_summary(conn: sqlite3.Connection) -> str:
+    """Text of today's summary."""
     today     = datetime.date.today()
     day_start = int(datetime.datetime.combine(today, datetime.time.min).timestamp())
     day_end   = int(datetime.datetime.combine(today, datetime.time.max).timestamp())
@@ -745,7 +790,7 @@ def send_daily_summary(conn: sqlite3.Connection) -> None:
             f"Busiest hour: {h:02d}:00–{(h + 1) % 24:02d}:00 ({busiest['cnt']} flights)"
         )
 
-    _send("\n".join(lines))
+    return "\n".join(lines)
 
 
 # ---------------------------------------------------------------------------
@@ -935,13 +980,21 @@ def _handle_update(update: dict, conn: sqlite3.Connection) -> None:
         _send_help()
 
 
+_LISTENER_BACKOFF_MIN_SEC = 5
+_LISTENER_BACKOFF_MAX_SEC = 300
+
+
 def _listener_loop(db_path: str) -> None:
     conn   = database.connect(db_path)
     offset = 0
+    outage = OutageLog(log, "Telegram getUpdates failed")
+    backoff = _LISTENER_BACKOFF_MIN_SEC
     log.info("Telegram command listener ready")
     while True:
         try:
             updates = _get_updates(offset, timeout=30)
+            outage.ok()
+            backoff = _LISTENER_BACKOFF_MIN_SEC
             for upd in updates:
                 offset = upd["update_id"] + 1
                 try:
@@ -949,8 +1002,9 @@ def _listener_loop(db_path: str) -> None:
                 except Exception:
                     log.exception("Error handling Telegram update")
         except Exception as exc:
-            log.warning("Telegram getUpdates failed: %s", _describe_exc(exc))
-            time.sleep(5)
+            outage.failed(_describe_exc(exc))
+            time.sleep(backoff)
+            backoff = min(backoff * 2, _LISTENER_BACKOFF_MAX_SEC)
 
 
 def start_command_listener(db_path: str) -> None:

@@ -9,6 +9,8 @@ Run as a systemd service (see systemd/readsbstats-collector.service).
 """
 
 import datetime
+import heapq
+import itertools
 import json
 import logging
 import math
@@ -16,6 +18,7 @@ import os
 import pathlib
 import queue
 import re
+import shutil
 import signal
 import socket
 import sqlite3
@@ -27,6 +30,7 @@ from typing import NamedTuple
 
 from . import adsbx_enricher, cleaners, config, database, enrichment, geo, icao_ranges, metrics_collector, notifier, posenc, rollups, route_enricher, startup_check
 from .cleaners import clean_short_text
+from .outage_log import OutageLog
 
 # 24-bit Mode-S address, lowercase hex. Validated *after* stripping the
 # leading ~ that marks MLAT entries. 000000 / ffffff are ADS-B sentinels
@@ -640,28 +644,34 @@ def _update_flight_agg(
 # ---------------------------------------------------------------------------
 
 _last_mtime: float = 0.0
+# readsb rewrites the file every second; unchanged for this long means it hangs.
+_FEED_STALE_SEC = 60
+_feed_changed_at = 0.0      # monotonic time of the last new snapshot
+_feed_unreadable = OutageLog(log, "aircraft.json cannot be read")
+_feed_stale = OutageLog(log, "aircraft.json is not being updated")
 
 
 def _read_aircraft_json() -> dict | None:
-    """Read and parse aircraft.json; return None if unchanged or unreadable."""
-    global _last_mtime
+    """Read and parse aircraft.json; return None if unchanged or unreadable.
+    An unchanged file is normal between two readsb writes, so only a file that
+    stays unchanged for `_FEED_STALE_SEC` is reported."""
+    global _last_mtime, _feed_changed_at
     try:
         st = os.stat(config.AIRCRAFT_JSON)
-    except OSError as exc:
-        log.warning("Cannot stat %s: %s", config.AIRCRAFT_JSON, exc)
-        return None
-
-    if st.st_mtime == _last_mtime:
-        return None
-
-    try:
+        if st.st_mtime == _last_mtime:
+            if time.monotonic() - _feed_changed_at > _FEED_STALE_SEC:
+                _feed_stale.failed("readsb may be hanging")
+            return None
         with open(config.AIRCRAFT_JSON) as fh:
             data = json.load(fh)
-    except (OSError, json.JSONDecodeError) as exc:
-        log.warning("Cannot read %s: %s", config.AIRCRAFT_JSON, exc)
+    except (OSError, ValueError) as exc:     # ValueError: bad JSON or encoding
+        _feed_unreadable.failed(exc)
         return None
 
+    _feed_unreadable.ok()
+    _feed_stale.ok()
     _last_mtime = st.st_mtime
+    _feed_changed_at = time.monotonic()
     return data
 
 
@@ -669,11 +679,20 @@ def _read_aircraft_json() -> dict | None:
 # The producer in _poll builds these positionally; asserting the arity here
 # turns a future field-reorder/misalignment into a visible, dropped-with-warning
 # event instead of silently passing the wrong args to a Telegram caption builder.
-_NOTIFY_ARITY = {"mil": 7, "int": 7, "anon": 7, "sqk": 6, "wl": 9}
+# "txt" = (kind, html text); "sum" = (kind, html text, ISO date): the daily
+# summary, whose date is recorded once Telegram has accepted it.
+_NOTIFY_ARITY = {"mil": 7, "int": 7, "anon": 7, "sqk": 6, "wl": 9, "txt": 2, "sum": 3}
+
+# Waits before each retry of an alert that failed for a passing reason, about
+# four hours in all. A longer `retry_after` from Telegram wins.
+_RETRY_DELAYS_SEC = (30, 120, 600, 1800, 3600, 3600, 3600)
+# Alerts waiting for a retry; beyond this, new failures are dropped.
+_RETRY_MAX_WAITING = 500
 
 
-def _dispatch_one(item: tuple) -> None:
-    """Dispatch a single queued notification.  Exceptions are caller's
+def _dispatch_one(item: tuple) -> object:
+    """Dispatch a single queued notification and return the send result
+    (`notifier.RetryLater` = worth another try).  Exceptions are caller's
     responsibility (the consumer logs and continues)."""
     kind = item[0]
     expected = _NOTIFY_ARITY.get(kind)
@@ -682,28 +701,82 @@ def _dispatch_one(item: tuple) -> None:
             "_dispatch_one: kind=%r expected %d fields, got %d — dropping",
             kind, expected, len(item),
         )
-        return
+        return False
     if kind == "mil":
-        notifier.notify_military(item[1], item[2], item[3], item[4], item[5], item[6])
+        return notifier.notify_military(item[1], item[2], item[3], item[4], item[5], item[6])
     elif kind == "int":
-        notifier.notify_interesting(item[1], item[2], item[3], item[4], item[5], item[6])
+        return notifier.notify_interesting(item[1], item[2], item[3], item[4], item[5], item[6])
     elif kind == "anon":
-        notifier.notify_anonymous(item[1], item[2], item[3], item[4], item[5], item[6])
+        return notifier.notify_anonymous(item[1], item[2], item[3], item[4], item[5], item[6])
     elif kind == "sqk":
-        notifier.notify_squawk(item[1], item[2], item[3], item[4], item[5])
+        return notifier.notify_squawk(item[1], item[2], item[3], item[4], item[5])
     elif kind == "wl":
-        notifier.notify_watchlist(item[1], item[2], item[3], item[4], item[5],
-                                  item[6], item[7], item[8])
+        return notifier.notify_watchlist(item[1], item[2], item[3], item[4], item[5],
+                                         item[6], item[7], item[8])
+    elif kind == "txt":
+        return notifier._send(item[1])
+    elif kind == "sum":
+        result = notifier._send(item[1])
+        if result:
+            _record_summary_sent(item[2])
+        return result
     else:
         # Audit-13 A13-027: previously this silently dropped the notification.
         # A typo or future-version kind now surfaces in journalctl so the
         # alert loss is at least visible.
         log.warning("_dispatch_one: unknown notification kind=%r — dropping", kind)
+        return False
+
+
+class _RetryQueue:
+    """Alerts waiting for another try. Used by the consumer thread only."""
+
+    def __init__(self) -> None:
+        # (due monotonic, tie-breaker, retries done, first failure epoch, item)
+        self._heap: list[tuple[float, int, int, float, tuple]] = []
+        self._seq = itertools.count()
+
+    def __len__(self) -> int:
+        return len(self._heap)
+
+    def wait(self) -> float | None:
+        """Seconds until the next retry is due; None when nothing waits."""
+        return max(0.0, self._heap[0][0] - time.monotonic()) if self._heap else None
+
+    def add(self, item: tuple, after: float, tries: int = 0,
+            since: float | None = None) -> None:
+        if tries >= len(_RETRY_DELAYS_SEC) or len(self._heap) >= _RETRY_MAX_WAITING:
+            log.warning("Giving up on an undelivered %s alert after %d tries",
+                        item[0], tries + 1)
+            return
+        due = time.monotonic() + max(after, _RETRY_DELAYS_SEC[tries])
+        heapq.heappush(self._heap, (due, next(self._seq), tries + 1,
+                                    time.time() if since is None else since, item))
+
+    def retry_due(self) -> None:
+        """Send the alert that has waited longest past its time."""
+        _, _, tries, since, item = heapq.heappop(self._heap)
+        notifier._thread_local.delayed_since = since
+        try:
+            result = _dispatch_logged(item)
+        finally:
+            notifier._thread_local.delayed_since = None
+        if isinstance(result, notifier.RetryLater):
+            self.add(item, result.after, tries, since)
+
+
+def _dispatch_logged(item: tuple) -> object:
+    try:
+        return _dispatch_one(item)
+    except Exception:
+        log.exception("Notification dispatch error")
+        return False
 
 
 def _notification_consumer() -> None:
     """Long-lived daemon: pull items off the notification queue and dispatch
-    them serially.  Opens one sqlite connection at startup and stashes it on
+    them serially.  A send that fails for a passing reason goes to a
+    `_RetryQueue`, so it never holds up the alerts behind it.  Opens one sqlite connection at startup and stashes it on
     ``notifier._thread_local`` so every call to ``notifier._get_photo_result``
     in this thread reuses it instead of reopening per alert.  A None sentinel
     breaks the loop (used for graceful shutdown / test teardown)."""
@@ -718,15 +791,21 @@ def _notification_consumer() -> None:
     if conn is not None:
         notifier._thread_local.conn = conn
     try:
+        retries = _RetryQueue()
         while True:
-            item = _notification_queue.get()
+            try:
+                item = _notification_queue.get(timeout=retries.wait())
+            except queue.Empty:
+                retries.retry_due()
+                continue
             try:
                 if item is None:
+                    if len(retries):
+                        log.warning("Stopping with %d undelivered alert(s)", len(retries))
                     return
-                try:
-                    _dispatch_one(item)
-                except Exception:
-                    log.exception("Notification dispatch error")
+                result = _dispatch_logged(item)
+                if isinstance(result, notifier.RetryLater):
+                    retries.add(item, result.after)
             finally:
                 _notification_queue.task_done()
     finally:
@@ -763,21 +842,22 @@ def _drain_notifications(timeout: float = 1.0) -> None:
         time.sleep(0.01)
 
 
-def _enqueue_alert(item: tuple) -> None:
+def _enqueue_alert(item: tuple) -> bool:
     """Enqueue one alert for the dispatch consumer from the poll hot path.
+    Returns False when it was dropped.
 
     Non-blocking by contract: this runs inside ``_poll()`` and a blocking
     ``put`` on a full queue could stall for as long as the consumer takes to
     drain one item (a DB lookup + up to a ~10 MB photo download) — long enough
     to miss the systemd watchdog and get the service killed. When the bounded
-    queue is full we shed load: drop the alert and log a warning (PERF-3). The
-    shutdown sentinel uses a blocking ``put`` instead — it runs outside
-    ``_poll`` while the consumer is actively draining.
+    queue is full we shed load: drop the alert and log a warning (PERF-3).
     """
     try:
         _notification_queue.put_nowait(item)
+        return True
     except queue.Full:
         log.warning("notification queue full; dropping %s alert", item[0])
+        return False
 
 
 def stop_notification_consumer(timeout: float = 5.0) -> None:
@@ -794,9 +874,16 @@ def stop_notification_consumer(timeout: float = 5.0) -> None:
     # Process anything queued before we ask the consumer to stop. Give
     # half the budget to draining real work; the rest to the post-sentinel
     # join.
+    deadline = time.monotonic() + timeout
     _drain_notifications(timeout=max(0.1, timeout / 2))
-    _notification_queue.put(None)
-    t.join(timeout=max(0.1, timeout / 2))
+    try:
+        # Bounded: during a Telegram outage the queue can be full and the
+        # consumer busy in a send, and the service must still stop in time.
+        _notification_queue.put(None, timeout=max(0.1, deadline - time.monotonic()))
+    except queue.Full:
+        log.warning("Alert queue still full at shutdown; its alerts are lost")
+        return
+    t.join(timeout=max(0.1, deadline - time.monotonic()))
     if not t.is_alive():
         _consumer_thread = None
 
@@ -1410,19 +1497,18 @@ def _load_watchlist(conn) -> list[tuple[str, str, str | None]]:
     return out
 
 
-def _poll(conn: sqlite3.Connection) -> None:
-    data = _read_aircraft_json()
+def _parse_feed(data: object) -> tuple[list, float] | None:
+    """``(aircraft list, reference time)`` of one aircraft.json snapshot, or
+    None when there is no usable one."""
     if data is None:
-        return
-
+        return None
     # BE-6 (Audit 2026-05-31): validate the top-level shape before touching it.
     # _read_aircraft_json returns whatever json.load produced — a corrupt feed
-    # could be a list, number, or string. A bad shape used to raise out of here
-    # and abort the whole cycle via main()'s except; now we skip gracefully.
+    # could be a list, number, or string.
     if not isinstance(data, dict):
         log.warning("aircraft.json top-level is %s, not an object — skipping poll",
                     type(data).__name__)
-        return
+        return None
 
     ref_time = _coerce_float(data.get("now"))
     if ref_time is not None:
@@ -1438,8 +1524,35 @@ def _poll(conn: sqlite3.Connection) -> None:
     if not isinstance(aircraft_list, list):
         log.warning("aircraft.json 'aircraft' is %s, not a list — skipping poll",
                     type(aircraft_list).__name__)
-        return
+        return None
+    return aircraft_list, ref_time
+
+
+def _is_ahead(state: dict, now_epoch: int) -> bool:
+    """Flight stamped ahead of the wall clock (the clock stepped back)."""
+    return (max(state["last_pos_ts"], state["last_seen"])
+            > now_epoch + _CLOCK_STEP_BACK_TOL_SEC)
+
+
+def _is_expired(state: dict, now_epoch: int) -> bool:
+    """Flight silent for longer than the gap that separates two flights."""
+    return now_epoch - state["last_seen"] > config.FLIGHT_GAP_SEC
+
+
+def _poll(conn: sqlite3.Connection) -> bool:
+    """One collector cycle. Returns True when it committed changes to the
+    database (the proof of working storage that `_RecordingWatch` needs)."""
+    feed = _parse_feed(_read_aircraft_json())
     now_epoch = int(time.time())
+    if feed is None:
+        # No new snapshot: nothing to ingest, but open flights still end. With
+        # readsb down they used to stay open until it came back.
+        if not any(_is_ahead(st, now_epoch) or _is_expired(st, now_epoch)
+                   for st in _active.values()):
+            return False
+        feed = [], time.time()
+    aircraft_list, ref_time = feed
+    changes_before = conn.total_changes
     # Notifications are queued here and sent after the transaction commits,
     # so network I/O never blocks or extends a DB write lock.
     tg = notifier.telegram_enabled()
@@ -1476,11 +1589,7 @@ def _poll(conn: sqlite3.Connection) -> None:
             # Flights stamped ahead of the wall clock (clock stepped back):
             # close them before ingest so the new fixes open fresh flights.
             # Samples are kept — they match the stored positions.
-            ahead = [
-                h for h, st in _active.items()
-                if max(st["last_pos_ts"], st["last_seen"])
-                > now_epoch + _CLOCK_STEP_BACK_TOL_SEC
-            ]
+            ahead = [h for h, st in _active.items() if _is_ahead(st, now_epoch)]
             closed_ahead = 0
             for icao in ahead:
                 ok, samples = _close_isolated(conn, icao)
@@ -1511,10 +1620,7 @@ def _poll(conn: sqlite3.Connection) -> None:
                         acc.add(*sample)
 
             # Close flights that have gone silent
-            expired = [
-                h for h, st in _active.items()
-                if (now_epoch - st["last_seen"]) > config.FLIGHT_GAP_SEC
-            ]
+            expired = [h for h, st in _active.items() if _is_expired(st, now_epoch)]
             closed = 0
             for icao in expired:
                 ok, samples = _close_isolated(conn, icao)
@@ -1547,6 +1653,7 @@ def _poll(conn: sqlite3.Connection) -> None:
             start_notification_consumer()
         for item in pending:
             _enqueue_alert(item)
+    return conn.total_changes > changes_before
 
 
 # ---------------------------------------------------------------------------
@@ -1797,6 +1904,8 @@ def _parse_summary_time() -> tuple[int, int] | None:
 
 
 _SUMMARY_META_KEY = "last_summary_date"
+# Date of a summary handed to the dispatch queue but maybe not delivered yet.
+_SUMMARY_PENDING_META_KEY = "pending_summary_date"
 
 
 def _load_last_summary_date(conn: sqlite3.Connection) -> None:
@@ -1809,38 +1918,51 @@ def _load_last_summary_date(conn: sqlite3.Connection) -> None:
     fire — matching the pre-fix "no catch-up on restart" behavior. A live
     collector that merely runs through the target minute still fires, because its
     gate is yesterday's date and it crosses ``h:m`` while running. (review 2026-06-15)
+    Exception (A2612-52): a summary that was queued today but never delivered,
+    because Telegram was unreachable until the restart, is sent again.
     """
     global _last_summary_date
     try:
-        row = conn.execute(
-            "SELECT value FROM meta WHERE key = ?", (_SUMMARY_META_KEY,)
-        ).fetchone()
+        stored = dict(tuple(r) for r in conn.execute(
+            "SELECT key, value FROM meta WHERE key IN (?, ?)",
+            (_SUMMARY_META_KEY, _SUMMARY_PENDING_META_KEY)))
     except sqlite3.Error:
         return
-    if row and row[0]:
+    sent = stored.get(_SUMMARY_META_KEY)
+    if sent:
         try:
-            _last_summary_date = datetime.date.fromisoformat(row[0])
+            _last_summary_date = datetime.date.fromisoformat(sent)
         except ValueError:
-            log.warning("ignoring corrupt %s meta value: %r", _SUMMARY_META_KEY, row[0])
+            log.warning("ignoring corrupt %s meta value: %r", _SUMMARY_META_KEY, sent)
             _last_summary_date = None
 
     parsed = _parse_summary_time()
     if parsed is not None:
         now = datetime.datetime.now()
-        if _last_summary_date != now.date() and (now.hour, now.minute) >= parsed:
+        undelivered = stored.get(_SUMMARY_PENDING_META_KEY) == now.date().isoformat()
+        if (_last_summary_date != now.date() and (now.hour, now.minute) >= parsed
+                and not undelivered):
             _last_summary_date = now.date()
 
 
-def _save_last_summary_date(conn: sqlite3.Connection, d: datetime.date) -> None:
-    """Persist the last daily-summary date so it survives a collector restart."""
+def _save_summary_date(conn: sqlite3.Connection, key: str, iso_date: str) -> None:
+    """Persist a daily-summary date so it survives a collector restart."""
     try:
-        conn.execute(
-            "INSERT OR REPLACE INTO meta(key, value) VALUES (?, ?)",
-            (_SUMMARY_META_KEY, d.isoformat()),
-        )
-        conn.commit()
+        with conn:
+            conn.execute("INSERT OR REPLACE INTO meta(key, value) VALUES (?, ?)",
+                         (key, iso_date))
     except sqlite3.Error:
-        log.exception("could not persist last_summary_date")
+        log.exception("could not persist %s", key)
+
+
+def _record_summary_sent(iso_date: str) -> None:
+    """Runs on the dispatch thread, with that thread's connection."""
+    conn = getattr(notifier._thread_local, "conn", None)
+    if conn is None:
+        log.warning("Summary of %s sent, but there is no database connection to "
+                    "record it: a restart today would send it again", iso_date)
+        return
+    _save_summary_date(conn, _SUMMARY_META_KEY, iso_date)
 
 
 def _check_daily_summary(conn: sqlite3.Connection) -> None:
@@ -1856,13 +1978,110 @@ def _check_daily_summary(conn: sqlite3.Connection) -> None:
     # minute (e.g. mid-purge), which would silently drop that day's summary. Fire
     # on the first poll at/after h:m; the once-per-day gate + meta persistence
     # (survives restarts) prevent re-sends. audit 2026-06-15.
+    # The gate closes when the summary is queued; the stored "sent" date
+    # follows on delivery (`_record_summary_sent`).
     if now.date() != _last_summary_date and (now.hour, now.minute) >= (h, m):
         _last_summary_date = now.date()
-        _save_last_summary_date(conn, now.date())
+        today = now.date().isoformat()
+        _save_summary_date(conn, _SUMMARY_PENDING_META_KEY, today)
         try:
-            notifier.send_daily_summary(conn)
+            _enqueue_alert(("sum", notifier.build_daily_summary(conn), today))
         except Exception:
             log.exception("Daily summary notification failed")
+
+
+# ---------------------------------------------------------------------------
+# Operator alerts: recording stopped, disk nearly full (A2612-53)
+# ---------------------------------------------------------------------------
+
+class _RecordingWatch:
+    """Tells the operator when polls keep failing (broken or locked database,
+    full disk). The service stays up and the watchdog happy in that state, so
+    otherwise nobody would notice that nothing is being recorded."""
+    ALERT_AFTER_SEC = 300
+    ALERT_AFTER_POLLS = 10      # a few unrelated failures are not an outage
+    REPEAT_SEND_SEC = 600       # wait before retrying an alert that did not go out
+    LOG_EVERY_SEC = 600
+
+    def __init__(self) -> None:
+        self._since: float | None = None
+        self._count = 0
+        self._alerted = False
+        self._next_send = 0.0
+        self._logged: tuple[str, float] | None = None
+
+    def failed(self, exc: Exception) -> None:
+        """Call from the `except` block of a failed poll."""
+        now = time.monotonic()
+        if self._since is None:
+            self._since = now
+        self._count += 1
+        error = f"{type(exc).__name__}: {exc}"
+        if (self._logged is None or self._logged[0] != error
+                or now - self._logged[1] >= self.LOG_EVERY_SEC):
+            log.exception("Poll error (%d in a row)", self._count)
+            self._logged = (error, now)
+        if (self._alerted or now < self._next_send
+                or self._count < self.ALERT_AFTER_POLLS
+                or now - self._since < self.ALERT_AFTER_SEC):
+            return
+        log.critical("Nothing recorded for %d min", (now - self._since) // 60)
+        # Straight through _send: the dispatch thread may be stuck on the very
+        # database that is failing.
+        self._alerted = bool(notifier._send(
+            "🛑 <b>readsbstats is not recording</b>\n"
+            f"Every update has failed for {(now - self._since) // 60:.0f} min:\n"
+            f"<code>{notifier._h(error)}</code>\n"
+            "Check the disk and <code>journalctl -u readsbstats-collector</code>."
+        ))
+        self._next_send = now + self.REPEAT_SEND_SEC
+
+    def committed(self) -> None:
+        """Call after a poll that wrote to the database."""
+        if self._since is None:
+            return
+        minutes = (time.monotonic() - self._since) // 60
+        log.info("Recording again after %d failed poll(s)", self._count)
+        if self._alerted:
+            _enqueue_alert(("txt", "✅ <b>readsbstats is recording again</b>\n"
+                                   f"It was down for {minutes:.0f} min."))
+        self.__init__()
+
+
+class _DiskWatch:
+    """Warns once when the data disk is nearly full, then once a day."""
+    CHECK_SEC = 600
+    REPEAT_SEC = 24 * 3600
+    REARM_FACTOR = 1.1      # free space must recover this far to alert afresh
+
+    def __init__(self) -> None:
+        self._next_check = 0.0
+        self._alerted_at: float | None = None
+
+    def check(self) -> None:
+        now = time.monotonic()
+        if not config.DISK_FREE_ALERT_GB > 0 or now < self._next_check:
+            return
+        self._next_check = now + self.CHECK_SEC
+        folder = os.path.dirname(os.path.abspath(config.DB_PATH))
+        try:
+            free_gb = shutil.disk_usage(folder).free / 1024 ** 3
+        except OSError as exc:
+            log.warning("Cannot read the free space of %s: %s", folder, exc)
+            return
+        if free_gb >= config.DISK_FREE_ALERT_GB:
+            if free_gb >= config.DISK_FREE_ALERT_GB * self.REARM_FACTOR:
+                self._alerted_at = None
+            return
+        if self._alerted_at is not None and now - self._alerted_at < self.REPEAT_SEC:
+            return
+        self._alerted_at = now
+        log.warning("Low disk space: %.1f GB free in %s", free_gb, folder)
+        if notifier.telegram_enabled():
+            _enqueue_alert(("txt", "⚠️ <b>Low disk space</b>\n"
+                                   f"{free_gb:.1f} GB free on the data disk "
+                                   f"(<code>{notifier._h(folder)}</code>). "
+                                   "Recording stops when it is full."))
 
 
 # ---------------------------------------------------------------------------
@@ -1999,13 +2218,17 @@ def main() -> None:
     threading.Thread(target=database.run_background_migrations, daemon=True).start()
 
     last_purge = time.time()
+    recording = _RecordingWatch()
+    disk = _DiskWatch()
 
     while _running:
         t0 = time.time()
         try:
-            _poll(conn)
-        except Exception:
-            log.exception("Poll error")
+            if _poll(conn):
+                recording.committed()
+        except Exception as exc:
+            recording.failed(exc)
+        disk.check()
 
         if time.time() - last_purge >= config.PURGE_INTERVAL_SEC:
             try:

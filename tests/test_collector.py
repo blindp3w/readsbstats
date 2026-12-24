@@ -32,6 +32,8 @@ def _reset_collector_state():
     collector._notified_icao.clear()
     collector._squawk_notified.clear()
     collector._last_mtime = 0.0
+    collector._feed_unreadable.ok()
+    collector._feed_stale.ok()
     # rate-limit state of the per-aircraft error log (A2611-01)
     collector._ingest_err_logged.clear()
     collector._skip_summary_logged_at = None
@@ -4190,6 +4192,10 @@ class TestCheckDailySummary:
             # Enable Telegram by default for daily summary tests
         monkeypatch.setattr(config, "TELEGRAM_TOKEN", "tok")
         monkeypatch.setattr(config, "TELEGRAM_CHAT_ID", "123")
+        # The summary is handed to the dispatch queue; collect it here.
+        self.queued: list[tuple] = []
+        monkeypatch.setattr(collector, "_enqueue_alert",
+                            lambda item: self.queued.append(item) or True)
         yield
         from readsbstats import collector as _collector
         _collector._last_summary_date = None
@@ -4205,10 +4211,24 @@ class TestCheckDailySummary:
 
         monkeypatch.setattr(collector.datetime, "datetime", _FakeDT)
 
+    def _deliver(self, monkeypatch, conn, result=True):
+        """Dispatch the queued summary the way the consumer thread does."""
+        from readsbstats import collector, notifier
+        monkeypatch.setattr(notifier, "_send", lambda text: result)
+        monkeypatch.setattr(notifier._thread_local, "conn", conn, raising=False)
+        return collector._dispatch_one(self.queued.pop())
+
+    @staticmethod
+    def _stored_date(conn):
+        row = conn.execute(
+            "SELECT value FROM meta WHERE key='last_summary_date'").fetchone()
+        return row and row[0]
+
     def test_sends_at_matching_time(self, monkeypatch):
         from readsbstats import collector, notifier
         sent = []
-        monkeypatch.setattr(notifier, "send_daily_summary", lambda c: sent.append(1))
+        monkeypatch.setattr(notifier, "build_daily_summary",
+                            lambda c: sent.append(1) or "summary")
         monkeypatch.setattr(config, "TELEGRAM_SUMMARY_TIME", "21:00")
         self._patch_now(monkeypatch, _real_dt.datetime(2026, 4, 14, 21, 0))
 
@@ -4225,7 +4245,8 @@ class TestCheckDailySummary:
         skip the target minute entirely and drop that day's summary."""
         from readsbstats import collector, notifier
         sent = []
-        monkeypatch.setattr(notifier, "send_daily_summary", lambda c: sent.append(1))
+        monkeypatch.setattr(notifier, "build_daily_summary",
+                            lambda c: sent.append(1) or "summary")
         monkeypatch.setattr(config, "TELEGRAM_SUMMARY_TIME", "09:30")
         self._patch_now(monkeypatch, _real_dt.datetime(2026, 4, 14, 9, 33))  # 3 min past
 
@@ -4241,17 +4262,18 @@ class TestCheckDailySummary:
         does not re-send that day's summary."""
         from readsbstats import collector, notifier
         sent = []
-        monkeypatch.setattr(notifier, "send_daily_summary", lambda c: sent.append(1))
+        monkeypatch.setattr(notifier, "build_daily_summary",
+                            lambda c: sent.append(1) or "summary")
         monkeypatch.setattr(config, "TELEGRAM_SUMMARY_TIME", "09:30")
 
         conn = make_db()
         self._patch_now(monkeypatch, _real_dt.datetime(2026, 4, 14, 9, 30))
         collector._check_daily_summary(conn)
         assert sent == [1]
-        row = conn.execute(
-            "SELECT value FROM meta WHERE key='last_summary_date'"
-        ).fetchone()
-        assert row is not None and row[0] == "2026-04-14"
+        assert self.queued == [("sum", "summary", "2026-04-14")]
+        assert self._stored_date(conn) is None      # queued is not delivered
+        assert self._deliver(monkeypatch, conn) is True
+        assert self._stored_date(conn) == "2026-04-14"
 
         # Simulate a restart: in-memory global resets, reload from meta.
         collector._last_summary_date = None
@@ -4261,6 +4283,29 @@ class TestCheckDailySummary:
         conn.close()
         assert sent == [1]   # NOT re-sent
 
+    def test_undelivered_summary_is_sent_after_a_restart(self, monkeypatch):
+        """Telegram was unreachable at summary time and the collector restarts
+        the same evening: the summary goes out then. The next day it is stale."""
+        from readsbstats import collector, notifier
+        sent = []
+        monkeypatch.setattr(notifier, "build_daily_summary",
+                            lambda c: sent.append(1) or "summary")
+        monkeypatch.setattr(config, "TELEGRAM_SUMMARY_TIME", "21:00")
+        conn = make_db()
+        self._patch_now(monkeypatch, _real_dt.datetime(2026, 4, 14, 21, 0))
+        collector._check_daily_summary(conn)
+        assert not self._deliver(monkeypatch, conn, result=notifier.RetryLater())
+        assert self._stored_date(conn) is None
+
+        for now, builds in ((_real_dt.datetime(2026, 4, 14, 22, 0), 2),
+                            (_real_dt.datetime(2026, 4, 15, 22, 0), 2)):
+            collector._last_summary_date = None
+            self._patch_now(monkeypatch, now)
+            collector._load_last_summary_date(conn)
+            collector._check_daily_summary(conn)
+            assert len(sent) == builds, now
+        conn.close()
+
     def test_no_retroactive_send_on_restart_after_time(self, monkeypatch):
         """audit 2026-06-15 review: a (re)start with no same-day record, after the
         configured time, must NOT retroactively send today's summary (matches the
@@ -4268,7 +4313,8 @@ class TestCheckDailySummary:
         and a live collector busy through the minute still fires (covered above)."""
         from readsbstats import collector, notifier
         sent = []
-        monkeypatch.setattr(notifier, "send_daily_summary", lambda c: sent.append(1))
+        monkeypatch.setattr(notifier, "build_daily_summary",
+                            lambda c: sent.append(1) or "summary")
         monkeypatch.setattr(config, "TELEGRAM_SUMMARY_TIME", "08:00")
         conn = make_db()  # fresh — no meta row
         self._patch_now(monkeypatch, _real_dt.datetime(2026, 4, 14, 14, 0))  # already past 08:00
@@ -4300,7 +4346,8 @@ class TestCheckDailySummary:
     def test_does_not_send_at_wrong_time(self, monkeypatch):
         from readsbstats import collector, notifier
         sent = []
-        monkeypatch.setattr(notifier, "send_daily_summary", lambda c: sent.append(1))
+        monkeypatch.setattr(notifier, "build_daily_summary",
+                            lambda c: sent.append(1) or "summary")
         monkeypatch.setattr(config, "TELEGRAM_SUMMARY_TIME", "21:00")
         self._patch_now(monkeypatch, _real_dt.datetime(2026, 4, 14, 15, 30))
 
@@ -4313,7 +4360,8 @@ class TestCheckDailySummary:
     def test_does_not_send_twice_same_day(self, monkeypatch):
         from readsbstats import collector, notifier
         sent = []
-        monkeypatch.setattr(notifier, "send_daily_summary", lambda c: sent.append(1))
+        monkeypatch.setattr(notifier, "build_daily_summary",
+                            lambda c: sent.append(1) or "summary")
         monkeypatch.setattr(config, "TELEGRAM_SUMMARY_TIME", "21:00")
         self._patch_now(monkeypatch, _real_dt.datetime(2026, 4, 14, 21, 0))
 
@@ -4327,7 +4375,8 @@ class TestCheckDailySummary:
     def test_invalid_summary_time_is_noop(self, monkeypatch):
         from readsbstats import collector, notifier
         sent = []
-        monkeypatch.setattr(notifier, "send_daily_summary", lambda c: sent.append(1))
+        monkeypatch.setattr(notifier, "build_daily_summary",
+                            lambda c: sent.append(1) or "summary")
         monkeypatch.setattr(config, "TELEGRAM_SUMMARY_TIME", "not:valid:time")
 
         conn = make_db()
@@ -4339,7 +4388,8 @@ class TestCheckDailySummary:
     def test_empty_summary_time_disables(self, monkeypatch):
         from readsbstats import collector, notifier
         sent = []
-        monkeypatch.setattr(notifier, "send_daily_summary", lambda c: sent.append(1))
+        monkeypatch.setattr(notifier, "build_daily_summary",
+                            lambda c: sent.append(1) or "summary")
         monkeypatch.setattr(config, "TELEGRAM_SUMMARY_TIME", "")
         self._patch_now(monkeypatch, _real_dt.datetime(2026, 4, 14, 21, 0))
 
@@ -4352,7 +4402,8 @@ class TestCheckDailySummary:
     def test_off_summary_time_disables(self, monkeypatch):
         from readsbstats import collector, notifier
         sent = []
-        monkeypatch.setattr(notifier, "send_daily_summary", lambda c: sent.append(1))
+        monkeypatch.setattr(notifier, "build_daily_summary",
+                            lambda c: sent.append(1) or "summary")
         monkeypatch.setattr(config, "TELEGRAM_SUMMARY_TIME", "off")
         self._patch_now(monkeypatch, _real_dt.datetime(2026, 4, 14, 21, 0))
 
@@ -4368,7 +4419,8 @@ class TestCheckDailySummary:
         import logging
         from readsbstats import collector, notifier
         sent = []
-        monkeypatch.setattr(notifier, "send_daily_summary", lambda c: sent.append(1))
+        monkeypatch.setattr(notifier, "build_daily_summary",
+                            lambda c: sent.append(1) or "summary")
         monkeypatch.setattr(config, "TELEGRAM_SUMMARY_TIME", "ab:cd")
         self._patch_now(monkeypatch, _real_dt.datetime(2026, 4, 14, 21, 0))
 
@@ -4390,7 +4442,8 @@ class TestCheckDailySummary:
         last-summary date is recorded."""
         from readsbstats import collector, notifier
         sent = []
-        monkeypatch.setattr(notifier, "send_daily_summary", lambda c: sent.append(1))
+        monkeypatch.setattr(notifier, "build_daily_summary",
+                            lambda c: sent.append(1) or "summary")
         monkeypatch.setattr(config, "TELEGRAM_TOKEN", "")
         monkeypatch.setattr(config, "TELEGRAM_CHAT_ID", "")
         monkeypatch.setattr(config, "TELEGRAM_SUMMARY_TIME", "21:00")
@@ -4418,7 +4471,7 @@ class TestCheckDailySummary:
         finally:
             conn.close()
 
-    def test_save_last_summary_date_logs_sqlite_error(self, caplog):
+    def test_save_summary_date_logs_sqlite_error(self, caplog):
         """Persistence failure is logged with a traceback and swallowed (the
         summary itself must still go out)."""
         import logging
@@ -4426,7 +4479,7 @@ class TestCheckDailySummary:
         conn = sqlite3.connect(":memory:")   # no meta table -> OperationalError
         try:
             with caplog.at_level(logging.ERROR, logger="collector"):
-                collector._save_last_summary_date(conn, _real_dt.date(2026, 4, 14))
+                collector._save_summary_date(conn, "last_summary_date", "2026-04-14")
         finally:
             conn.close()
         recs = [r for r in caplog.records
@@ -4436,7 +4489,8 @@ class TestCheckDailySummary:
     def test_summary_still_sent_when_persistence_fails(self, monkeypatch):
         from readsbstats import collector, notifier
         sent = []
-        monkeypatch.setattr(notifier, "send_daily_summary", lambda c: sent.append(1))
+        monkeypatch.setattr(notifier, "build_daily_summary",
+                            lambda c: sent.append(1) or "summary")
         monkeypatch.setattr(config, "TELEGRAM_SUMMARY_TIME", "21:00")
         self._patch_now(monkeypatch, _real_dt.datetime(2026, 4, 14, 21, 0))
         conn = sqlite3.connect(":memory:")   # no meta table
@@ -4452,7 +4506,8 @@ class TestCheckDailySummary:
         import logging
         from readsbstats import collector, notifier
         sent = []
-        monkeypatch.setattr(notifier, "send_daily_summary", lambda c: sent.append(1))
+        monkeypatch.setattr(notifier, "build_daily_summary",
+                            lambda c: sent.append(1) or "summary")
         monkeypatch.setattr(config, "TELEGRAM_SUMMARY_TIME", "25:99")
         self._patch_now(monkeypatch, _real_dt.datetime(2026, 4, 14, 21, 0))
 
@@ -4473,14 +4528,14 @@ class TestCheckDailySummary:
             called.append(c)
             raise RuntimeError("send failed")
 
-        monkeypatch.setattr(notifier, "send_daily_summary", bad_summary)
+        monkeypatch.setattr(notifier, "build_daily_summary", bad_summary)
         monkeypatch.setattr(config, "TELEGRAM_SUMMARY_TIME", "21:00")
         self._patch_now(monkeypatch, _real_dt.datetime(2026, 4, 14, 21, 0))
 
         conn = make_db()
         collector._check_daily_summary(conn)  # must not raise
         conn.close()
-        assert called, "send_daily_summary was never reached - failure path not exercised"
+        assert called, "build_daily_summary was never reached - failure path not exercised"
 
 
 # ---------------------------------------------------------------------------
@@ -4725,6 +4780,51 @@ class TestMain:
         assert any("Collector stopped" in r.getMessage() for r in caplog.records)
         with pytest.raises(sqlite3.ProgrammingError):
             conn.execute("SELECT 1")   # closed before the sentinel step failed
+
+    def test_loop_reports_poll_results_to_the_watches(self, monkeypatch):
+        """Failed poll → failed(), poll that wrote → committed(), poll without
+        a write → neither (it proves nothing about the storage)."""
+        from readsbstats import collector, notifier
+        events = []
+
+        class Recording:
+            def failed(self, exc):
+                events.append(f"failed: {exc}")
+
+            def committed(self):
+                events.append("committed")
+
+        class Disk:
+            def check(self):
+                events.append("disk")
+
+        def poll(conn, script=iter([OSError("full"), False, True])):
+            step = next(script)
+            if isinstance(step, Exception):
+                raise step
+            return step
+
+        conn = make_db()
+        monkeypatch.setattr(database, "init_db", lambda: None)
+        monkeypatch.setattr(database, "connect", lambda p=None: conn)
+        monkeypatch.setattr(notifier, "start_command_listener", lambda p: None)
+        monkeypatch.setattr(collector, "_RecordingWatch", Recording)
+        monkeypatch.setattr(collector, "_DiskWatch", Disk)
+        monkeypatch.setattr(collector, "_poll", poll)
+        monkeypatch.setattr(collector, "_check_daily_summary", lambda c: None)
+        naps = []
+
+        def sleep(sec):
+            if threading.current_thread() is not threading.main_thread():
+                return
+            naps.append(sec)
+            if len(naps) == 3:
+                collector._running = False
+        monkeypatch.setattr(collector, "_watchdog_loop", lambda: None)
+        monkeypatch.setattr(database, "run_background_migrations", lambda: None)
+        monkeypatch.setattr(time, "sleep", sleep)
+        collector.main()
+        assert events == ["failed: full", "disk", "disk", "committed", "disk"]
 
     def test_purge_triggered(self, monkeypatch):
         from readsbstats import collector, notifier

@@ -393,12 +393,46 @@ class TestSend:
         assert body["chat_id"] == "123"
         assert calls[0]["extra_headers"]["Content-Type"] == "application/json"
 
-    def test_network_exception_returns_false(self, monkeypatch):
+    @staticmethod
+    def _http_error(code, body=b""):
+        import io
+        import urllib.error as _ue
+        return _ue.HTTPError("https://x", code, "msg", {}, io.BytesIO(body))
+
+    def _send_failing_with(self, monkeypatch, exc):
         monkeypatch.setattr(config, "TELEGRAM_TOKEN", "tok")
         monkeypatch.setattr(config, "TELEGRAM_CHAT_ID", "123")
-        def _raise(*a, **kw): raise OSError("timeout")
+        def _raise(*a, **kw): raise exc
         monkeypatch.setattr(notifier.http_safe, "safe_urlopen", _raise)
-        assert notifier._send("hello") is False
+        result = notifier._send("hello")
+        assert not result
+        return result
+
+    def test_passing_failures_ask_for_a_retry(self, monkeypatch):
+        """No network, a DNS failure (plain ValueError from http_safe) and
+        HTTP 5xx: the same message may go through later."""
+        for exc in (OSError("timeout"), ValueError("DNS resolution failed"),
+                    self._http_error(500), self._http_error(502)):
+            result = self._send_failing_with(monkeypatch, exc)
+            assert isinstance(result, notifier.RetryLater), exc
+            assert result.after == 0
+
+    @pytest.mark.parametrize("code", [400, 401, 403, 404])
+    def test_refused_message_is_final(self, monkeypatch, code):
+        assert self._send_failing_with(monkeypatch, self._http_error(code)) is False
+
+    @pytest.mark.parametrize("body, after", [
+        (b'{"ok":false,"parameters":{"retry_after":37}}', 37),
+        (b'{"ok":false,"parameters":{"retry_after":999999}}', 6 * 3600),
+        (b'{"ok":false,"parameters":{"retry_after":-5}}', 0),
+        (b'{"ok":false}', 0),
+        (b"<html>", 0),
+        (b"", 0),
+    ])
+    def test_rate_limit_carries_the_requested_wait(self, monkeypatch, body, after):
+        result = self._send_failing_with(monkeypatch, self._http_error(429, body))
+        assert isinstance(result, notifier.RetryLater)
+        assert result.after == after
 
     def test_token_not_logged_on_http_error(self, monkeypatch, caplog):
         """A 401 from Telegram must not echo the bot token into the log.
