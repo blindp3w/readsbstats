@@ -5,6 +5,20 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 2.35.31 — 2026-12-25
+
+README corrections. No code changes, so there is nothing to deploy.
+
+### Changed
+
+- **Requirements:** any 64-bit Linux with systemd should do, not only Ubuntu 22.04
+  and 24.04. 32-bit systems do not work, because one of the Python packages has no
+  ready-made 32-bit ARM build.
+- **MCP server:** the documentation now says that it needs systemd 250 or newer.
+  Ubuntu 22.04 has 249.
+- **About this project:** almost all of the code was written by Claude Code, not
+  every line.
+
 ## 2.35.30 — 2026-12-25
 
 All documentation was checked against the code and corrected. No change to how
