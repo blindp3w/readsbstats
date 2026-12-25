@@ -70,3 +70,8 @@ ATN CM logon, Air France label 26, KLM label-20 `RST`), further precise-position
 formats, and local client-side decoders (`frontend/src/lib/acarsLocal.ts`) that
 run after `@airframes/acars-decoder` for labels it does not cover. The
 `#CFBMM`/`#CFBFDE` maintenance faults still have no parser.
+
+**Revision (2026-12-25):** ADR-0023 (2.33.0) added a server-side parser for the
+positions in `#CFBFDE`/`#CFBMM` bodies; the fault text itself is still shown raw. It also
+ended the automatic growth of label coverage: Dependabot now proposes only patch releases
+of `@airframes/acars-decoder`.

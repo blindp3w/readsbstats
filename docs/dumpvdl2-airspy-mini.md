@@ -69,7 +69,7 @@ or `--output decoded:text:file:path=-` — and `--station-id <name>` to tag fram
 ## Performance (Raspberry Pi 4)
 
 iq_tool ≈ 0.64 of one core, dumpvdl2 ≈ 0.22 → **≈ 0.86 of one core combined**, leaving
-~2.8 of the Pi 4's cores idle, with no sample drops at 1.05 Msps. (For contrast,
+about 3 of the Pi 4's 4 cores for everything else, with no sample drops at 1.05 Msps. (For contrast,
 soapy2tcp is documented to peg all four cores.)
 
 ## Gotchas

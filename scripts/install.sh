@@ -114,7 +114,7 @@ elif command -v setfacl &>/dev/null && [[ -e "$AIRCRAFT_JSON" ]]; then
   echo "Set ACL read permission on $AIRCRAFT_JSON"
 else
   echo "WARNING: could not grant read access to $AIRCRAFT_JSON"
-  echo "         Fix manually after install — see README"
+  echo "         Fix manually after install — see docs/troubleshooting.md"
 fi
 
 # ---- Systemd services --------------------------------------------------------

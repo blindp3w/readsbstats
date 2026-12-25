@@ -1,8 +1,9 @@
 # shellcheck shell=bash
 # Shared helpers for install.sh and update.sh (sourced, never executed).
 #
-# Resolves the data directory (RSBS_DATA_DIR) and renders the systemd units
-# from systemd/*.service|*.timer, substituting the @DATA_DIR@ placeholder.
+# Covers the data directory (RSBS_DATA_DIR), rendering the systemd units (the
+# @DATA_DIR@ placeholder), the database backup and its pruning, the Python
+# packages, the frontend build check, the health wait and the data update.
 # Written for bash 3.2+ and safe under `set -euo pipefail`. Paths are
 # overridable through the environment so tests can run it unprivileged.
 

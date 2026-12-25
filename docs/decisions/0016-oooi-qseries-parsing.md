@@ -42,6 +42,9 @@ the ground-side rendering. What the feed actually carries:
 
 ## Consequences
 
+Note (2026-12-25): label 49 is no longer the only route source. ADR-0020 and ADR-0023
+list the current sources and their order.
+
 - The flight-page OOOI card actually lights up on Q-series carriers; the API
   contract (`Vdl2OooiSummary`) is unchanged.
 - Misinterpretation risk of the QQ echo on unseen carriers is bounded: the value

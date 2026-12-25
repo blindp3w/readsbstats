@@ -28,7 +28,9 @@ rsync pi@your-pi:/dev/shm/history.db ./db/
 ssh pi@your-pi 'rm /dev/shm/history.db'
 # 3. Verify.
 sqlite3 db/history.db "PRAGMA integrity_check"
-bash scripts/dev.sh
+# 4. Build the frontend and start the web server.
+( cd frontend && npm ci && npm run build )
+bash scripts/dev.sh   # http://127.0.0.1:8080/stats/
 ```
 
 The database file is owned by `readsbstats` but world-readable, so your SSH user
@@ -51,7 +53,7 @@ npm test      # Vitest unit tests
 .venv/bin/pytest
 ```
 
-All tests use in-memory SQLite — no Pi or external services needed.
+The tests use in-memory or temporary SQLite databases. No Pi or external service is needed.
 
 For coverage:
 

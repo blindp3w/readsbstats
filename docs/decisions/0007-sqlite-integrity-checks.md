@@ -1,6 +1,6 @@
 # SQLite crash-safety hardening: synchronous=FULL + integrity checks
 
-- Status: ACCEPTED (decision 1, `synchronous = FULL`, superseded 2026-06-11 — default is `NORMAL` again; decisions 2–3 stand)
+- Status: ACCEPTED (decision 1, `synchronous = FULL`, superseded 2026-06-11 — default is `NORMAL` again; decisions 2–3 stand, amended v2.32.0 and v2.35.29)
 - Date: 2026-05-19 (revised 2026-06-11: `synchronous = FULL` superseded by DB performance overhaul Phase 1)
 
 ## Context
@@ -65,7 +65,8 @@ pass, 1 on corruption, 2 on open/query error.
 
 ## Consequences
 
-- One extra fsync per write commit. Throughput impact negligible on a 5-second
+- One extra fsync per write commit (since the 2026-06-11 revision only with
+  `RSBS_DB_SYNCHRONOUS=FULL`). Throughput impact negligible on a 5-second
   poll cadence; measurably worse on a USB HDD only if the disk respects fsync,
   which is the whole point.
 - Dirty-shutdown sentinel costs zero on normal restarts. On an unclean restart
@@ -74,10 +75,13 @@ pass, 1 on corruption, 2 on open/query error.
 - Periodic checks scale with DB size. At current growth, quick_check stays
   under 1 min for ~5 GB; integrity_check stays under 5 min for ~5 GB. Beyond
   that, switch the monthly check to `quick_check` only or sample-based.
+  (Note 2026-12-25: the times here and in the bullet above were too low. On a cold USB
+  HDD, `quick_check` of a 1.8 GB database took over 3 minutes, see the v2.32.0 amendment.
+  The weekly check may now run for 30 minutes and the monthly one for 60.)
 - Known limitation: if SQLite cannot open the DB at all (rare, header damaged),
-  `database.init_db()` raises before the integrity check helper can run.
-  Systemd retries, eventually OnFailure fires the Telegram alert — generic
-  "service failed" rather than "DB corruption detected". Acceptable.
+  `database.connect()` raises before the integrity check can run. The service exits
+  with 1, so systemd retries it up to the start limit, and the Telegram alert is the
+  generic "service failed" rather than "DB corruption detected". Acceptable.
 
 ## Amendment (v2.32.0)
 
@@ -109,8 +113,9 @@ limit (5 starts in 120 s) was meant to end that, but on a large database one
 check takes minutes, so the limit was never reached: the full read of a
 possibly dying disk and the alert repeated until someone stopped the unit.
 
-- Both units have `RestartPreventExitStatus=2`, and the VDL2 ingest now exits
-  with 2 for a failed check, like the collector (before: 1, its code for a UDP
+- Both units have `RestartPreventExitStatus=2`. The VDL2 ingest has the same startup
+  check for `vdl2.db` (its marker is `.vdl2_dirty_shutdown`) and now exits with 2 when
+  it fails, like the collector (before: 1, its code for a UDP
   port that cannot be bound, which is worth another try).
 - The unit now fails once, so there is one chance to say so. The failure alert
   (`scripts/notify-telegram-failure.sh`) is therefore sent again for about

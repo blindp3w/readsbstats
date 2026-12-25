@@ -24,7 +24,8 @@ RSBS_LON in the environment. A hand run does not load
 example location) would corrupt max_distance_nm for every purged flight.
 
 Usage:
-    python purge_ghosts.py --lat LAT --lon LON [--db PATH] [--max-speed N] [--apply]
+    python purge_ghosts.py --lat LAT --lon LON [--db PATH] [--max-speed N]
+                           [--apply [--i-have-a-backup]]
 
 Dry-run (default) — prints a report without touching the DB.
 Pass --apply to commit the changes.

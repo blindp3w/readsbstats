@@ -2,22 +2,25 @@
 
 ## Updating code
 
-After syncing new source files to the Pi (for example to `/tmp/readsbstats`, as in [Development](development.md#build-and-deploy-to-the-pi)), run the synced copy as root. `update.sh` deploys the source tree it sits in, so running `/opt/readsbstats/scripts/update.sh` re-deploys the installed code; that is only useful for `--db-only`.
+After syncing new source files to the Pi (for example to `/tmp/readsbstats`, as in [Development](development.md#build-and-deploy-to-the-pi)), run the synced copy as root. `update.sh` deploys the source tree it sits in, so running `/opt/readsbstats/scripts/update.sh` re-deploys the installed code. That is useful only to apply a new [data directory](#data-directory).
 
 ```bash
-# Sync code and restart services (most common)
-bash /tmp/readsbstats/scripts/update.sh
-
-# Sync code only, also re-download aircraft/airline database (no service restart)
-bash /tmp/readsbstats/scripts/update.sh --db-only
-
-# Sync code, restart services, and re-download database
-bash /tmp/readsbstats/scripts/update.sh --full
+sudo bash /tmp/readsbstats/scripts/update.sh             # the usual update
+sudo bash /tmp/readsbstats/scripts/update.sh --full      # the same, plus new aircraft and airline data
+sudo bash /tmp/readsbstats/scripts/update.sh --db-only   # new code and data, web server not restarted
 ```
 
-Any other argument is refused with a usage message (exit 2). All three modes sync code first. Only `--db-only` and `--full` trigger a database download (~30 seconds, ~10 MB), which runs through `readsbstats-updater.service`, the same unit the weekly timer uses: it stops the collector for the download, to avoid SQLite write conflicts, and starts it again even when the update fails. `update.sh` prints the updater's log, starts the collector, and exits non-zero if the update failed or was skipped (the unit skips its run while the collector is still starting). If the weekly update happens to be running, `update.sh` waits for that run and reports its result. The unit's `TimeoutStartSec=900` bounds the step.
+| | default | `--full` | `--db-only` |
+|---|---|---|---|
+| Copies the code, updates the Python packages, backs up `history.db` | yes | yes | yes |
+| Restarts collector and web server, and VDL2 ingest and the MCP server if they are running | yes | yes | only the collector |
+| Downloads aircraft and airline data (~10 MB) | no | yes | yes |
 
-The restart modes (default and `--full`) restart `readsbstats-collector` and `readsbstats-web`, plus `readsbstats-vdl2` and `readsbstats-mcp` only if they are active. `update.sh` refuses to run when `frontend/dist/` is missing or older than its build inputs (see [Development](development.md#build-and-deploy-to-the-pi)).
+Any other argument is refused with a usage message (exit 2). After `--db-only` the web server runs the old code until its next restart. To refresh only the data, start the updater instead, see [Aircraft & airline database](#aircraft--airline-database).
+
+The data download runs through `readsbstats-updater.service`, the unit that the weekly timer uses. It stops the collector meanwhile, to avoid write conflicts in SQLite, and starts it again even when the update fails. `update.sh` prints its log and exits non-zero if the update failed or was skipped (the unit skips its run while the collector is still starting). If the weekly update is already running, `update.sh` waits for it and reports its result.
+
+`update.sh` refuses to run when `frontend/dist/` is missing or older than its build inputs (see [Development](development.md#build-and-deploy-to-the-pi)).
 
 Before it changes anything, `update.sh` downloads the Python packages of the new version and checks them against the hashes in `requirements.lock` and `requirements-build.lock`. Without network, or with a wrong hash, it stops there and the old version keeps running. The packages are then installed offline.
 
@@ -37,10 +40,10 @@ Check the [changelog](../CHANGELOG.md) of the versions in between for database c
 
 ### After a restart
 
-After a restart the web server's cache prewarmer rebuilds the map caches, so the
-first heatmap/coverage request can take a while to render — that is not an error.
+After a restart the web server rebuilds its caches in the background, so the first
+statistics, heatmap or coverage request can take a while. That is not an error.
 
-Open flights continue across a restart. On a clean stop (deploy, `update.sh`, the weekly updater, reboot) the collector leaves in-view flights in `active_flights`, and the next start continues each one under the same flight id instead of splitting it in two. Watchlist and emergency-squawk alerts are not sent again for a continued flight; a watchlist entry that only matches later, for example because the callsign arrives after the restart, still alerts. A flight whose aircraft was last seen more than `RSBS_FLIGHT_GAP` (default 1800 s) before the restart is closed by the first poll after the start, as after a crash. The deploy that upgrades to v2.35.0 still splits flights once, because the older version closes them on shutdown. Rationale: [ADR-0024](decisions/0024-open-flights-survive-restart.md).
+Open flights continue across a restart. On a clean stop (deploy, `update.sh`, the weekly updater, reboot) the collector leaves in-view flights in `active_flights`, and the next start continues each one under the same flight id instead of splitting it in two. Watchlist and emergency-squawk alerts are not sent again for a continued flight; a watchlist entry that only matches later, for example because the callsign arrives after the restart, still alerts. A flight whose aircraft was last seen more than `RSBS_FLIGHT_GAP` (default 1800 s) before the restart is closed by the first poll after the start, as after a crash. Rationale: [ADR-0024](decisions/0024-open-flights-survive-restart.md).
 
 ## Service alerts
 
@@ -54,7 +57,12 @@ With Telegram configured, the collector also reports on itself:
 
 The generic failure message from systemd (`OnFailure=notify-telegram@…`) is sent again for about 20 minutes if Telegram cannot be reached, for example while the router is still starting after a power cut.
 
-A message from the collector that Telegram does not accept because of a network failure, a rate limit or a server error is sent again for about 4 hours, with growing waits. A late aircraft alert starts with the time it was due. The retries are kept in memory: restarting the collector during an outage loses them, except for the daily summary, which goes out after a restart on the same day.
+If a message does not get through because of a network failure, a rate limit or a server error, this happens:
+
+- **Aircraft alerts, the daily summary, the low-disk warning and the ✅ message** are sent again for about 4 hours, with growing waits. A late aircraft alert starts with the time it was due. The retries are kept in memory, so restarting the collector loses them, except for the daily summary, which goes out after a restart on the same day.
+- **"Not recording"** is tried again every 10 minutes while the failure lasts.
+- **"Collector halted"** is sent once. The generic failure message covers it.
+- **Replies to bot commands** are not sent again.
 
 If readsb stops or `aircraft.json` freezes, the journal says so once, then every 10 minutes, and again when it is over. Open flights still end after `RSBS_FLIGHT_GAP`.
 
@@ -64,7 +72,7 @@ If readsb stops or `aircraft.json` freezes, the journal says so once, then every
 
 `RSBS_DATA_DIR` is a deploy-time setting. Put it in `/etc/readsbstats/readsbstats.env`; it is not shown in `/api/settings`. Allowed characters are `A-Z a-z 0-9 . _ - /`, the path must be absolute, and `..` is refused.
 
-The units in `systemd/` contain a `@DATA_DIR@` placeholder. `scripts/install.sh` and `scripts/update.sh` render it into `/etc/systemd/system/` (shared helper `scripts/_deploy_lib.sh`), filling in the sandbox `ReadWritePaths=`, `Environment=RSBS_DATA_DIR=`, and `RequiresMountsFor=`. Copying a unit by hand with `cp` no longer works, because the placeholder is left unrendered.
+The units in `systemd/` contain a `@DATA_DIR@` placeholder. `scripts/install.sh` and `scripts/update.sh` render it into `/etc/systemd/system/` (shared helper `scripts/_deploy_lib.sh`), filling in the sandbox `ReadWritePaths=`, `Environment=RSBS_DATA_DIR=`, and `RequiresMountsFor=`. Do not copy a unit by hand with `cp`: the placeholder would stay in it.
 
 The data directory is resolved in this order:
 
@@ -87,9 +95,10 @@ sudo mv /var/lib/readsbstats/history.db* /var/lib/readsbstats/vdl2.db* \
 sudo chown -R readsbstats:readsbstats /srv/readsbstats
 echo 'RSBS_DATA_DIR=/srv/readsbstats' | sudo tee -a /etc/readsbstats/readsbstats.env
 sudo bash /opt/readsbstats/scripts/update.sh
+sudo systemctl start readsbstats-vdl2   # only if you use VDL2
 ```
 
-`update.sh` re-renders the units for the new path and restarts the services. The MCP unit gets `InaccessiblePaths=-` on the same directory, so it cannot read the data either way.
+`update.sh` renders the units for the new path and restarts the collector and the web server. It does not start VDL2 ingest, because it leaves a stopped service stopped. The MCP unit gets `InaccessiblePaths=-` on the same directory, so it cannot read the data either way.
 
 **One-shot scripts** run by hand do not get the units' environment. Pass the setting on the command line, or give an explicit `--db` (`scripts/migrate_v6.py` takes the database path as a positional argument instead):
 
@@ -105,8 +114,8 @@ The `readsbstats-dbcheck`, `readsbstats-dbcheck-full` and `readsbstats-updater` 
 Registration, aircraft type, and airline name data is updated weekly by a systemd timer:
 
 ```bash
-# Manual update (or: systemctl start readsbstats-updater.service)
-bash /opt/readsbstats/scripts/update.sh --db-only
+# Update now (stops the collector for a few minutes)
+sudo systemctl start readsbstats-updater.service
 
 # Check timer status
 systemctl status readsbstats-updater.timer
@@ -134,16 +143,16 @@ journalctl -u readsbstats-collector -f
 journalctl -u readsbstats-web -f
 
 # Restart after config change
-systemctl restart readsbstats-collector readsbstats-web
+sudo systemctl restart readsbstats-collector readsbstats-web
 
 # Stop and disable everything
-systemctl disable --now readsbstats-collector readsbstats-web \
+sudo systemctl disable --now readsbstats-collector readsbstats-web \
   readsbstats-updater.timer readsbstats-dbcheck.timer readsbstats-dbcheck-full.timer
-systemctl disable --now readsbstats-vdl2   # opt-in; skip if never enabled (decoder pipeline: see "Turning VDL2 off")
-systemctl disable --now readsbstats-mcp    # opt-in MCP server; skip if never enabled (see docs/mcp.md)
+sudo systemctl disable --now readsbstats-vdl2   # opt-in; skip if never enabled (decoder pipeline: see "Turning VDL2 off")
+sudo systemctl disable --now readsbstats-mcp    # opt-in MCP server; skip if never enabled (see docs/mcp.md)
 ```
 
-Settings live in `/etc/readsbstats/readsbstats.env`, read by `readsbstats-collector`, `readsbstats-web`, `readsbstats-updater`, `readsbstats-dbcheck`, `readsbstats-dbcheck-full` and `notify-telegram@` — edit it, then restart the services (see [Configuration](configuration.md)).
+Settings live in `/etc/readsbstats/readsbstats.env`. Edit it, then restart the services (see [Configuration](configuration.md)).
 
 ## RRD history import
 
@@ -158,7 +167,7 @@ sudo -u readsbstats env RSBS_DATA_DIR=/var/lib/readsbstats \
 
 `--rrd-dir` is the extracted graphs1090 directory containing the `.rrd` files; `--dry-run` shows what would be imported without writing.
 
-Maps 20 RRD files to 21 receiver metric columns. Uses `INSERT OR IGNORE` to preserve finer-grained data across multiple resolution tiers.
+The script reads 20 RRD files into 21 of the metric columns, finest resolution first. Rows that already exist are not changed.
 
 ## Receiver metrics
 
@@ -180,26 +189,26 @@ decoder; readsbstats runs only the UDP ingest listener and the web tab.
 
 **Turning it on** — one flag, one enable:
 
-1. Set `RSBS_VDL2_ENABLED=true` in `/etc/readsbstats/vdl2.env` (the single shared
-   file, read by both `readsbstats-web` and `readsbstats-vdl2`). `install.sh`
-   seeds it from the example with the flag `false`.
-2. `systemctl enable --now readsbstats-vdl2.service` — start the listener.
+1. Set `RSBS_VDL2_ENABLED=true` in `/etc/readsbstats/vdl2.env`, which both
+   `readsbstats-web` and `readsbstats-vdl2` read. `install.sh` creates it with the
+   flag set to `false`; an install that is older than VDL2 does not have the file yet.
+2. Restart the web server and start the listener.
 
 ```bash
+[ -f /etc/readsbstats/vdl2.env ] || sudo cp /opt/readsbstats/systemd/readsbstats-vdl2.env.example /etc/readsbstats/vdl2.env
 sudo sed -i 's/RSBS_VDL2_ENABLED=false/RSBS_VDL2_ENABLED=true/' /etc/readsbstats/vdl2.env
 sudo systemctl restart readsbstats-web          # web picks up the shared flag
 sudo systemctl enable --now readsbstats-vdl2    # start the ingest listener
 ```
 
-The web surfaces gate on **runtime availability** (`/api/health` → `vdl2.available`),
-so the Messages tab / History "Has ACARS" filter appear only once `vdl2.db` is
-actually reachable — a missing/corrupt DB shows an explicit "unavailable" state
-and `/api/vdl2/*` return `503`, never a broken page or a silent no-op.
+The Messages tab and the "Has ACARS" filter in History appear once `vdl2.db` can be
+read (`/api/health` → `vdl2.available`). With a missing or damaged database the page
+says "unavailable" and `/api/vdl2/*` returns `503`.
 
 **Integrity:** the ingest service writes a `.vdl2_dirty_shutdown` sentinel next to
 `vdl2.db` and clears it on a clean stop; if it's present at startup (unclean
-shutdown) it runs `PRAGMA quick_check` before writing and refuses to write on
-failure. Retention prune runs in batches so the first big cleanup can't starve
+shutdown) it runs `PRAGMA quick_check` before writing. If that fails, the service
+stops and stays stopped, see [Recovering `vdl2.db`](#recovering-vdl2db). Retention prune runs in batches so the first big cleanup can't starve
 inserts. Watch ingest health via the periodic summary line:
 `journalctl -u readsbstats-vdl2 | grep 'vdl2 ingest:'`.
 
@@ -241,20 +250,14 @@ vdlm2dec -g 14 -j 127.0.0.1:5556 136.725 136.775 136.875 136.975
 > output — flags have drifted across versions. Only one process may hold the
 > Airspy at a time (no SpyServer/SDR++ against the same device concurrently).
 
-**One-time backfill after upgrading to 2.26.0, 2.27.0 and 2.28.0 (dumpvdl2 feeds).** Rows ingested
-before 2.26.0 are missing the H1 `sublabel`/`mfi` and the XID position and
-destination, because the old normalizer dropped them. Rows ingested before
-2.27.0 also have ATN Context-Management logons stored without content (`CM`
-label, body and `dsta` missing). New rows are fixed automatically. To fill older
-rows, run the backfill once after each update. It only fills NULL columns from
-the stored `raw` JSON, and it can run while `readsbstats-vdl2` is live (no
-service stop needed). A second run updates nothing. Upgrading to 2.27.0 on a
-database already backfilled for 2.26.0 only touches the CM rows. Upgrading to
-2.28.0 adds the `more` flag and a pass that hides earlier blocks of multi-block
-ACARS messages (`superseded`). The same command runs both, and it is safe to
-re-run. Until the backfill has run, older duplicate blocks stay visible in the
-feed. Expect a few minutes on a Raspberry Pi 4 for a 90-day database, because the
-2.28.0 pass reads every ACARS row once:
+#### One-time backfill
+
+Needed once if you upgrade from a version before 2.28.0 and use dumpvdl2. Older rows
+lack fields that newer versions store:
+
+- before 2.26.0: the H1 `sublabel`/`mfi`, and position and destination of XID frames
+- before 2.27.0: the content of ATN logons (`CM` rows)
+- before 2.28.0: the marks that hide repeated blocks of multi-block messages
 
 ```bash
 sudo -u readsbstats /opt/readsbstats/venv/bin/python \
@@ -264,14 +267,14 @@ sudo -u readsbstats /opt/readsbstats/venv/bin/python \
 # add --chunk N to change the rows per transaction (default 2000)
 ```
 
-`--dry-run` skips the supersede pass (it depends on `more` being filled first)
-and reports `"superseded": null`.
+Pass `--db`: a script run by hand does not read the settings files. The script fills
+only empty columns from the stored `raw` JSON, may run while `readsbstats-vdl2` is
+active, and changes nothing on a second run. Expect a few minutes on a Raspberry Pi 4
+for a 90-day database. `--dry-run` cannot count the repeated blocks and reports
+`"superseded": null`.
 
-Skipping it is mostly harmless: unfilled rows simply age out with retention, but
-until then duplicate multi-block messages from before 2.28.0 keep showing in the
-feed. The
-`--db` flag is required under `sudo`, because `/etc/readsbstats/vdl2.env` is not
-loaded in that context.
+If you skip it, the old rows disappear with retention. Until then, repeated blocks stay
+visible in the feed.
 
 **Retention.** The ingest service prunes messages older than
 `RSBS_VDL2_RETENTION_DAYS` (default 90) once at startup and then every
@@ -347,9 +350,16 @@ The plot auto-scales ring spacing to your actual max detection range. To adjust 
 | `10` | 36 | Default |
 | `15` | 24 | Sparse data or uneven coverage |
 
+Change it in your source tree and deploy. An edit in `/opt/readsbstats` is overwritten by the next deploy.
+
 ## Database backups
 
-All purge scripts auto-snapshot to `<db>.backup-<ts>.db` before mutating. Skip with `--i-have-a-backup`.
+There are two kinds of backup, both full copies next to the database:
+
+- `history.db.backup.<YYYYMMDD_HHMMSS>`: made by every `update.sh` run, which keeps the newest `RSBS_KEEP_BACKUPS` (default 3).
+- `history.db.backup-<ts>.db`: made by the purge scripts before they change anything (`--i-have-a-backup` skips it) and by the command below. **Nothing deletes these**, and nothing checks the free space first. Remove old ones yourself.
+
+`vdl2.db` is not backed up. All copies are on the same disk as the database, so copy one to another machine from time to time.
 
 ```bash
 # Manual snapshot
@@ -363,51 +373,32 @@ print(database.snapshot_db(config.DB_PATH))
 
 ## Storage and retention
 
-The `positions` table is the dominant on-disk consumer — every five-second
-poll appends one row per visible aircraft. Measured on a production Pi 4
-(2026-10-24, schema v6, a busy Warsaw-area receiver): **≈ 89 bytes per
-`positions` row** including indexes, and growth of **≈ 300 MB/month** before
-retention kicks in (about 3.4 M rows/month). With
-`RSBS_RETENTION_DAYS=180`, `history.db` reached a plateau of 1.82 GB
-(20.5 M position rows, 228 k flights). Both figures are traffic-dependent, so
-scale them to your receiver.
+Almost all of `history.db` is the `positions` table: every poll adds one row per
+visible aircraft. Measured on a busy receiver near Warsaw (Raspberry Pi 4,
+October 2026):
 
-`RSBS_RETENTION_DAYS=0` (keep forever) is the default. For most home
-installations on a 32 GB or larger SSD this is fine, and full history is
-the feature most users want. Operators who run on smaller storage, or who
-want to bound growth, set a non-zero value:
+| | |
+|---|---|
+| Size per position, with indexes | about 89 bytes |
+| Growth without retention | about 300 MB a month (3.4 million rows) |
+| Size with `RSBS_RETENTION_DAYS=180` | stays at about 1.8 GB (20.5 million rows, 228 000 flights) |
+
+A quieter receiver needs less. By default (`RSBS_RETENTION_DAYS=0`) everything is kept,
+which is fine on a disk with enough space. To limit the size:
 
 ```ini
 # /etc/readsbstats/readsbstats.env
-RSBS_RETENTION_DAYS=365
+RSBS_RETENTION_DAYS=180
 ```
 
-After restarting `readsbstats-collector`, the next purge cycle drops
-`positions` rows older than the cutoff. The purge deletes in batches of
-50 000 rows, each its own transaction with a 200 ms pause between batches, so
-polling and web readers keep working. **The first purge after enabling
-retention on a long-running database can still take several minutes** —
-verify with `journalctl -u readsbstats-collector -f` that it completes
-(`Purge: deleted N expired positions`). It waits until the one-time rollup
-backfill has finished. Subsequent purges are incremental and quick.
+Then restart `readsbstats-collector`. The first purge runs one `RSBS_PURGE_INTERVAL`
+(default 1 hour) after the restart and can take several minutes on a large database;
+recording goes on meanwhile. Look for `Purge: deleted N expired positions` in
+`journalctl -u readsbstats-collector`. Later purges are quick.
 
-Retention is not limited to raw fixes: once a flight's positions have all aged
-out, the flight row itself is deleted (`RSBS_MIN_POSITIONS`, `last_seen`
-before the cutoff, no active session). The History, Statistics and Aircraft
-pages and the leaderboards therefore cover only the retention window. Only
-the coarse (0.1°) heatmap rollup and the coverage rollup are permanent, so
-the all-time heatmap and coverage overlays keep their full history. The rollups count only flights that are kept, so stub flights never reach them.
-Flights that span the cutoff keep their surviving positions and have their
-aggregates recomputed. See [Configuration](configuration.md#retention--what-survives-the-horizon).
-
-The retention tunables are `RSBS_RETENTION_DAYS`, `RSBS_PURGE_INTERVAL` and
-`RSBS_GRID_FINE_RETENTION_DAYS`; the purge batch size is fixed at 50 000 rows.
-Flights with too few positions are governed by `RSBS_MIN_POSITIONS`. See
-[Configuration](configuration.md) for details.
-
-Two-tier rollup (keep raw N days, LTTB-downsample older flights to a
-few hundred points each) is on the roadmap but not yet implemented — the
-current retention strategy is hard-cutoff only.
+Retention deletes old flights too, not only their positions. What is kept forever and
+what is not is described in
+[Configuration](configuration.md#retention--what-survives-the-horizon).
 
 ## Deployment security
 
@@ -430,11 +421,9 @@ trust model is "bind to loopback, sit behind nginx on a trusted LAN."
   endpoints were never gated. If the variable is still set, the web server logs
   a startup warning and ignores it. Use an authenticating reverse proxy for
   access control.
-- **`flight_id` path params are integer-typed; `{icao_hex}` path params are
-  validated** against `^~?[0-9a-fA-F]{6}$` before any DB or outbound work, and
-  feeder `status_path` values are `realpath`-checked under `RSBS_FEEDER_STATUS_ROOT`.
-  These are defence-in-depth (bounding side effects), **not** a substitute for
-  network-level access control.
+- **Input is validated** (flight ids, ICAO addresses, feeder status paths) before
+  any database or network work. That limits damage, but it does **not** replace
+  access control in the network.
 - **Host names are not checked by default.** With DNS rebinding, a web page on
   a domain that an attacker controls can point that domain at your Pi, and a
   browser on your LAN then lets the page read the API. To stop this, list the
@@ -450,11 +439,10 @@ or a VPN / Tailscale tailnet. Do not publish `127.0.0.1:8080` or the nginx
 `/stats/` location to the public internet without one.
 
 **Outbound HTTP** (photo + route enrichment) is centralised in `http_safe.py`
-with an SSRF guard (HTTPS-only, globally-reachable-IP-only, multicast-blocked,
-redirect-blocked). Provider photo URLs are additionally checked against
-per-source CDN host allowlists before they are cached, and at the API response
-boundary on every photo emission, so cached
-off-allowlist URLs never reach the SPA regardless of `RSBS_PHOTO_HOST_ENFORCE`.
+which allows only HTTPS, only public addresses and no redirects. Photo URLs are
+checked against a list of known hosts before they are cached
+(`RSBS_PHOTO_HOST_ENFORCE` decides whether others are dropped or only logged) and
+again in every API response, so a URL from another host never reaches the browser.
 The image-host and link-host allowlists are separate (HTTPS only; a host
 matches itself and its subdomains, `src/readsbstats/photo_sources.py`).
 Image URLs (`thumbnail_url`, `large_url`) must be on `plnspttrs.net`,
@@ -470,20 +458,23 @@ The check runs in a worker thread while systemd waits for the service to start. 
 
 **Stopping during the check.** `systemctl stop` interrupts a running check and returns within seconds. The service exits 0, writes nothing and keeps the sentinel, so the next start runs the check again.
 
-**The web UI waits for the check.** `readsbstats-web` is ordered after the collector, so after an unclean boot `/stats/` and `/api/health` come up only once the collector's check has passed (minutes on a large database on a slow disk). That is deliberate: the UI never reads a database that has not been checked.
+**The web UI waits for the check, but not for its result.** `readsbstats-web` starts after the collector, so after an unclean boot `/stats/` and `/api/health` come up only once the collector's check has ended (minutes on a large database on a slow disk). The web server also starts when the check has failed. It then reads the damaged database and may write to it, for example when you edit the watchlist. So stop it too until the database is repaired: `sudo systemctl stop readsbstats-web`.
 
 **Fail-closed behaviour.** If the check finds corruption, or if `quick_check` cannot run at all, the service exits with code `2` without writing, and systemd does not restart it (`RestartPreventExitStatus=2`, since v2.35.29): a new check would give the same answer. The collector sends a Telegram alert, and `OnFailure=` sends the generic one for either service. The sentinel is left in place, so the next start, by hand or at boot, repeats the check until the database is recovered.
 
-**Start limits.** `Restart=on-failure` with `StartLimitBurst=5` / `StartLimitIntervalSec=120` bounds fast failures: after about 5 restarts systemd leaves the unit in `failed` state. `OnFailure=notify-telegram@…` fires on every failed run, so a fast crash loop sends about five messages and then stops. A failed integrity check (exit 2) is not restarted at all. From v2.32.0 to v2.35.28 it was: on a large database the check outlasted the limit, so the checks and the messages went on until someone stopped the unit. Before v2.32.0 the start timeout killed a slow check and the unit looped on it indefinitely.
+**Start limits.** `Restart=on-failure` with `StartLimitBurst=5` / `StartLimitIntervalSec=120` bounds fast failures: after about 5 restarts systemd leaves the unit in `failed` state. `OnFailure=notify-telegram@…` fires on every failed run, so a fast crash loop sends about five messages and then stops. A failed integrity check (exit 2) is not restarted at all. Versions before 2.35.29 repeated it, on a large database without end; [ADR-0007](decisions/0007-sqlite-integrity-checks.md) has the history.
 
 ### Telling the cases apart
 
 ```bash
-journalctl -u readsbstats-collector -n 100 | grep -E 'start operation timed out|DB CORRUPTION DETECTED'
+journalctl -u readsbstats-collector -n 100 | grep -E \
+  'start operation timed out|DB CORRUPTION DETECTED|quick_check failed to run|not a database|malformed'
 ```
 
-- `start operation timed out` means the start timeout fired. This should not happen any more, except when a check runs past `RSBS_STARTUP_CHECK_MAX_SEC`. A hung disk is the usual cause.
-- `DB CORRUPTION DETECTED` means `quick_check` found damage. Use the recovery steps below.
+- `start operation timed out`: the check ran longer than `RSBS_STARTUP_CHECK_MAX_SEC`. A hung disk is the usual cause.
+- `DB CORRUPTION DETECTED`: `quick_check` found damage. Use the recovery steps below.
+- `quick_check failed to run`: the check could not read the database. Check the disk (`sudo dmesg | tail`), then use the recovery steps.
+- `file is not a database` or `database disk image is malformed` without one of the lines above: SQLite could not even open the file. Here the service exits with code 1, so systemd tries again up to the start limit, and you get only the generic failure message. Use the recovery steps.
 
 ### Manual way out when the check itself is too slow
 
@@ -506,41 +497,58 @@ Any other output means corruption: do not clear the sentinel, and follow the rec
 
 If you still need different limits on one machine, use a drop-in rather than editing the unit: `sudo systemctl edit readsbstats-collector` (or `readsbstats-vdl2`) writes `/etc/systemd/system/<unit>.d/override.conf`. `update.sh` re-renders the main unit files but never touches drop-ins. The v2.32.0 limits are `CPUQuota=50%` and `MemoryMax=1G` for the collector, and `CPUQuota=50%` and `MemoryMax=768M` for VDL2 ingest. `MemoryMax` counts page cache.
 
-**Recovery steps** (run as root). Every process that has the database open must be stopped first, and the old `-wal`/`-shm` files removed: SQLite replays a leftover WAL into whatever file now has the database's name, which can damage the restored copy.
+### Recovering `history.db`
+
+Run these steps in one root shell (`sudo -i`). Stop every process that uses the database, and remove the old `-wal` and `-shm` files before you put another file in its place: SQLite would replay a leftover WAL into the new file and damage it.
+
+**1. Stop the services and keep a copy of the damaged database.**
 
 ```bash
 systemctl stop readsbstats-collector readsbstats-web
-for u in readsbstats-vdl2 readsbstats-mcp; do
-  systemctl is-active --quiet "$u" && systemctl stop "$u" && echo "stopped $u"
-done
 DB=/var/lib/readsbstats/history.db   # your RSBS_DATA_DIR/history.db
-
-# 1. Snapshot the corrupt database first (forensics / second attempt),
-#    including its WAL and shared-memory files.
 SNAP="$DB.corrupt-$(date +%s)"; mkdir "$SNAP"
 cp "$DB" "$SNAP/"; cp "$DB-wal" "$DB-shm" "$SNAP/" 2>/dev/null || true
-
-# 2a. Preferred: restore the most recent good backup — either an update.sh
-#     pre-deploy snapshot (history.db.backup.<ts>) or a purge-script
-#     snapshot (history.db.backup-<ts>.db).
-ls -t "$DB".backup*
-rm -f "$DB-wal" "$DB-shm"
-cp "$DB".backup<...> "$DB"
-
-# 2b. Or salvage with the SQLite recovery tool (reads the WAL too, so run it
-#     before removing the -wal/-shm files).
-sqlite3 "$DB" ".recover" | sqlite3 "$DB.recovered"
-rm -f "$DB-wal" "$DB-shm"
-mv "$DB.recovered" "$DB"
-
-chown readsbstats:readsbstats "$DB"
-
-# 3. Clear the sentinel so the integrity check passes on next start.
-rm -f "$(dirname "$DB")/.dirty_shutdown"
-
-systemctl start readsbstats-collector readsbstats-web
-# ...and readsbstats-vdl2 / readsbstats-mcp if they were stopped above.
 ```
 
-Verify with `journalctl -u readsbstats-collector -n 30` — a clean start logs
-`DB integrity check passed; checkpointing WAL`.
+**2. Get a good database, in one of two ways.**
+
+Preferred: restore the newest good [backup](#database-backups).
+
+```bash
+ls -t "$DB".backup*          # never use a name that ends in .tmp or -journal: it is unfinished
+BACKUP=/var/lib/readsbstats/history.db.backup.20261225_111500   # your choice
+rm -f "$DB-wal" "$DB-shm"
+cp "$BACKUP" "$DB"
+```
+
+Or save what SQLite can still read:
+
+```bash
+sqlite3 "$DB" ".recover" | sqlite3 "$DB.recovered"
+sqlite3 "$DB.recovered" 'PRAGMA quick_check;'   # go on only if this prints ok
+rm -f "$DB-wal" "$DB-shm"
+mv "$DB.recovered" "$DB"
+```
+
+**3. Start again.** The sentinel makes the collector check the new file first, which takes a few minutes on a large database.
+
+```bash
+touch "$(dirname "$DB")/.dirty_shutdown"
+chown readsbstats:readsbstats "$DB" "$(dirname "$DB")/.dirty_shutdown"
+systemctl start readsbstats-collector readsbstats-web
+```
+
+`journalctl -u readsbstats-collector -n 30` then shows `DB integrity check passed; checkpointing WAL`. When everything works, delete the copy from step 1.
+
+### Recovering `vdl2.db`
+
+There is no backup of `vdl2.db`. The simplest way is to move it aside; the ingest service then creates an empty one. In a root shell:
+
+```bash
+systemctl stop readsbstats-vdl2 readsbstats-web
+cd /var/lib/readsbstats   # your RSBS_DATA_DIR
+BAD="vdl2-corrupt-$(date +%s)"; mkdir "$BAD"
+mv vdl2.db* "$BAD/"
+rm -f .vdl2_dirty_shutdown
+systemctl start readsbstats-vdl2 readsbstats-web
+```

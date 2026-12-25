@@ -47,7 +47,9 @@ carries the prefix.
   The receiver only hears aircraft, so no uplink rows are expected to need it.
 - **Multi-block M1 messages may yield two positions.** A `#M1BPOS` message that
   spans blocks can produce two precise points. Deduplicating them is out of scope
-  for this change.
+  for this change. (Later solved by
+  [ADR-0020](0020-vdl2-multiblock-fragments-and-local-decoders.md): earlier blocks that
+  the final block repeats are hidden and give no second point.)
 - **Schema change is additive.** Two nullable columns, no table rebuild. Rows
   stored before the change have NULLs until the backfill runs; the rest age out
   with retention.

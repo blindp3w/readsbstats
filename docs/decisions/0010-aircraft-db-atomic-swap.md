@@ -1,7 +1,7 @@
 # Atomic aircraft_db swap via staging table
 
 - Status: ACCEPTED
-- Date: 2026-05-26 (revised 2026-05-31: backend hardening, SQLite 3.45.x fix, v2.12.2 timer-path orchestration)
+- Date: 2026-05-26 (revised 2026-05-31: backend hardening, SQLite 3.45.x fix, v2.12.2 timer-path orchestration; revised 2026-12-04, v2.35.15: one orchestration path)
 
 ## Context
 
@@ -168,3 +168,7 @@ install-time and weekly runs all use the unit's `ExecStartPre` stop and
 the updater failed (`set -e` aborted before the restart) and did not load
 `/etc/readsbstats/readsbstats.env`. The decision above is unchanged: the swap
 still runs with no concurrent writer.
+
+Since v2.35.29 ([ADR-0007](0007-sqlite-integrity-checks.md)) the updater writes nothing
+while the collector's `.dirty_shutdown` marker exists, and it does not restart a
+collector that stopped after a failed integrity check.

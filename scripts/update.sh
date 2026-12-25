@@ -3,7 +3,7 @@
 # Run as root directly on the Raspberry Pi after syncing source from your Mac:
 #
 #   bash update.sh           # sync code + restart services
-#   bash update.sh --db-only # sync code + re-download aircraft/airline database (no restart)
+#   bash update.sh --db-only # sync code + re-download aircraft/airline database (restarts only the collector)
 #   bash update.sh --full    # sync code + restart services + re-download database
 #
 # Any other argument is refused (exit 2). Run the copy you synced (e.g.

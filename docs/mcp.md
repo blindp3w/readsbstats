@@ -101,10 +101,11 @@ The server exposes 19 tools. Each returns JSON.
 - Airports are 4-letter ICAO codes (`EPWA`), not city names.
 - Callsign, registration and aircraft-type filters are prefixes or exact codes, not free text.
 - Flight ids come from `search_flights` or `aircraft_history`.
-- `stats` accepts only `24h`, `7d`, `30d`, `90d`, `today`, `yesterday`, a single day `YYYY-MM-DD`, or `all`; anything else is refused, so that repeated questions hit the response cache. For `today` (or today's date) the window ends at the next 10-minute mark after now, so the answer is at most about 10 minutes old; `period.to` shows that end, and the trend comparison covers the equally long window just before it. `receiver_metrics` periods go up to 7 days.
+- `stats` accepts only `24h`, `7d`, `30d`, `90d`, `today`, `yesterday`, a single day `YYYY-MM-DD`, or `all`; anything else is refused, so that repeated questions hit the response cache. For `today` (or today's date) the window ends at the next 10-minute mark after now, so the answer is at most about 10 minutes old; `period.to` shows that end, and the trend comparison covers the equally long window just before it. `24h` and `7d` end at the last full 10 minutes, `30d` and `90d` at the last full hour, and an `all` answer can be up to 2 hours old. `receiver_metrics` periods go up to 7 days.
 - Scope: the `read` scope covers every tool except `watchlist_add` and `watchlist_remove`, which need `watchlist`. The `location` scope only adds coordinates to `live_aircraft`, `sky_at` and `flight_profile`.
 - Budgets: each call costs one token from the client's budget. `aircraft_photo` uses the photo budget, the two watchlist writes use the write budget, and the rest use the read budget. A call counts even if it changes nothing.
-- A watchlist alert fires on the aircraft's next new flight.
+- `limit` defaults to 20 rows (50 for `live_aircraft` and `sky_at`).
+- A new watchlist entry works at once: if the aircraft is already in view, its alert is sent within seconds. Each flight alerts once.
 
 | Tool | Answers | Key parameters | Scope |
 |---|---|---|---|
@@ -114,11 +115,11 @@ The server exposes 19 tools. Each returns JSON.
 | `aircraft_history` | Everything seen of one aircraft: registration, type, flags, country and its flights, newest first. | `icao_hex`, `limit`, `offset` | read |
 | `airline_flights` | Flights whose callsign starts with an airline's ICAO code, newest first. | `prefix` (2-3 characters, e.g. `LOT`), `limit`, `offset` | read |
 | `type_flights` | Flights of one aircraft type, newest first. | `aircraft_type` (e.g. `B738`), `limit`, `offset` | read |
-| `aircraft_photo` | Link to a photo of one aircraft, or of its type when none exists; null for an aircraft this receiver has never seen. The first request can take up to 25 s. | `icao_hex` | read (photo budget) |
+| `aircraft_photo` | Link to a photo of one aircraft, or of its type when none exists; null for an aircraft that this receiver has not seen and airplanes.live has not reported near it. The first request can take up to 25 s. | `icao_hex` | read (photo budget) |
 | `flagged_aircraft` | Military, interesting or anonymous-address aircraft, one row per aircraft with flight count and first and last sighting. | `kind` (`military`, `interesting`, `anonymous`), `sort_by`, `sort_dir`, `limit`, `offset` | read |
 | `live_aircraft` | Aircraft tracked now, nearest first: callsign, type, route, seconds since last seen, distance and bearing from the receiver. No altitude, speed or heading (use `sky_at` with `now`). With the `location` scope: each aircraft's position and the receiver's position. | `limit` (1-200, default 50) | read |
-| `sky_at` | Aircraft in the sky at a moment: every aircraft seen in the 10 minutes before it, with its altitude, speed, heading and last known distance and bearing from the receiver. With the `location` scope: also each aircraft's position and the receiver's position. Only the last few hours are available. | `time` (`now`, `YYYY-MM-DD` or a local ISO time), `limit` | read |
-| `stats` | Totals, top airlines, types, routes and airports, busiest hours, new aircraft, furthest flight and more. | `period` (default `24h`; `7d`, `30d`, `90d`, `today`, `yesterday`, `YYYY-MM-DD` or `all`), `sections` (optional list) | read |
+| `sky_at` | Aircraft in the sky at a moment: every aircraft seen in the 10 minutes before it, with its altitude, speed, heading and last known distance and bearing from the receiver. With the `location` scope: also each aircraft's position and the receiver's position. It goes back 24 hours by default (`RSBS_MAP_HISTORY_HOURS` of the web server). | `time` (`now`, `YYYY-MM-DD` or a local ISO time), `limit` | read |
+| `stats` | Totals, top airlines, types, routes and airports, busiest hours, new aircraft, furthest flight and more. | `period` (default `24h`; `7d`, `30d`, `90d`, `today`, `yesterday`, `YYYY-MM-DD` or `all`), `sections` (optional list, see below) | read |
 | `records` | All-time records: furthest, fastest, highest and longest flights. | none | read |
 | `daily_counts` | Flights per day, newest first. Days with no flights are absent. | `days` (1-365, default 30) | read |
 | `range_by_bearing` | Maximum detection range in nautical miles for each 10-degree sector (0 = north), all time. | none | read |
@@ -127,6 +128,8 @@ The server exposes 19 tools. Each returns JSON.
 | `watchlist_list` | The watchlist entries. | none | read |
 | `watchlist_add` | Adds an entry: `icao` (6 hex digits), `registration`, or `callsign_prefix` (3-8 characters). An existing entry is returned, not duplicated. | `match_type`, `value`, `label` (optional) | watchlist |
 | `watchlist_remove` | Removes one entry by type and exact value. Returns the removed entry. | `match_type`, `value` | watchlist |
+
+`sections` of `stats`: `summary`, `top_airlines`, `top_aircraft_types`, `top_routes` and `top_airports` are returned by default. On request: `top_countries`, `frequent_aircraft`, `hourly_distribution`, `daily_unique_aircraft`, `altitude_distribution`, `heatmap`, `source_breakdown`, `squawk_counts`, `new_aircraft`, `furthest_aircraft`, `trends`.
 
 ## Operations
 
@@ -152,20 +155,9 @@ The server exposes 19 tools. Each returns JSON.
 | "watchlist is full" or "callsign_prefix must be at least 3 characters" | Guard in the watchlist tools. | Remove an entry, or use a longer prefix. |
 | Unit fails with "Failed to set up credentials" | `/etc/readsbstats/mcp-tokens` does not exist. | Register a client with `mcp_token.py add`, then start again. |
 | Service exits at start with "group- or world-writable" | Wrong mode on the tokens file. | `sudo chmod 600 /etc/readsbstats/mcp-tokens`, then start again. |
+| Service exits at start with "cannot load …" and a line number | A bad line in the tokens file. | Fix or remove that line, then start again. |
+| Service exits at start with "RSBS_MCP_API_URL must …" | The address is not plain `http://` on this machine, or it has a path. | Use for example `http://127.0.0.1:8080`. |
 
 ## Configuration
 
-All ten variables are read by `readsbstats-mcp` only. Put them in `/etc/readsbstats/mcp.env` (template: `systemd/readsbstats-mcp.env.example`), not in `readsbstats.env`, and restart the service. See [Configuration → MCP server](configuration.md#mcp-server-opt-in).
-
-| Variable | Default | Description |
-|---|---|---|
-| `RSBS_MCP_HOST` | `127.0.0.1` | Listen address. Keep it on loopback unless clients connect from another host. |
-| `RSBS_MCP_PORT` | `8765` | Listen port (`1` to `65535`). |
-| `RSBS_MCP_ALLOWED_HOSTS` | _(empty)_ | Extra accepted `Host` header values (`host:port`), comma-separated. Loopback names are always accepted. |
-| `RSBS_MCP_TOKENS_FILE` | `/etc/readsbstats/mcp-tokens` | Per-client token file (name, scopes, SHA-256 hash). The unit sets it to the credential copy (`%d/mcp-tokens`); do not set it in `mcp.env`. For development runs only. |
-| `RSBS_MCP_API_URL` | `http://127.0.0.1:8080` | Local web API the server calls. Must be `http://` on a loopback host, with no path. |
-| `RSBS_MCP_READ_PER_MIN` | `30` | Read tool calls per client per minute (min `1`). |
-| `RSBS_MCP_WRITE_PER_HOUR` | `10` | Watchlist write calls per client per hour (min `1`). |
-| `RSBS_MCP_PHOTO_PER_HOUR` | `20` | Photo lookups per client per hour (min `1`). |
-| `RSBS_MCP_CONCURRENCY` | `2` | Concurrent API calls across all clients (min `1`). |
-| `RSBS_MCP_WATCHLIST_MAX` | `100` | Watchlist size cap for additions made through MCP (min `1`). |
+The ten `RSBS_MCP_*` variables are listed in [Configuration → MCP server](configuration.md#mcp-server-opt-in). Put them in `/etc/readsbstats/mcp.env` (template: `systemd/readsbstats-mcp.env.example`), not in `readsbstats.env`, and restart the service.

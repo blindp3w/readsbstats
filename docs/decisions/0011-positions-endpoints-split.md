@@ -28,7 +28,7 @@ Three endpoints, all read-only `def` handlers:
    shape still can.
 2. **`GET /api/flights/{id}/positions?limit=&offset=`** — paginated
    raw positions ordered by `ts`. Default 1000, max 2000. Backed by
-   the `idx_positions_flight_ts` composite (ADR-0010 sibling).
+   the `idx_positions_flight_ts` index on `(flight_id, ts)`.
 3. **`GET /api/flights/{id}/positions/chart?target=`** —
    LTTB-downsampled positions for chart/map rendering. Default
    target 500, max 2000. Implemented in
@@ -38,7 +38,8 @@ The frontend (`Flight.tsx`) issues a `target=500` query for the
 altitude/speed chart and a separate `target=2000` query for the route
 map, and drives the inspection `PositionTable` from the paginated
 `/positions` endpoint — so no SPA surface depends on the embedded
-`positions` list.
+`positions` list. (Note 2026-12-25: `Flight.tsx` now makes a single `target=2000`
+query for both the chart and the map.)
 
 ## Why LTTB
 

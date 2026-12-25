@@ -1,6 +1,6 @@
 # Daily rollup tables replace the DuckDB accelerator
 
-- Status: ACCEPTED
+- Status: ACCEPTED (amended v2.35.0)
 - Date: 2026-06-11
 
 ## Context
@@ -65,9 +65,10 @@ rollups; the prewarmer no longer risks running expensive raw scans in the backgr
 - **≥7d windows are day-quantized** — the rollup `day` column is `ts // 86400`, so the
   7d window includes "last 7 full days + today so far" rather than the exact rolling 7 ×
   86 400-second window. This is imperceptible on the heatmap and coverage polygon.
-- **Rollup history survives raw-position retention** — once daily rollups exist, a future
-  purge of raw `positions` rows older than N days does not degrade the heatmap/coverage
-  response for longer windows.
+- **Rollup history survives raw-position retention** — purging old raw positions
+  (`RSBS_RETENTION_DAYS`, off by default) does not remove the rollups, so long windows
+  keep their history. Only the fine 0.01° cells, used for 7d, are pruned
+  (`RSBS_GRID_FINE_RETENTION_DAYS`, default 14).
 - **Identical FLOOR bucketing** — `grid_daily.lat_b` / `lon_b` use `FLOOR(lat * scale +
   0.5)` which matches the raw SQLite path exactly (no inter-engine rounding differences
   to manage; the DuckDB banker's-rounding workaround in `analytics.py` is no longer needed).
@@ -78,5 +79,5 @@ rollups; the prewarmer no longer risks running expensive raw scans in the backgr
 The rollups counted every accepted position as soon as it arrived. Flights with fewer than `RSBS_MIN_POSITIONS` positions are deleted when they close, so their fixes stayed in `grid_daily` and `coverage_daily`. On the maintainer's receiver that was 10–30 extra fixes per day and ghost coverage peaks; in the all-time coverage polar, 6 bearings were up to 365.7 nm too far.
 
 - The collector now holds a new flight's samples until it has `RSBS_MIN_POSITIONS` positions, or keeps them when the flight is kept at close. Deleted stubs never reach the rollups, so the rollups match the stored positions of kept flights.
-- `scripts/rebuild_rollups.py` repairs existing rows. It rebuilds each UTC day from `positions` where the stored rollups differ. It is a dry run by default; `--apply` writes the replaced rows to a backup CSV first.
+- `scripts/rebuild_rollups.py` repairs existing rows. It rebuilds each UTC day from `positions` where the stored rollups differ. It is a dry run by default; `--apply` writes the replaced rows to a backup CSV first. It needs the receiver position (`--lat`/`--lon`) and skips today, yesterday and, unless `--include-backfilled` is given, the backfilled days.
 - Rationale: the rollups must agree with the kept positions. The one-time backfill is built from `positions`, so a day built live and a day built by the backfill now agree.
