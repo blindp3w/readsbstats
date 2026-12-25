@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -100,7 +101,6 @@ def _run_guard(tmp_path, touched: "str | tuple[str, ...] | None") -> "subprocess
     input is older than dist/index.html, except `touched` (newer; one path or
     several)."""
     import os
-    import subprocess
 
     fe = tmp_path / "frontend"
     (fe / "src").mkdir(parents=True)
@@ -128,7 +128,6 @@ def _check_dist(src: Path) -> "subprocess.CompletedProcess":
     """The guard as install.sh / update.sh call it (set -e + ERR trap active,
     so a non-zero return must surface as exit 1 with the message, not as the
     trap's generic line)."""
-    import subprocess
 
     script = (
         "set -euo pipefail\n"
@@ -238,7 +237,6 @@ def test_install_waits_for_web_health_after_starting_web():
 
 def _parse_args(*args: str) -> "subprocess.CompletedProcess":
     import shlex
-    import subprocess
 
     script = (
         "set -euo pipefail\n"
@@ -312,7 +310,6 @@ echo "UPDATER LOG LINE"
 def _run_db_update(tmp_path, *, states=("active",), start_rc=0, skip=False,
                    skip_resets=False, settle_tries=5, collector_rc=0, substate="dead") -> "tuple[subprocess.CompletedProcess, list[str]]":
     import os
-    import subprocess
 
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()

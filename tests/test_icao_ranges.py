@@ -482,7 +482,7 @@ class TestAnnex10Table91:
             assert any(bs <= s and e <= be for bs, be, *_ in blocks), country
 
     def test_every_entry_has_iso2(self):
-        for start, _end, country, iso in icao_ranges._RAW:
+        for _start, _end, country, iso in icao_ranges._RAW:
             if country.startswith("ICAO ("):
                 assert iso == "", country          # administrative blocks: no country
             else:

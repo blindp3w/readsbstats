@@ -121,11 +121,11 @@ def test_v2_watchlist_add_and_delete_flow(request, v2_server, device_name):
         page.locator('[data-testid="watchlist-add-submit"]').click()
 
         # Wait for the row to appear in the table (TanStack Query invalidate).
-        row_value = page.locator(f'[data-testid="watchlist-table"] td', has_text=unique_value)
+        row_value = page.locator('[data-testid="watchlist-table"] td', has_text=unique_value)
         expect(row_value).to_be_visible(timeout=5000)
 
         # Find the row's id via the data-testid attribute pattern.
-        row_locator = page.locator(f'[data-testid^="watchlist-row-"]', has_text=unique_value)
+        row_locator = page.locator('[data-testid^="watchlist-row-"]', has_text=unique_value)
         expect(row_locator).to_have_count(1)
         row_handle = row_locator.first
         row_testid = row_handle.get_attribute("data-testid")

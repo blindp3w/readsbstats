@@ -1693,7 +1693,7 @@ class TestApiSettings:
         # Build a stub namespace where every registered config_attr is set
         # to a value matching the registered default (after parsing).
         stub = SimpleNamespace()
-        for payload_key, reg in config._META_REGISTRY.items():
+        for reg in config._META_REGISTRY.values():
             default = reg["default"]
             attr = reg["config_attr"]
             # Mirror what the parsers do at startup.
@@ -1722,7 +1722,7 @@ class TestApiSettings:
         from readsbstats import config
         # Same defaulted stub as above, but flip one int value.
         stub = SimpleNamespace()
-        for payload_key, reg in config._META_REGISTRY.items():
+        for reg in config._META_REGISTRY.values():
             default = reg["default"]
             attr = reg["config_attr"]
             if isinstance(default, bool):
@@ -5133,7 +5133,7 @@ class TestMapSnapshot:
         body = r.json()
         assert body["is_live"] is True
         trail = body["aircraft"][0]["trail"]
-        for lat, lon, ts in trail:
+        for _lat, _lon, ts in trail:
             assert ts > at - 1800, (
                 f"trail point ts={ts} is older than at-window={at - 1800}; "
                 f"window bound missing for live view"

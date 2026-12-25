@@ -347,7 +347,7 @@ def shape_stats(raw: dict, sections: list[str] | None) -> dict:
 
 # ---- receiver metrics / health ---------------------------------------------
 def _downsample(ts: list, vals: list) -> list:
-    pairs = [(t, v) for t, v in zip(ts, vals) if _num(v) is not None]
+    pairs = [(t, v) for t, v in zip(ts, vals, strict=False) if _num(v) is not None]
     if len(pairs) <= _SPARK_POINTS:
         return [[_iso(t), _rnd(v, 2)] for t, v in pairs]
     n = len(pairs)

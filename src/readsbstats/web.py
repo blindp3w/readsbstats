@@ -387,7 +387,7 @@ if _SPA_AVAILABLE:
         try:
             body = SPA_INDEX.read_bytes()
         except FileNotFoundError:  # pragma: no cover — disappears mid-flight
-            raise HTTPException(status_code=503, detail="SPA dist missing")
+            raise HTTPException(status_code=503, detail="SPA dist missing") from None
         return Response(
             content=body,
             media_type="text/html; charset=utf-8",

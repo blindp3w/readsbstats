@@ -2186,7 +2186,7 @@ def main() -> None:
         except StartupCheckInterrupted:
             # SIGTERM during the check: nothing was written, sentinel stays.
             conn.close()
-            raise SystemExit(0)
+            raise SystemExit(0) from None
         except StartupIntegrityError as exc:
             # Fail closed: do NOT load active flights, start background
             # threads, or enter the poll loop — writing to a corrupt DB would
@@ -2206,7 +2206,7 @@ def main() -> None:
                 log.exception("Failed to send DB integrity alert")
             _sd_notify("STATUS=DB integrity check failed — refusing to start")
             log.critical("Exiting (code 2): DB integrity check failed; sentinel retained")
-            raise SystemExit(2)
+            raise SystemExit(2) from None
 
     database.init_db()
     _load_active(conn)

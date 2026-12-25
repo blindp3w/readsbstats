@@ -88,7 +88,7 @@ def _parse_flags(flags_str: str) -> int:
     """
     if not flags_str or not all(c in "01" for c in flags_str):
         return 0
-    return sum(bit for bit, ch in zip(_FLAG_BITS, flags_str) if ch == "1")
+    return sum(bit for bit, ch in zip(_FLAG_BITS, flags_str, strict=False) if ch == "1")
 
 
 _HEX_CHARS = frozenset("0123456789abcdef")

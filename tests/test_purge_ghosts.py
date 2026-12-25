@@ -344,7 +344,7 @@ class TestApplyPurge:
             f" got {counter.commits}"
         )
         # All ghosts still deleted (correctness preserved)
-        for fid, ghost_ids in ghosts.items():
+        for ghost_ids in ghosts.values():
             placeholders = ",".join("?" * len(ghost_ids))
             remaining = self.conn.execute(
                 f"SELECT COUNT(*) FROM positions WHERE id IN ({placeholders})",
@@ -444,7 +444,7 @@ class TestApplyPurgeAggregates:
         fid = insert_flight(self.conn)
         insert_pos(self.conn, fid, 1000, 52.6, 20.75)
         insert_pos(self.conn, fid, 1060, 52.5, 20.7)
-        gid = insert_pos(self.conn, fid, 1065, 59.7, 21.5)
+        insert_pos(self.conn, fid, 1065, 59.7, 21.5)
         self.conn.execute("UPDATE flights SET last_seen = 1065 WHERE id = ?", (fid,))
         self.conn.commit()
         apply_purge(self.conn, find_ghost_ids(self.conn, MAX_SPEED), RLAT, RLON)

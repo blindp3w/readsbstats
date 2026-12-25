@@ -569,7 +569,7 @@ class TestApplyPurgeBatching:
             f" got {counter.commits}"
         )
         # All bad gs values nulled (correctness preserved)
-        for fid, ids in bad.items():
+        for ids in bad.values():
             placeholders = ",".join("?" * len(ids))
             null_count = self.conn.execute(
                 f"SELECT COUNT(*) FROM positions WHERE id IN ({placeholders}) AND gs IS NULL",

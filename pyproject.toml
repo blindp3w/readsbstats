@@ -39,6 +39,18 @@ markers = [
     "ui: Playwright mobile smoke tests — run with: pytest tests/ui/ -v -m ui",
 ]
 
+[tool.ruff]
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["F", "B"]         # real mistakes only, no style rules
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["B905"]       # zip(x, x[1:]) is meant to stop early
+
+[tool.ruff.lint.flake8-bugbear]
+extend-immutable-calls = ["fastapi.Depends", "fastapi.Path", "fastapi.Query"]
+
 [tool.coverage.run]
 source = ["src/readsbstats", "scripts"]
 branch = true

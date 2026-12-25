@@ -2038,7 +2038,7 @@ class TestRollupStubHold(_PollHarness):
         orig = collector._ingest_aircraft
 
         def late_fail(conn, s, *a):
-            result = orig(conn, s, *a)
+            orig(conn, s, *a)
             raise ValueError("late failure")
         monkeypatch.setattr(collector, "_ingest_aircraft", late_fail)
         self._poll([self._fix("aaaaaa", 52.001, 21.001)], now=now + 5)
@@ -2118,7 +2118,7 @@ class TestRollupStubHold(_PollHarness):
         orig = collector._close_flight
 
         def flaky(conn, icao):
-            res = orig(conn, icao)
+            orig(conn, icao)
             raise ValueError("close failed")
         monkeypatch.setattr(collector, "_close_flight", flaky)
         for st in collector._active.values():
@@ -4822,7 +4822,9 @@ class TestMain:
             def check(self):
                 events.append("disk")
 
-        def poll(conn, script=iter([OSError("full"), False, True])):
+        script = iter([OSError("full"), False, True])
+
+        def poll(conn):
             step = next(script)
             if isinstance(step, Exception):
                 raise step

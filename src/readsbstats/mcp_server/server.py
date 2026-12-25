@@ -404,7 +404,7 @@ def build_server(api: ApiClient, limiter: limits.Limiter) -> MCPServer:
         ctx: Context,
         metrics: Annotated[list[Metric], Field(min_length=1, max_length=6, description=(
             "Up to 6 metric names, e.g. signal, noise, messages, ac_with_pos, "
-            "max_distance_m, cpu_demod."))] = ["signal", "noise", "messages"],
+            "max_distance_m, cpu_demod."))] = ["signal", "noise", "messages"],  # noqa: B006 (only read)
         period: Annotated[str, Field(max_length=40, description=(
             "24h (default) up to 7 days: 6h, 3d, today, yesterday, YYYY-MM-DD."))] = "24h",
     ) -> CallToolResult:

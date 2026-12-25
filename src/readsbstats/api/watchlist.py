@@ -78,7 +78,7 @@ def api_watchlist_add(body: _WatchlistEntry) -> dict:
                 (body.match_type, value, label),
             )
     except sqlite3.IntegrityError:
-        raise HTTPException(409, "Entry already exists")
+        raise HTTPException(409, "Entry already exists") from None
     return {"id": cur.lastrowid, "match_type": body.match_type, "value": value, "label": label}
 
 

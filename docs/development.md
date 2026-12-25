@@ -126,12 +126,12 @@ RSBS_AIRCRAFT_JSON=/tmp/rsbs_sim.json RSBS_DB_PATH=./db/history.db \
 RSBS_RECORD_GOLDEN=1 .venv/bin/pytest tests/test_stats_compute_identity.py
 ```
 
-> **Run the linter before pushing.** CI runs `eslint . --max-warnings 0` as a
-> step of the main `test` job (Python 3.12 leg) and fails on any warning — `npm test` only runs Vitest and will
-> **not** catch lint errors (e.g. `react-hooks/set-state-in-effect`). Run it
-> locally so strict-lint failures don't surface only in CI:
+> **Run the linters before pushing.** CI runs them in the main `test` job (Python
+> 3.12 leg) and fails on any finding; the test commands above do **not** include
+> them. Ruff checks for real mistakes only (rules `F` and `B`, see `pyproject.toml`).
 >
 > ```bash
+> .venv/bin/ruff check .
 > ( cd frontend && npm run lint )
 > ```
 
