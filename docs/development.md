@@ -103,8 +103,8 @@ RSBS_AIRCRAFT_JSON=/tmp/rsbs_sim.json RSBS_DB_PATH=./db/history.db \
 ## Running tests
 
 ```bash
-.venv/bin/pytest                                              # 4218 Python tests
-( cd frontend && npm test )                                   # 928 Vitest tests
+.venv/bin/pytest                                              # 4397 Python tests
+( cd frontend && npm test )                                   # 936 Vitest tests
 
 # Coverage (CI gates the backend at 93%; frontend report is informational)
 .venv/bin/pytest --cov=readsbstats --cov-report=term-missing
@@ -207,4 +207,4 @@ ssh your-pi.local sudo bash /tmp/readsbstats/scripts/update.sh
 
 `frontend/.npmrc` pins `registry=https://registry.npmjs.org/` — never remove this. Without it, a dev machine's `~/.npmrc` pointing at a company registry can bake internal URLs into `package-lock.json`, breaking CI.
 
-The SPA is built with `vite build` and served from `frontend/dist/`. In production nginx serves `frontend/dist/assets/` directly with long-cache headers; FastAPI keeps `/assets` as a fallback for direct `:8080` access.
+The SPA is built with `vite build` and served from `frontend/dist/`. In production nginx serves `frontend/dist/assets/` directly, gzip-compressed and with long-cache headers; FastAPI keeps `/assets` as a fallback for direct `:8080` access.

@@ -5,6 +5,36 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 2.35.23 — 2026-12-25
+
+Faster Statistics and Gallery pages, from the 2026-12-25 audit. No schema
+change. The collector drops two unused indexes once in the background.
+
+### Changed
+
+- **Gallery and Statistics compute much less.** Flags and country are now
+  looked up once per aircraft instead of once per flight. On a copy of the
+  production database the gallery query takes 30 ms instead of 1.1 s, all-time
+  statistics 0.7 s instead of 2.8 s, and 38 days 0.4 s instead of 0.9 s. The
+  results are the same.
+- **Smaller first load.** nginx now compresses the JavaScript, CSS and SVG
+  files.
+- **Fixed order for equal values** in the statistics rankings and the gallery,
+  so rows no longer swap places or repeat on the next page.
+- Two indexes on `flights` that only repeated others are gone.
+
+### Fixed
+
+- **Many slow requests could block the whole site.** Statistics and Gallery
+  now compute one view at a time and let four requests wait. The others get
+  `503` with `Retry-After`, and so does a request that takes longer than 50
+  seconds.
+- **A failed Statistics load looked like zero flights.** The page now hides the
+  numbers and offers "Try again". While the server is still computing,
+  Statistics and Gallery say so and update by themselves.
+- **VDL2 database connections** of ended web server threads stayed open until
+  the next restart.
+
 ## 2.35.22 — 2026-12-25
 
 Fixes for wrong or missing data, lost alerts and unsafe deploy backups, from
