@@ -207,11 +207,7 @@ export function FlightHeader({
               <MetricCell
                 label="Max alt"
                 value={fmtAlt(f.max_alt_baro)}
-                sublabel={
-                  atMax.altRate != null
-                    ? `vert ${fmtVertRate(atMax.altRate)}`
-                    : undefined
-                }
+                sublabel={atMax.altRate != null ? `vert ${fmtVertRate(atMax.altRate)}` : undefined}
                 testid="flight-metric-alt"
               />
               <MetricCell

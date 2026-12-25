@@ -81,9 +81,9 @@ describe('Aircraft page sort keys (A2612-07)', () => {
       expect(flightUrls.some((u) => u.includes('sort_by=primary_source'))).toBe(true),
     );
     await waitFor(() =>
-      expect(screen.getByTestId('flights-sort-primary_source').closest('th')!.getAttribute('aria-sort')).toBe(
-        'ascending',
-      ),
+      expect(
+        screen.getByTestId('flights-sort-primary_source').closest('th')!.getAttribute('aria-sort'),
+      ).toBe('ascending'),
     );
   });
 

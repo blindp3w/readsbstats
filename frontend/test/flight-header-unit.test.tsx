@@ -63,11 +63,12 @@ const POSITIONS: Position[] = [
 beforeEach(() => {
   // VDL2 gating queries (settings / health) resolve to "off" so the ACARS
   // badge stays absent — the component still renders the rest of the header.
-  globalThis.fetch = vi.fn(async () =>
-    new Response(JSON.stringify({ ok: true }), {
-      status: 200,
-      headers: { 'Content-Type': 'application/json' },
-    }),
+  globalThis.fetch = vi.fn(
+    async () =>
+      new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
   ) as unknown as typeof fetch;
   globalThis.localStorage.clear();
 });

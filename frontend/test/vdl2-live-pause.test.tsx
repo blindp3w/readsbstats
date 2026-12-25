@@ -10,7 +10,8 @@ import { MessageList } from '@/components/vdl2/MessageList';
 import Vdl2Page from '@/pages/Vdl2';
 import type { Vdl2Message } from '@/lib/types';
 
-const row = (id: number) => ({ id, ts: 1_749_000_000 + id, label: 'H1', body: `body ${id}` }) as Vdl2Message;
+const row = (id: number) =>
+  ({ id, ts: 1_749_000_000 + id, label: 'H1', body: `body ${id}` }) as Vdl2Message;
 
 describe('MessageList onScrollTopChange', () => {
   it('reports the viewport scrollTop on scroll', () => {
@@ -48,23 +49,33 @@ describe('Vdl2 page live polling', () => {
       .filter((u) => u.includes('/api/vdl2/messages')).length;
 
   beforeEach(() => {
-    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'setTimeout', 'clearTimeout'], shouldAdvanceTime: true });
+    vi.useFakeTimers({
+      toFake: ['setInterval', 'clearInterval', 'setTimeout', 'clearTimeout'],
+      shouldAdvanceTime: true,
+    });
     globalThis.localStorage.clear();
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = typeof input === 'string' ? input : String(input);
       let body: unknown = {};
       if (url.includes('/api/settings')) body = { vdl2_enabled: true };
-      else if (url.includes('/api/health')) body = { status: 'ok', vdl2: { enabled: true, available: true } };
+      else if (url.includes('/api/health'))
+        body = { status: 'ok', vdl2: { enabled: true, available: true } };
       else if (url.includes('/api/vdl2/stats')) body = { total: 1, last_hour: 1, aircraft: 1 };
-      else if (url.includes('/api/vdl2/messages')) body = { messages: [row(2), row(1)], next_before_id: null };
-      return new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      else if (url.includes('/api/vdl2/messages'))
+        body = { messages: [row(2), row(1)], next_before_id: null };
+      return new Response(JSON.stringify(body), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
     }) as unknown as typeof fetch;
   });
   afterEach(() => vi.useRealTimers());
 
   function renderPage() {
     return render(
-      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <QueryClientProvider
+        client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+      >
         <MemoryRouter initialEntries={['/vdl2']}>
           <TooltipProvider delayDuration={0}>
             <Vdl2Page />

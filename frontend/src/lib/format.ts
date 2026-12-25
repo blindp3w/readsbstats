@@ -56,9 +56,7 @@ export function fmtDist(nm: number | null | undefined, units: UnitSystem, showUn
 export function fmtVertRate(ftPerMin: number | null | undefined, units: UnitSystem): string {
   if (ftPerMin == null) return '—';
   const metric = units === 'metric';
-  const text = metric
-    ? (ftPerMin * FT_PER_MIN_TO_M_PER_SEC).toFixed(1)
-    : ftPerMin.toFixed(0);
+  const text = metric ? (ftPerMin * FT_PER_MIN_TO_M_PER_SEC).toFixed(1) : ftPerMin.toFixed(0);
   // No sign on a value that rounds to zero ("-0.0").
   const v = Number(text);
   const signed = v > 0 ? `+${text}` : v === 0 ? text.replace('-', '') : text;

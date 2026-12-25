@@ -38,8 +38,7 @@ describe('MapRewindControls', () => {
     fireEvent.click(screen.getByTestId('map-jump-back-10m'));
     fireEvent.click(screen.getByTestId('map-jump-fwd-10m'));
     fireEvent.click(screen.getByTestId('map-jump-fwd-1h'));
-    expect(vi.mocked(props.onSeek).mock.calls.map((c) => c[0]))
-      .toEqual([3600, 600, -600, -3600]);
+    expect(vi.mocked(props.onSeek).mock.calls.map((c) => c[0])).toEqual([3600, 600, -600, -3600]);
   });
 
   it('play / now / speed controls fire their callbacks; speed reflects aria-pressed', () => {

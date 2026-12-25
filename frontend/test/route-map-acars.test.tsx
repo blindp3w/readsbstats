@@ -71,7 +71,15 @@ const fixes: Vdl2Position[] = [
     source: 'h1-abs',
     alt: 35000,
   },
-  { lat: 52.21, lon: 21.3, icao_hex: '4ca123', ts: 1_700_000_300, label: '16', precise: true, source: 'label' },
+  {
+    lat: 52.21,
+    lon: 21.3,
+    icao_hex: '4ca123',
+    ts: 1_700_000_300,
+    label: '16',
+    precise: true,
+    source: 'label',
+  },
 ];
 
 describe('RouteMap acarsFixes', () => {

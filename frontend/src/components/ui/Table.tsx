@@ -39,9 +39,7 @@ export function TR({ className, ...props }: HTMLAttributes<HTMLTableRowElement>)
 }
 
 export function TH({ className, ...props }: ThHTMLAttributes<HTMLTableCellElement>) {
-  return (
-    <th className={cn('px-3 py-2 text-left font-medium', className)} {...props} />
-  );
+  return <th className={cn('px-3 py-2 text-left font-medium', className)} {...props} />;
 }
 
 export function TD({ className, ...props }: TdHTMLAttributes<HTMLTableCellElement>) {

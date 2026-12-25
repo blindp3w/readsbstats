@@ -5,7 +5,7 @@ import type { Vdl2Message } from '@/lib/types';
 
 const dec = new MessageDecoder();
 const mk = (label: string | null, body: string | null): Vdl2Message =>
-  ({ id: 1, ts: 0, label, body } as Vdl2Message);
+  ({ id: 1, ts: 0, label, body }) as Vdl2Message;
 
 describe('decodeAcars', () => {
   it('decodes a QR OOOI body into description + items', () => {
@@ -34,7 +34,11 @@ describe('decodeAcars', () => {
   });
 
   it('returns null when the decoder throws', () => {
-    const throwing = { decode: () => { throw new Error('boom'); } } as unknown as typeof dec;
+    const throwing = {
+      decode: () => {
+        throw new Error('boom');
+      },
+    } as unknown as typeof dec;
     expect(decodeAcars(mk('QR', 'LIMCEPMO1009'), throwing)).toBeNull();
   });
 });

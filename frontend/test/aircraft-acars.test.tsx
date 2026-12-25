@@ -71,8 +71,14 @@ describe('Aircraft page ACARS panel', () => {
       vdl2_enabled: true,
       messages: [
         {
-          id: 1, ts: 1_749_050_000, icao_hex: '48e95d', registration: 'SP-LYF',
-          flight: 'LO6550', label: 'H1', body: 'maintenance report', decoder: 'vdlm2dec',
+          id: 1,
+          ts: 1_749_050_000,
+          icao_hex: '48e95d',
+          registration: 'SP-LYF',
+          flight: 'LO6550',
+          label: 'H1',
+          body: 'maintenance report',
+          decoder: 'vdlm2dec',
         },
       ],
     });

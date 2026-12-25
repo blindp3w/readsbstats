@@ -22,8 +22,10 @@ function stubFetch(s: Stub) {
     if (url.includes('/api/settings')) body = { vdl2_enabled: s.vdl2_enabled ?? false };
     else if (url.includes('/api/health'))
       body = { vdl2: { enabled: s.vdl2_enabled ?? false, available: s.vdl2_enabled ?? false } };
-    else if (url.includes('/api/vdl2/oooi') && s.oooiFails) return new Response('boom', { status: 500 });
-    else if (url.includes('/api/vdl2/oooi')) body = s.oooi ?? { dep: null, arr: null, dsta: null, has_oooi: false };
+    else if (url.includes('/api/vdl2/oooi') && s.oooiFails)
+      return new Response('boom', { status: 500 });
+    else if (url.includes('/api/vdl2/oooi'))
+      body = s.oooi ?? { dep: null, arr: null, dsta: null, has_oooi: false };
     return new Response(JSON.stringify(body), {
       status: 200,
       headers: { 'Content-Type': 'application/json' },
@@ -173,7 +175,10 @@ describe('OooiCard', () => {
   it('renders when the summary carries nothing but a route', async () => {
     stubFetch({
       vdl2_enabled: true,
-      oooi: { has_oooi: false, route: { dep_icao: null, dest_icao: 'EGLL', flight: null, source: 'cm' } },
+      oooi: {
+        has_oooi: false,
+        route: { dep_icao: null, dest_icao: 'EGLL', flight: null, source: 'cm' },
+      },
     });
     wrap({ scheduledOrigin: null, scheduledDest: null });
     await waitFor(() => screen.getByTestId('flight-oooi-card'));
@@ -246,7 +251,8 @@ describe('OooiCard block-time timeline', () => {
     });
     wrap();
     await waitFor(() => screen.getByTestId('oooi-timeline'));
-    for (const k of ['out', 'off', 'on', 'in']) expect(screen.getByTestId(`oooi-point-${k}`)).toBeTruthy();
+    for (const k of ['out', 'off', 'on', 'in'])
+      expect(screen.getByTestId(`oooi-point-${k}`)).toBeTruthy();
     const legs = screen.getAllByTestId('oooi-leg').map((l) => l.textContent);
     expect(legs).toEqual(['Taxi out12 min', 'Airborne1 h 28 min', 'Taxi in8 min']);
     expect(screen.getByTestId('oooi-timeline-summary').textContent).toBe(
@@ -286,7 +292,9 @@ describe('OooiCard block-time timeline', () => {
     });
     wrap();
     await waitFor(() => screen.getByTestId('oooi-timeline'));
-    expect(screen.getByTestId('oooi-timeline-summary').textContent).toContain('Airborne 1 h 40 min');
+    expect(screen.getByTestId('oooi-timeline-summary').textContent).toContain(
+      'Airborne 1 h 40 min',
+    );
   });
 
   it('falls back to plain rows with a single known time', async () => {

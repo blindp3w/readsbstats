@@ -156,9 +156,7 @@ describe('Position log RSSI cell (M3.3)', () => {
       '[data-testid="flight-position-row-1700000000"]',
     ) as HTMLElement;
     // Detail row hidden by default.
-    expect(
-      container.querySelector('[data-testid="flight-position-detail-1700000000"]'),
-    ).toBeNull();
+    expect(container.querySelector('[data-testid="flight-position-detail-1700000000"]')).toBeNull();
     fireEvent.click(row);
     await waitFor(() => {
       if (!container.querySelector('[data-testid="flight-position-detail-1700000000"]'))

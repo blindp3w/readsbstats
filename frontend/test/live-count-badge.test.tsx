@@ -32,8 +32,8 @@ beforeEach(() => {
 
 describe('LiveCountBadge error title (BUG-15)', () => {
   it('renders a usable failure title from an Error rejection', async () => {
-    globalThis.fetch = vi.fn(async () =>
-      new Response('boom', { status: 500, statusText: 'Internal Server Error' }),
+    globalThis.fetch = vi.fn(
+      async () => new Response('boom', { status: 500, statusText: 'Internal Server Error' }),
     ) as unknown as typeof fetch;
 
     renderBadge();

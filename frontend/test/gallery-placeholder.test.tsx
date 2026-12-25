@@ -97,9 +97,7 @@ async function waitForGrid(container: HTMLElement): Promise<void> {
 
 describe('Gallery placeholder (M8.1)', () => {
   it('renders the <img> when thumbnail_url is set; no placeholder testids', async () => {
-    setupFetchStub([
-      aircraft({ icao_hex: 'aabbcc', thumbnail_url: 'https://example.com/t.jpg' }),
-    ]);
+    setupFetchStub([aircraft({ icao_hex: 'aabbcc', thumbnail_url: 'https://example.com/t.jpg' })]);
     const { container } = renderGallery();
     await waitForGrid(container);
     expect(container.querySelector('img')).toBeTruthy();
@@ -111,9 +109,7 @@ describe('Gallery placeholder (M8.1)', () => {
     setupFetchStub([aircraft({ icao_hex: 'bf000f', flags: 16 })]);
     const { container } = renderGallery();
     await waitForGrid(container);
-    const placeholder = container.querySelector(
-      '[data-testid="gallery-placeholder-featured"]',
-    );
+    const placeholder = container.querySelector('[data-testid="gallery-placeholder-featured"]');
     expect(placeholder).toBeTruthy();
     const hex = placeholder?.querySelector('span');
     expect(hex?.textContent).toContain('bf000f');
@@ -124,9 +120,7 @@ describe('Gallery placeholder (M8.1)', () => {
     setupFetchStub([aircraft({ icao_hex: 'ae0125', flags: 1 })]);
     const { container } = renderGallery();
     await waitForGrid(container);
-    const placeholder = container.querySelector(
-      '[data-testid="gallery-placeholder-featured"]',
-    );
+    const placeholder = container.querySelector('[data-testid="gallery-placeholder-featured"]');
     expect(placeholder).toBeTruthy();
     const hex = placeholder?.querySelector('span');
     expect(hex?.textContent).toContain('ae0125');
@@ -137,9 +131,7 @@ describe('Gallery placeholder (M8.1)', () => {
     setupFetchStub([aircraft({ icao_hex: '4ca123', flags: 2 })]);
     const { container } = renderGallery();
     await waitForGrid(container);
-    const placeholder = container.querySelector(
-      '[data-testid="gallery-placeholder-featured"]',
-    );
+    const placeholder = container.querySelector('[data-testid="gallery-placeholder-featured"]');
     expect(placeholder).toBeTruthy();
     const hex = placeholder?.querySelector('span');
     expect(hex?.textContent).toContain('4ca123');
@@ -150,9 +142,7 @@ describe('Gallery placeholder (M8.1)', () => {
     setupFetchStub([aircraft({ icao_hex: 'ae0001', flags: 17 })]); // 1 | 16
     const { container } = renderGallery();
     await waitForGrid(container);
-    const placeholder = container.querySelector(
-      '[data-testid="gallery-placeholder-featured"]',
-    );
+    const placeholder = container.querySelector('[data-testid="gallery-placeholder-featured"]');
     const hex = placeholder?.querySelector('span');
     const style = hex?.getAttribute('style') ?? '';
     expect(style).toContain('var(--color-success)');
@@ -163,9 +153,7 @@ describe('Gallery placeholder (M8.1)', () => {
     setupFetchStub([aircraft({ icao_hex: 'bf000f', flags: 16 })]);
     const { container } = renderGallery();
     await waitForGrid(container);
-    const placeholder = container.querySelector(
-      '[data-testid="gallery-placeholder-featured"]',
-    );
+    const placeholder = container.querySelector('[data-testid="gallery-placeholder-featured"]');
     expect(placeholder).toBeTruthy();
     // No leftover pill testid from the previous design.
     expect(container.querySelector('[data-testid="gallery-placeholder-pill"]')).toBeNull();
@@ -189,9 +177,7 @@ describe('Gallery placeholder (M8.1)', () => {
   });
 
   it('undefined flags → quiet placeholder (defensive ?? 0 guard)', async () => {
-    setupFetchStub([
-      aircraft({ icao_hex: '484ce2', flags: undefined as unknown as number }),
-    ]);
+    setupFetchStub([aircraft({ icao_hex: '484ce2', flags: undefined as unknown as number })]);
     const { container } = renderGallery();
     await waitForGrid(container);
     expect(container.querySelector('[data-testid="gallery-placeholder-quiet"]')).toBeTruthy();

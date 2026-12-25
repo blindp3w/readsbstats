@@ -126,12 +126,12 @@ describe('HealthStripe — happy path with 4 checks', () => {
     await waitFor(() => screen.getByTestId('metrics-health-toggle'));
     fireEvent.click(screen.getByTestId('metrics-health-toggle'));
     await waitFor(() => screen.getByTestId('metrics-health-check-heartbeat'));
-    expect(
-      screen.getByTestId('metrics-health-check-heartbeat').getAttribute('data-status'),
-    ).toBe('ok');
-    expect(
-      screen.getByTestId('metrics-health-check-cpu_saturation').getAttribute('id'),
-    ).toBe('health-check-cpu_saturation');
+    expect(screen.getByTestId('metrics-health-check-heartbeat').getAttribute('data-status')).toBe(
+      'ok',
+    );
+    expect(screen.getByTestId('metrics-health-check-cpu_saturation').getAttribute('id')).toBe(
+      'health-check-cpu_saturation',
+    );
   });
 });
 
@@ -173,16 +173,13 @@ describe('HealthStripe — square-click focus management', () => {
 
   it('failing-summary click also opens and focuses its check row', async () => {
     renderMetrics();
-    const failing = await waitFor(() =>
-      screen.getByTestId('health-stripe-failing-cpu_saturation'),
-    );
+    const failing = await waitFor(() => screen.getByTestId('health-stripe-failing-cpu_saturation'));
     fireEvent.click(failing);
     await waitFor(() => {
       expect(document.activeElement?.id).toBe('health-check-cpu_saturation');
     });
   });
 });
-
 
 describe('HealthStripe — edge cases', () => {
   it('empty checks array shows "0 checks" and the toggle is disabled', async () => {

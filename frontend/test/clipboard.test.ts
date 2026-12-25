@@ -7,10 +7,7 @@ import { copyToClipboard } from '@/lib/clipboard';
 
 describe('copyToClipboard', () => {
   const originalExecCommand = document.execCommand;
-  const originalIsSecureContext = Object.getOwnPropertyDescriptor(
-    window,
-    'isSecureContext',
-  );
+  const originalIsSecureContext = Object.getOwnPropertyDescriptor(window, 'isSecureContext');
 
   beforeEach(() => {
     document.execCommand = vi.fn(() => true);

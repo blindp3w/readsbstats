@@ -17,13 +17,14 @@ interface Stub {
 
 function stubFetch(s: Stub) {
   globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
-    const url = typeof input === 'string' ? input : (input as Request).url ?? String(input);
+    const url = typeof input === 'string' ? input : ((input as Request).url ?? String(input));
     let body: unknown = {};
     if (url.includes('/api/settings')) body = { vdl2_enabled: s.vdl2_enabled ?? false };
     else if (url.includes('/api/health'))
       // AcarsPanel now gates on runtime availability (/api/health), not config.
       body = { vdl2: { enabled: s.vdl2_enabled ?? false, available: s.vdl2_enabled ?? false } };
-    else if (url.includes('/api/vdl2/messages')) body = { messages: s.messages ?? [], next_before_id: null };
+    else if (url.includes('/api/vdl2/messages'))
+      body = { messages: s.messages ?? [], next_before_id: null };
     else if (url.includes('/api/vdl2/stats'))
       body = { total: 0, last_hour: 0, aircraft: 0, top_labels: [], top_airlines: [], hourly: [] };
     else if (url.includes('/api/live')) body = { count: 0, aircraft: [] };
@@ -57,9 +58,18 @@ describe('AcarsPanel', () => {
     stubFetch({
       vdl2_enabled: true,
       messages: [
-        { id: 1, ts: 1_749_065_117, icao_hex: '48e95d', registration: 'SP-LYF',
-          flight: 'LO6550', label: 'H1', freq: 136.725, dsta: 'EPWA',
-          body: 'depart EPWA gate 12', decoder: 'vdlm2dec' },
+        {
+          id: 1,
+          ts: 1_749_065_117,
+          icao_hex: '48e95d',
+          registration: 'SP-LYF',
+          flight: 'LO6550',
+          label: 'H1',
+          freq: 136.725,
+          dsta: 'EPWA',
+          body: 'depart EPWA gate 12',
+          decoder: 'vdlm2dec',
+        },
       ],
     });
     const { findByText, getByTestId } = wrap(
@@ -73,8 +83,15 @@ describe('AcarsPanel', () => {
     stubFetch({
       vdl2_enabled: true,
       messages: [
-        { id: 1, ts: 1_749_065_117, icao_hex: '48e95d', label: 'H1',
-          freq: 136.725, body: 'one', decoder: 'vdlm2dec' },
+        {
+          id: 1,
+          ts: 1_749_065_117,
+          icao_hex: '48e95d',
+          label: 'H1',
+          freq: 136.725,
+          body: 'one',
+          decoder: 'vdlm2dec',
+        },
       ],
     });
     const { findByTestId } = wrap(
@@ -91,9 +108,7 @@ describe('AcarsPanel', () => {
     // UX (2026-06-06): no empty "ACARS (0)" card — the whole block is omitted
     // when the flight has zero ACARS messages.
     stubFetch({ vdl2_enabled: true, messages: [] });
-    const { container } = wrap(
-      <AcarsPanel icao="48e95d" firstSeen={1} lastSeen={2} />,
-    );
+    const { container } = wrap(<AcarsPanel icao="48e95d" firstSeen={1} lastSeen={2} />);
     await waitFor(() => {
       expect(container.querySelector('[data-testid="flight-acars-card"]')).toBeNull();
     });
@@ -112,10 +127,20 @@ describe('AcarsPanel', () => {
 
 describe('FlightsTable ACARS badge', () => {
   const base: Flight = {
-    id: 1, icao_hex: '48e95d', callsign: 'LO1', registration: 'SP-LYF',
-    aircraft_type: 'B38M', flags: 0, primary_source: 'adsb',
-    first_seen: 1000, last_seen: 2000, duration_sec: 1000, max_alt_baro: 35000,
-    max_gs: 450, max_distance_nm: 100, total_positions: 10,
+    id: 1,
+    icao_hex: '48e95d',
+    callsign: 'LO1',
+    registration: 'SP-LYF',
+    aircraft_type: 'B38M',
+    flags: 0,
+    primary_source: 'adsb',
+    first_seen: 1000,
+    last_seen: 2000,
+    duration_sec: 1000,
+    max_alt_baro: 35000,
+    max_gs: 450,
+    max_distance_nm: 100,
+    total_positions: 10,
   };
 
   function renderTable(flights: Flight[]) {

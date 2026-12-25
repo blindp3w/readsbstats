@@ -11,13 +11,14 @@ import { describe, it, expect } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import { Pagination } from '@/components/Pagination';
 
-function renderPagination(props: {
-  total: number;
-  limit: number;
-  offset: number;
-}) {
+function renderPagination(props: { total: number; limit: number; offset: number }) {
   return render(
-    <Pagination total={props.total} limit={props.limit} offset={props.offset} onOffsetChange={() => {}} />,
+    <Pagination
+      total={props.total}
+      limit={props.limit}
+      offset={props.offset}
+      onOffsetChange={() => {}}
+    />,
   );
 }
 
@@ -110,9 +111,7 @@ describe('Pagination — onOffsetChange handler math', () => {
 
   it('Next offsets forward by limit', () => {
     let received = -1;
-    render(
-      <Pagination total={100} limit={25} offset={0} onOffsetChange={(n) => (received = n)} />,
-    );
+    render(<Pagination total={100} limit={25} offset={0} onOffsetChange={(n) => (received = n)} />);
     screen.getByTestId('pagination-next').click();
     expect(received).toBe(25);
   });

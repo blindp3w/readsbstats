@@ -11,11 +11,29 @@ import FlightPage from '@/pages/Flight';
 
 const DETAIL = {
   flight: {
-    id: 1, icao_hex: 'aabbcc', callsign: 'LO281', registration: 'SP-LRF', aircraft_type: 'B789',
-    type_desc: null, flags: 0, squawk: null, primary_source: 'adsb', first_seen: 1_700_000_000,
-    last_seen: 1_700_003_600, duration_sec: 3600, max_alt_baro: 41000, max_gs: 521,
-    max_distance_nm: 312, total_positions: 250, adsb_positions: 250, mlat_positions: 0,
-    origin_icao: null, dest_icao: null, origin_name: null, dest_name: null, airline_name: null,
+    id: 1,
+    icao_hex: 'aabbcc',
+    callsign: 'LO281',
+    registration: 'SP-LRF',
+    aircraft_type: 'B789',
+    type_desc: null,
+    flags: 0,
+    squawk: null,
+    primary_source: 'adsb',
+    first_seen: 1_700_000_000,
+    last_seen: 1_700_003_600,
+    duration_sec: 3600,
+    max_alt_baro: 41000,
+    max_gs: 521,
+    max_distance_nm: 312,
+    total_positions: 250,
+    adsb_positions: 250,
+    mlat_positions: 0,
+    origin_icao: null,
+    dest_icao: null,
+    origin_name: null,
+    dest_name: null,
+    airline_name: null,
   },
   other_flights: [],
   receiver_lat: 52.0,
@@ -93,8 +111,6 @@ describe('Flight page: failed position requests (A2612-64)', () => {
     stub({});
     await open();
     await waitFor(() => expect(card('positions').textContent).toContain('Position log (0)'));
-    await waitFor(() =>
-      expect(card('profile').textContent).toContain('no altitude / speed data'),
-    );
+    await waitFor(() => expect(card('profile').textContent).toContain('no altitude / speed data'));
   });
 });

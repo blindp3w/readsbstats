@@ -12,8 +12,11 @@ import { decodeLocal } from '@/lib/acarsLocal';
 import type { Vdl2Message } from '@/lib/types';
 
 const dec = new MessageDecoder();
-const mk = (label: string | null, body: string | null, extra: Partial<Vdl2Message> = {}): Vdl2Message =>
-  ({ id: 1, ts: 1_749_000_000, label, body, ...extra }) as Vdl2Message;
+const mk = (
+  label: string | null,
+  body: string | null,
+  extra: Partial<Vdl2Message> = {},
+): Vdl2Message => ({ id: 1, ts: 1_749_000_000, label, body, ...extra }) as Vdl2Message;
 
 // CRC-16/GENIBUS (poly 0x1021, init 0xFFFF, xorout 0xFFFF) — one of the two
 // checksum algorithms the library's ARINC-702 plugin accepts on H1 bodies.
@@ -21,7 +24,8 @@ function withCrc(data: string): string {
   let crc = 0xffff;
   for (const ch of data) {
     crc ^= ch.charCodeAt(0) << 8;
-    for (let i = 0; i < 8; i++) crc = crc & 0x8000 ? ((crc << 1) ^ 0x1021) & 0xffff : (crc << 1) & 0xffff;
+    for (let i = 0; i < 8; i++)
+      crc = crc & 0x8000 ? ((crc << 1) ^ 0x1021) & 0xffff : (crc << 1) & 0xffff;
   }
   return data + ((crc ^ 0xffff) & 0xffff).toString(16).toUpperCase().padStart(4, '0');
 }
@@ -46,13 +50,16 @@ const LOCAL_SAMPLES: [string, string][] = [
 ];
 
 describe('real library — local decoders still needed', () => {
-  it.each(LOCAL_SAMPLES)('label %s %j: airframes leaves it undecoded, local decoder handles it', (label, body) => {
-    const m = mk(label, body);
-    const raw = dec.decode({ label, text: body });
-    expect(raw.decoded).toBe(false);
-    expect(decodeAcars(m, dec)).toBeNull();
-    expect(decodeLocal(m)).not.toBeNull();
-  });
+  it.each(LOCAL_SAMPLES)(
+    'label %s %j: airframes leaves it undecoded, local decoder handles it',
+    (label, body) => {
+      const m = mk(label, body);
+      const raw = dec.decode({ label, text: body });
+      expect(raw.decoded).toBe(false);
+      expect(decodeAcars(m, dec)).toBeNull();
+      expect(decodeLocal(m)).not.toBeNull();
+    },
+  );
 });
 
 describe('real library — bodies that must keep decoding', () => {

@@ -129,4 +129,3 @@ describe('MapCommandBar auto-expand', () => {
     expect(screen.getByTestId('map-mobile-expanded')).toBeTruthy();
   });
 });
-

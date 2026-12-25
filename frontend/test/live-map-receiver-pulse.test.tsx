@@ -34,9 +34,25 @@ vi.mock('react-map-gl/maplibre', () => ({
 const { default: LiveMap } = await import('@/components/LiveMap');
 
 const AC = {
-  flight_id: 7, icao_hex: 'abc123', callsign: null, registration: null, aircraft_type: null,
-  category: null, primary_source: null, flags: 0, origin_icao: null, dest_icao: null, lat: 53,
-  lon: 22, ts: 1, alt_baro: null, gs: null, track: 0, source_type: null, seconds_ago: 1, trail: [],
+  flight_id: 7,
+  icao_hex: 'abc123',
+  callsign: null,
+  registration: null,
+  aircraft_type: null,
+  category: null,
+  primary_source: null,
+  flags: 0,
+  origin_icao: null,
+  dest_icao: null,
+  lat: 53,
+  lon: 22,
+  ts: 1,
+  alt_baro: null,
+  gs: null,
+  track: 0,
+  source_type: null,
+  seconds_ago: 1,
+  trail: [],
 } as const;
 
 function renderMap(receiver: [number, number] | null) {

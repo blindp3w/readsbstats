@@ -17,8 +17,14 @@ describe('IsolationPills', () => {
   it('clicking an inactive pill isolates that series', () => {
     const onChange = vi.fn();
     render(
-      <IsolationPills keys={KEYS} labels={LABELS} colors={COLORS}
-        isolated={null} onChange={onChange} testIdPrefix="t" />,
+      <IsolationPills
+        keys={KEYS}
+        labels={LABELS}
+        colors={COLORS}
+        isolated={null}
+        onChange={onChange}
+        testIdPrefix="t"
+      />,
     );
     fireEvent.click(screen.getByTestId('t-pill-ac_adsb'));
     expect(onChange).toHaveBeenCalledWith('ac_adsb');
@@ -27,8 +33,14 @@ describe('IsolationPills', () => {
   it('clicking the active pill clears isolation; aria-pressed reflects state', () => {
     const onChange = vi.fn();
     render(
-      <IsolationPills keys={KEYS} labels={LABELS} colors={COLORS}
-        isolated="ac_adsb" onChange={onChange} testIdPrefix="t" />,
+      <IsolationPills
+        keys={KEYS}
+        labels={LABELS}
+        colors={COLORS}
+        isolated="ac_adsb"
+        onChange={onChange}
+        testIdPrefix="t"
+      />,
     );
     expect(screen.getByTestId('t-pill-ac_adsb')).toHaveAttribute('aria-pressed', 'true');
     expect(screen.getByTestId('t-pill-ac_mlat')).toHaveAttribute('aria-pressed', 'false');
@@ -39,8 +51,14 @@ describe('IsolationPills', () => {
   it('falls back to the key when labels are shorter than keys', () => {
     const onChange = vi.fn();
     render(
-      <IsolationPills keys={['solo']} labels={[]} colors={[]}
-        isolated={null} onChange={onChange} testIdPrefix="t" />,
+      <IsolationPills
+        keys={['solo']}
+        labels={[]}
+        colors={[]}
+        isolated={null}
+        onChange={onChange}
+        testIdPrefix="t"
+      />,
     );
     const pill = screen.getByTestId('t-pill-solo');
     expect(pill).toHaveTextContent('solo');

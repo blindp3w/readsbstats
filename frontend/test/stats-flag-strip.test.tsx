@@ -10,10 +10,7 @@ const baseCounts: FlagCounts = {
   squawks: { '7700': 1, '7600': 0, '7500': 0 },
 };
 
-function renderStrip(
-  counts: FlagCounts = baseCounts,
-  window?: { from?: number; to?: number },
-) {
+function renderStrip(counts: FlagCounts = baseCounts, window?: { from?: number; to?: number }) {
   return render(
     <MemoryRouter>
       <FlagBadgeStrip counts={counts} window={window} />

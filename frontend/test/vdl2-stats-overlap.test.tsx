@@ -51,7 +51,9 @@ describe('Vdl2StatsCard overlap KPI', () => {
   it('shows the overlap tile when flights_overlap_pct is present', async () => {
     fixture = { ...BASE, flights_overlap_pct: 42.5 };
     renderCard();
-    await waitFor(() => expect(screen.getByTestId('vdl2-kpi-overlap').textContent).toContain('42.5%'));
+    await waitFor(() =>
+      expect(screen.getByTestId('vdl2-kpi-overlap').textContent).toContain('42.5%'),
+    );
   });
 
   it('hides the overlap tile when flights_overlap_pct is null', async () => {

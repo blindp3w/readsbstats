@@ -33,19 +33,37 @@ const FETCH_STUBS: Record<string, unknown> = {
   // /api/stats — field names must match StatsResponse exactly so TopChart normalisation
   // doesn't silently receive undefined for every dataset.
   [apiUrl('stats')]: {
-    total_flights: 0, total_positions: 0, unique_aircraft: 0, unique_airlines: 0,
-    db_size_bytes: null, oldest_flight: null,
-    flights_last_24h: 0, flights_last_7d: 0,
+    total_flights: 0,
+    total_positions: 0,
+    unique_aircraft: 0,
+    unique_airlines: 0,
+    db_size_bytes: null,
+    oldest_flight: null,
+    flights_last_24h: 0,
+    flights_last_7d: 0,
     source_breakdown: { adsb: 0, mlat: 0, other: 0 },
-    top_aircraft_types: [], top_airlines: [], top_countries: [],
-    frequent_aircraft: [], top_routes: [], top_airports: [],
-    hourly_distribution: [], daily_unique_aircraft: [], altitude_distribution: [],
-    military_flights: 0, interesting_flights: 0, anonymous_flights: 0,
-    heatmap: [], squawk_counts: {},
+    top_aircraft_types: [],
+    top_airlines: [],
+    top_countries: [],
+    frequent_aircraft: [],
+    top_routes: [],
+    top_airports: [],
+    hourly_distribution: [],
+    daily_unique_aircraft: [],
+    altitude_distribution: [],
+    military_flights: 0,
+    interesting_flights: 0,
+    anonymous_flights: 0,
+    heatmap: [],
+    squawk_counts: {},
     furthest_aircraft: null,
     lifetime: {
-      total_flights: 0, total_positions: 0, unique_aircraft: 0, unique_airlines: 0,
-      oldest_flight: null, db_size_bytes: null,
+      total_flights: 0,
+      total_positions: 0,
+      unique_aircraft: 0,
+      unique_airlines: 0,
+      oldest_flight: null,
+      db_size_bytes: null,
       source_breakdown: { adsb: 0, mlat: 0, other: 0 },
     },
   },
@@ -58,24 +76,53 @@ const FETCH_STUBS: Record<string, unknown> = {
   [apiUrl('flights')]: { total: 0, limit: 100, offset: 0, flights: [] },
   [apiUrl('dates')]: { dates: [] },
   [apiUrl('settings')]: {
-    lat: 52.0, lon: 21.0, max_range: 450, poll_interval: 5, flight_gap: 1800,
-    min_positions: 2, max_seen_pos: 60, max_speed_kts: 2000,
-    db_path: 'history.db', retention_days: 0, purge_interval: 3600,
-    photo_cache_days: 30, airspace_geojson: '(set)',
-    route_cache_days: 30, route_interval: 60, route_batch: 20, route_rate_limit: 1.0,
-    adsbx_enabled: 0, adsbx_interval: 60, adsbx_range: 250, adsbx_url: '',
-    metrics_enabled: 0, metrics_interval: 60, stats_json: '(default)',
-    health_heartbeat_warn_s: 120, health_heartbeat_crit_s: 300,
-    health_aircraft_gap_s: 600, health_noise_warn_db: -28, health_noise_crit_db: -25,
-    health_cpu_warn_pct: 80, health_cpu_crit_pct: 90,
-    health_baseline_weeks: 4, health_baseline_min_samples: 3,
-    health_msg_drop_pct: 50, health_aircraft_drop_pct: 25,
-    health_signal_drop_db: 3, health_gain_strong_pct: 5,
-    health_range_short_days: 7, health_range_long_days: 30, health_range_ratio: 0.85,
+    lat: 52.0,
+    lon: 21.0,
+    max_range: 450,
+    poll_interval: 5,
+    flight_gap: 1800,
+    min_positions: 2,
+    max_seen_pos: 60,
+    max_speed_kts: 2000,
+    db_path: 'history.db',
+    retention_days: 0,
+    purge_interval: 3600,
+    photo_cache_days: 30,
+    airspace_geojson: '(set)',
+    route_cache_days: 30,
+    route_interval: 60,
+    route_batch: 20,
+    route_rate_limit: 1.0,
+    adsbx_enabled: 0,
+    adsbx_interval: 60,
+    adsbx_range: 250,
+    adsbx_url: '',
+    metrics_enabled: 0,
+    metrics_interval: 60,
+    stats_json: '(default)',
+    health_heartbeat_warn_s: 120,
+    health_heartbeat_crit_s: 300,
+    health_aircraft_gap_s: 600,
+    health_noise_warn_db: -28,
+    health_noise_crit_db: -25,
+    health_cpu_warn_pct: 80,
+    health_cpu_crit_pct: 90,
+    health_baseline_weeks: 4,
+    health_baseline_min_samples: 3,
+    health_msg_drop_pct: 50,
+    health_aircraft_drop_pct: 25,
+    health_signal_drop_db: 3,
+    health_gain_strong_pct: 5,
+    health_range_short_days: 7,
+    health_range_long_days: 30,
+    health_range_ratio: 0.85,
     root_path: '/stats',
-    page_size: 100, max_page_size: 500,
-    telegram_token: 'not set', telegram_chat_id: 'not set',
-    telegram_summary_time: '21:00', telegram_units: 'metric',
+    page_size: 100,
+    max_page_size: 500,
+    telegram_token: 'not set',
+    telegram_chat_id: 'not set',
+    telegram_summary_time: '21:00',
+    telegram_units: 'metric',
     base_url: 'http://homepi.local/stats',
     // Audit-13 A13-101: SettingsPayload includes `time_format`. The
     // missing key meant Settings.tsx rendered `undefined` and App.tsx's
@@ -113,12 +160,28 @@ const FETCH_STUBS: Record<string, unknown> = {
   // to the detail query and the page crashed on `flight.icao_hex`.
   [apiUrl('flights/1')]: {
     flight: {
-      id: 1, icao_hex: 'aabbcc', callsign: 'LO281', registration: 'SP-LRF',
-      aircraft_type: 'B789', type_desc: 'Boeing 787-9', flags: 0, squawk: null,
-      primary_source: 'adsb', first_seen: 1_700_000_000, last_seen: 1_700_003_600,
-      duration_sec: 3600, max_alt_baro: null, max_gs: null, max_distance_nm: null,
-      total_positions: 0, adsb_positions: 0, mlat_positions: 0,
-      origin_icao: null, dest_icao: null, origin_name: null, dest_name: null,
+      id: 1,
+      icao_hex: 'aabbcc',
+      callsign: 'LO281',
+      registration: 'SP-LRF',
+      aircraft_type: 'B789',
+      type_desc: 'Boeing 787-9',
+      flags: 0,
+      squawk: null,
+      primary_source: 'adsb',
+      first_seen: 1_700_000_000,
+      last_seen: 1_700_003_600,
+      duration_sec: 3600,
+      max_alt_baro: null,
+      max_gs: null,
+      max_distance_nm: null,
+      total_positions: 0,
+      adsb_positions: 0,
+      mlat_positions: 0,
+      origin_icao: null,
+      dest_icao: null,
+      origin_name: null,
+      dest_name: null,
       airline_name: null,
     },
     other_flights: [],
@@ -249,16 +312,63 @@ const byText = (t: string | RegExp) => (r: RenderResult) => r.queryAllByText(t);
 const byTestId = (id: string) => (r: RenderResult) => r.queryAllByTestId(id);
 
 const PAGES: PageCase[] = [
-  { name: 'Settings', route: '/settings', importPath: '@/pages/Settings', marker: byText('history.db') },
-  { name: 'Feeders', route: '/feeders', importPath: '@/pages/Feeders', marker: byText(/No feeders configured/) },
-  { name: 'Watchlist', route: '/watchlist', importPath: '@/pages/Watchlist', marker: byText(/No entries yet/) },
-  { name: 'History', route: '/history', importPath: '@/pages/History', marker: byText('0 flights match') },
-  { name: 'Gallery', route: '/gallery', importPath: '@/pages/Gallery', marker: byText('No matching aircraft.') },
-  { name: 'Stats', route: '/', importPath: '@/pages/Stats', marker: byText('Receiver-wide flight aggregates.') },
-  { name: 'Metrics', route: '/metrics', importPath: '@/pages/Metrics', marker: byText('Receiver metrics') },
-  { name: 'Aircraft', route: '/aircraft/aabbcc', importPath: '@/pages/Aircraft', routeTemplate: '/aircraft/:icao', marker: byText('back to history') },
+  {
+    name: 'Settings',
+    route: '/settings',
+    importPath: '@/pages/Settings',
+    marker: byText('history.db'),
+  },
+  {
+    name: 'Feeders',
+    route: '/feeders',
+    importPath: '@/pages/Feeders',
+    marker: byText(/No feeders configured/),
+  },
+  {
+    name: 'Watchlist',
+    route: '/watchlist',
+    importPath: '@/pages/Watchlist',
+    marker: byText(/No entries yet/),
+  },
+  {
+    name: 'History',
+    route: '/history',
+    importPath: '@/pages/History',
+    marker: byText('0 flights match'),
+  },
+  {
+    name: 'Gallery',
+    route: '/gallery',
+    importPath: '@/pages/Gallery',
+    marker: byText('No matching aircraft.'),
+  },
+  {
+    name: 'Stats',
+    route: '/',
+    importPath: '@/pages/Stats',
+    marker: byText('Receiver-wide flight aggregates.'),
+  },
+  {
+    name: 'Metrics',
+    route: '/metrics',
+    importPath: '@/pages/Metrics',
+    marker: byText('Receiver metrics'),
+  },
+  {
+    name: 'Aircraft',
+    route: '/aircraft/aabbcc',
+    importPath: '@/pages/Aircraft',
+    routeTemplate: '/aircraft/:icao',
+    marker: byText('back to history'),
+  },
   // flight-map-card only renders once the detail query has resolved against the stub.
-  { name: 'Flight', route: '/flight/1', importPath: '@/pages/Flight', routeTemplate: '/flight/:id', marker: byTestId('flight-map-card') },
+  {
+    name: 'Flight',
+    route: '/flight/1',
+    importPath: '@/pages/Flight',
+    routeTemplate: '/flight/:id',
+    marker: byTestId('flight-map-card'),
+  },
   // Map: LiveMap is mocked in test/setup.ts so the page is now safe to smoke.
   { name: 'Map', route: '/map', importPath: '@/pages/Map', marker: byTestId('map-mode-live') },
 ];
@@ -287,11 +397,14 @@ describe('Map page — command bar', () => {
       );
       // First Map render in the suite cold-loads its lazy chunk; under full-suite
       // load that can exceed waitFor's 1 s default, so allow more headroom here.
-      await waitFor(() => {
-        expect(result.queryAllByTestId('map-mode-live').length).toBeGreaterThan(0);
-        expect(result.queryAllByTestId('map-mode-rewind').length).toBeGreaterThan(0);
-        expect(result.queryAllByTestId('map-mode-hist').length).toBeGreaterThan(0);
-      }, { timeout: 10000 });
+      await waitFor(
+        () => {
+          expect(result.queryAllByTestId('map-mode-live').length).toBeGreaterThan(0);
+          expect(result.queryAllByTestId('map-mode-rewind').length).toBeGreaterThan(0);
+          expect(result.queryAllByTestId('map-mode-hist').length).toBeGreaterThan(0);
+        },
+        { timeout: 10000 },
+      );
     } finally {
       console.error = orig;
     }
@@ -381,11 +494,13 @@ describe('Page smoke — renders without throwing', () => {
         // fallback shows up, then assert the fallback is absent and the
         // marker is visible (a crash can no longer pass as "mounted").
         const crashed = () => result.queryByText('Something went wrong') !== null;
-        await waitFor(
-          () => expect(crashed() || page.marker(result).length > 0).toBe(true),
-          { timeout: 5000 },
-        );
-        expect(crashed(), `${page.name} hit the ErrorBoundary: ${result.container.textContent}`).toBe(false);
+        await waitFor(() => expect(crashed() || page.marker(result).length > 0).toBe(true), {
+          timeout: 5000,
+        });
+        expect(
+          crashed(),
+          `${page.name} hit the ErrorBoundary: ${result.container.textContent}`,
+        ).toBe(false);
         expect(page.marker(result).length).toBeGreaterThan(0);
       } finally {
         console.error = orig;

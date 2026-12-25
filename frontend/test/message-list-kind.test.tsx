@@ -14,7 +14,10 @@ function renderList(msg: Vdl2Message, decode?: (m: Vdl2Message) => DecodedAcars 
 }
 
 const acmsRow = {
-  id: 1, ts: 1_749_000_000, label: 'H1', body: '#DFBABS011DA_S UAAAEPWA2',
+  id: 1,
+  ts: 1_749_000_000,
+  label: 'H1',
+  body: '#DFBABS011DA_S UAAAEPWA2',
 } as Vdl2Message;
 
 describe('MessageList body-kind chip', () => {
@@ -25,7 +28,11 @@ describe('MessageList body-kind chip', () => {
 
   it('shows a category chip for a dumpvdl2 row whose H1 prefix was stripped into sublabel', () => {
     renderList({
-      id: 4, ts: 1_749_000_000, label: 'H1', sublabel: 'M1', mfi: null,
+      id: 4,
+      ts: 1_749_000_000,
+      label: 'H1',
+      sublabel: 'M1',
+      mfi: null,
       body: 'POSN52081E020017,...',
     } as Vdl2Message);
     expect(screen.getByTestId('vdl2-kind').textContent).toBe('FMS position/route');
@@ -45,7 +52,9 @@ describe('MessageList body-kind chip', () => {
 
   it('suppresses the chip when the row already has a filed_route line', () => {
     renderList({
-      id: 3, ts: 1_749_000_000, label: 'H1',
+      id: 3,
+      ts: 1_749_000_000,
+      label: 'H1',
       body: '#M1BPOSN52086E019235...',
       filed_route: { dep: 'EPWA', arr: 'EHAM' },
     } as Vdl2Message);

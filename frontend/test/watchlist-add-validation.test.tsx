@@ -68,7 +68,14 @@ describe('Watchlist add-form POST', () => {
       if (url.includes('/api/watchlist')) {
         body =
           method === 'POST'
-            ? { id: 9, match_type: 'icao', value: '3c4b17', label: null, created_at: 0, airborne: false }
+            ? {
+                id: 9,
+                match_type: 'icao',
+                value: '3c4b17',
+                label: null,
+                created_at: 0,
+                airborne: false,
+              }
             : { entries: [] };
       }
       return new Response(JSON.stringify(body), {
@@ -118,13 +125,16 @@ describe('Watchlist add-form POST', () => {
     });
   });
 
-  it.each([['3c4b1'], ['3c4b177']])('rejects %s (not exactly 6 hex chars) without POSTing', async (v) => {
-    const fetchMock = stub();
-    renderPage();
-    fireEvent.change(await screen.findByTestId('watchlist-value'), { target: { value: v } });
-    fireEvent.submit(screen.getByTestId('watchlist-add-form'));
-    const err = await screen.findByTestId('watchlist-form-error');
-    expect(err.textContent).toContain('6 hexadecimal');
-    expect(posts(fetchMock).length).toBe(0);
-  });
+  it.each([['3c4b1'], ['3c4b177']])(
+    'rejects %s (not exactly 6 hex chars) without POSTing',
+    async (v) => {
+      const fetchMock = stub();
+      renderPage();
+      fireEvent.change(await screen.findByTestId('watchlist-value'), { target: { value: v } });
+      fireEvent.submit(screen.getByTestId('watchlist-add-form'));
+      const err = await screen.findByTestId('watchlist-form-error');
+      expect(err.textContent).toContain('6 hexadecimal');
+      expect(posts(fetchMock).length).toBe(0);
+    },
+  );
 });

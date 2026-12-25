@@ -23,7 +23,9 @@ describe('oooiTimeline', () => {
   });
   it('rejects absurd taxi legs and negative taxi', () => {
     const items = buildTimeline({ out: '0000', off: '1000', on: '1100', in: '1050' });
-    const names = items.filter((i) => i.type === 'connector').map((c) => (c as { name: string | null }).name);
+    const names = items
+      .filter((i) => i.type === 'connector')
+      .map((c) => (c as { name: string | null }).name);
     expect(names).toEqual([null, 'Airborne', null]);
   });
   // A2611-34 — taxi legs crossing 00:00 UTC must not be dropped.

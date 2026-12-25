@@ -18,7 +18,7 @@ describe('haversineNm', () => {
   it('Warsaw → JFK ≈ 3700 nm', () => {
     // WAW 52.166°N 20.967°E ; JFK 40.640°N -73.778°E
     // Great-circle ~3697 nm. Verified against backend src/readsbstats/geo.py.
-    const d = haversineNm(52.166, 20.967, 40.640, -73.778);
+    const d = haversineNm(52.166, 20.967, 40.64, -73.778);
     expect(d).toBeGreaterThan(3650);
     expect(d).toBeLessThan(3750);
   });
@@ -55,7 +55,12 @@ describe('bearingFromReceiver', () => {
   });
 
   it('returns values in [0, 360)', () => {
-    for (const [lat, lon] of [[-10, -10], [10, -10], [-10, 10], [10, 10]] as const) {
+    for (const [lat, lon] of [
+      [-10, -10],
+      [10, -10],
+      [-10, 10],
+      [10, 10],
+    ] as const) {
       const b = bearingFromReceiver(0, 0, lat, lon);
       expect(b).toBeGreaterThanOrEqual(0);
       expect(b).toBeLessThan(360);

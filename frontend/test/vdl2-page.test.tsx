@@ -23,14 +23,16 @@ interface StubResponses {
 
 function stubFetch(r: StubResponses) {
   globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
-    const url = typeof input === 'string' ? input : (input as Request).url ?? String(input);
+    const url = typeof input === 'string' ? input : ((input as Request).url ?? String(input));
     let body: unknown = {};
     const available = r.available ?? r.vdl2_enabled ?? false;
     if (url.includes('/api/settings')) body = { vdl2_enabled: r.vdl2_enabled ?? false };
     else if (url.includes('/api/health'))
       body = { status: 'ok', vdl2: { enabled: r.vdl2_enabled ?? false, available } };
-    else if (url.includes('/api/vdl2/stats')) body = r.stats ?? { total: 0, last_hour: 0, aircraft: 0 };
-    else if (url.includes('/api/vdl2/messages')) body = { messages: r.messages ?? [], next_before_id: null };
+    else if (url.includes('/api/vdl2/stats'))
+      body = r.stats ?? { total: 0, last_hour: 0, aircraft: 0 };
+    else if (url.includes('/api/vdl2/messages'))
+      body = { messages: r.messages ?? [], next_before_id: null };
     else if (url.includes('/api/live')) body = { count: 0, aircraft: [] };
     return new Response(JSON.stringify(body), {
       status: 200,
@@ -93,9 +95,16 @@ describe('Vdl2 page', () => {
       stats: { total: 5, last_hour: 2, aircraft: 3 },
       messages: [
         {
-          id: 1, ts: 1_749_065_117, icao_hex: '48e95d', registration: 'SP-LYF',
-          flight: 'LO6550', label: 'H1', freq: 136.725, dsta: 'EPWA',
-          body: 'depart EPWA gate 12', decoder: 'vdlm2dec',
+          id: 1,
+          ts: 1_749_065_117,
+          icao_hex: '48e95d',
+          registration: 'SP-LYF',
+          flight: 'LO6550',
+          label: 'H1',
+          freq: 136.725,
+          dsta: 'EPWA',
+          body: 'depart EPWA gate 12',
+          decoder: 'vdlm2dec',
         },
       ],
     });
@@ -119,7 +128,7 @@ describe('Vdl2 page', () => {
 
   it('shows an error state when settings fail to load', async () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
-      const url = typeof input === 'string' ? input : (input as Request).url ?? String(input);
+      const url = typeof input === 'string' ? input : ((input as Request).url ?? String(input));
       if (url.includes('/api/settings')) return new Response('boom', { status: 500 });
       return new Response(JSON.stringify({}), {
         status: 200,
@@ -179,8 +188,12 @@ describe('Vdl2 page partial-blocks toggle', () => {
 
 describe('Vdl2StatsCard self-gating', () => {
   it('makes no /api/vdl2/stats call when disabled', () => {
-    const fetchSpy = vi.fn(async () =>
-      new Response(JSON.stringify({}), { status: 200, headers: { 'Content-Type': 'application/json' } }),
+    const fetchSpy = vi.fn(
+      async () =>
+        new Response(JSON.stringify({}), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
     );
     globalThis.fetch = fetchSpy as unknown as typeof fetch;
     render(
@@ -232,15 +245,22 @@ describe('Vdl2 page pre-freeze fixes', () => {
   // Like stubFetch, but lets a test force individual endpoints to fail.
   function stubFailing(fail: { health?: boolean; stats?: boolean }) {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
-      const url = typeof input === 'string' ? input : (input as Request).url ?? String(input);
+      const url = typeof input === 'string' ? input : ((input as Request).url ?? String(input));
       const json = (b: unknown) =>
-        new Response(JSON.stringify(b), { status: 200, headers: { 'Content-Type': 'application/json' } });
+        new Response(JSON.stringify(b), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
       if (url.includes('/api/settings')) return json({ vdl2_enabled: true });
       if (url.includes('/api/health')) {
-        return fail.health ? new Response('boom', { status: 500 }) : json({ vdl2: { available: true } });
+        return fail.health
+          ? new Response('boom', { status: 500 })
+          : json({ vdl2: { available: true } });
       }
       if (url.includes('/api/vdl2/stats')) {
-        return fail.stats ? new Response('boom', { status: 500 }) : json({ total: 1, last_hour: 1, aircraft: 1 });
+        return fail.stats
+          ? new Response('boom', { status: 500 })
+          : json({ total: 1, last_hour: 1, aircraft: 1 });
       }
       if (url.includes('/api/vdl2/messages')) return json({ messages: [], next_before_id: null });
       return json({});
@@ -271,7 +291,10 @@ describe('Vdl2 page pre-freeze fixes', () => {
       </QueryClientProvider>,
     );
     await waitFor(() => expect(fetchUrls().some((u) => u.includes('summary=true'))).toBe(true));
-    const keys = client.getQueryCache().getAll().map((q) => JSON.stringify(q.queryKey));
+    const keys = client
+      .getQueryCache()
+      .getAll()
+      .map((q) => JSON.stringify(q.queryKey));
     expect(keys).not.toContain(JSON.stringify(['vdl2-stats']));
   });
 
@@ -376,7 +399,11 @@ describe('Vdl2 page pre-freeze fixes', () => {
       // Input reflects every keystroke immediately…
       expect(input.value).toBe('SP-');
       // …but no request fires for the intermediate values.
-      expect(messageUrls().slice(before).some((u) => u.includes('reg='))).toBe(false);
+      expect(
+        messageUrls()
+          .slice(before)
+          .some((u) => u.includes('reg=')),
+      ).toBe(false);
       await waitFor(() => expect(messageUrls().some((u) => u.includes('reg=SP-'))).toBe(true), {
         timeout: 2000,
       });
@@ -401,7 +428,7 @@ describe('Vdl2 page availability gating (batch 3 F1)', () => {
 
   it('makes no /api/vdl2/* request while the health check is still loading', async () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
-      const url = typeof input === 'string' ? input : (input as Request).url ?? String(input);
+      const url = typeof input === 'string' ? input : ((input as Request).url ?? String(input));
       if (url.includes('/api/health')) return new Promise<Response>(() => {});
       return new Response(JSON.stringify({ vdl2_enabled: true }), {
         status: 200,

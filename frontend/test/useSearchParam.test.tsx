@@ -12,9 +12,7 @@ import { useSearchParam, useSearchParamBatch } from '@/hooks/useSearchParam';
 // update in the SPA).
 
 function wrap(initial = '/'): FC<{ children: ReactNode }> {
-  return ({ children }) => (
-    <MemoryRouter initialEntries={[initial]}>{children}</MemoryRouter>
-  );
+  return ({ children }) => <MemoryRouter initialEntries={[initial]}>{children}</MemoryRouter>;
 }
 
 describe('useSearchParam', () => {

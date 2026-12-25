@@ -146,7 +146,6 @@ describe('clockFormat store — seed vs override (A2612-08)', () => {
 });
 
 describe('clockFormat store', () => {
-
   it('persists changes to localStorage under the override key', () => {
     useClockStore.getState().setClockFormat('12h');
     expect(localStorage.getItem(CLOCK_FORMAT_OVERRIDE_KEY)).toBe('12h');

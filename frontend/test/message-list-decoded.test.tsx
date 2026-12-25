@@ -17,9 +17,9 @@ describe('MessageList decoded rendering (Layout A)', () => {
         <MessageList messages={[msg]} decode={decode} />
       </TooltipProvider>,
     );
-    expect(screen.getByText('ON Report')).toBeTruthy();          // description
-    expect(screen.getByText('LIMC')).toBeTruthy();               // chip value
-    expect(screen.getByText('LIMCEPMO1009')).toBeTruthy();       // raw still present
+    expect(screen.getByText('ON Report')).toBeTruthy(); // description
+    expect(screen.getByText('LIMC')).toBeTruthy(); // chip value
+    expect(screen.getByText('LIMCEPMO1009')).toBeTruthy(); // raw still present
   });
 
   it('shows raw only for an undecoded body', () => {

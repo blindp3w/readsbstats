@@ -97,7 +97,9 @@ function SegmentView({ seg }: { seg: Segment }) {
                   </span>
                 )}
                 <span className="font-mono text-[var(--color-text)]">{w.name}</span>
-                {w.detail && <span className="text-[10px] text-[var(--color-text-dim)]">{w.detail}</span>}
+                {w.detail && (
+                  <span className="text-[10px] text-[var(--color-text-dim)]">{w.detail}</span>
+                )}
               </li>
             ))}
             {seg.more > 0 && <li className="text-[var(--color-text-dim)]">+{seg.more} more</li>}
@@ -122,7 +124,10 @@ function SegmentView({ seg }: { seg: Segment }) {
             <tbody>
               {seg.rows.map((r, i) => (
                 <tr key={i} className="border-t border-[var(--color-border-default)] align-top">
-                  <th scope="row" className="whitespace-nowrap pr-3 text-left font-mono font-normal">
+                  <th
+                    scope="row"
+                    className="whitespace-nowrap pr-3 text-left font-mono font-normal"
+                  >
                     {r.runway}
                   </th>
                   <td className="break-words">

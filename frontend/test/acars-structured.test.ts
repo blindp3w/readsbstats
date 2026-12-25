@@ -1,12 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { MessageDecoder } from '@airframes/acars-decoder';
 import { decodeAcars, type DecodedAcars } from '@/lib/acarsDecode';
-import {
-  classifyItem,
-  formatPosition,
-  parseRoute,
-  structureItems,
-} from '@/lib/acarsStructured';
+import { classifyItem, formatPosition, parseRoute, structureItems } from '@/lib/acarsStructured';
 import type { Vdl2Message } from '@/lib/types';
 
 const dec = new MessageDecoder();
@@ -17,7 +12,8 @@ function withCrc(data: string): string {
   let crc = 0xffff;
   for (const ch of data) {
     crc ^= ch.charCodeAt(0) << 8;
-    for (let i = 0; i < 8; i++) crc = crc & 0x8000 ? ((crc << 1) ^ 0x1021) & 0xffff : (crc << 1) & 0xffff;
+    for (let i = 0; i < 8; i++)
+      crc = crc & 0x8000 ? ((crc << 1) ^ 0x1021) & 0xffff : (crc << 1) & 0xffff;
   }
   return data + ((crc ^ 0xffff) & 0xffff).toString(16).toUpperCase().padStart(4, '0');
 }
@@ -82,7 +78,9 @@ describe('classifyItem', () => {
     expect(classifyItem(item('runway_landing_data', 'L', 'no colon here')).kind).toBe('chip');
   });
   it('position', () => {
-    expect(classifyItem(item('aircraft_position', 'Aircraft Position', '52.135 N, 20.028 E'))).toEqual({
+    expect(
+      classifyItem(item('aircraft_position', 'Aircraft Position', '52.135 N, 20.028 E')),
+    ).toEqual({
       kind: 'position',
       text: '52.135°N 20.028°E',
       label: 'Aircraft Position',
@@ -133,14 +131,18 @@ describe('classifyItem', () => {
     });
   });
   it('landing data without a matching raw entry falls back to the text', () => {
-    const seg = classifyItem(item('runway_landing_data', 'L', '11: 2800 feet'), { landing_runways: 'junk' });
+    const seg = classifyItem(item('runway_landing_data', 'L', '11: 2800 feet'), {
+      landing_runways: 'junk',
+    });
     expect(seg).toEqual({
       kind: 'landing',
       rows: [{ runway: '11', parts: [{ label: 'Data', value: '2800 feet' }] }],
     });
   });
   it('ignores hostile raw shapes', () => {
-    const raw = { landing_runways: [null, 5, { runway: 29, length: 'x' }, { runway: '11', length: NaN }] };
+    const raw = {
+      landing_runways: [null, 5, { runway: 29, length: 'x' }, { runway: '11', length: NaN }],
+    };
     const seg = classifyItem(item('runway_landing_data', 'L', '11: 2800 feet'), raw);
     expect(seg).toMatchObject({ kind: 'landing', rows: [{ parts: [{ label: 'Data' }] }] });
   });
@@ -148,22 +150,40 @@ describe('classifyItem', () => {
 
 describe('structureItems with the real decoder', () => {
   it('H1 POSN: position, route, plain chips for the rest', () => {
-    const d = decodeAcars(mk('H1', withCrc('POSN52081E020017,ABESI,085321,370,ASKIL,090000,XIMAL,M52,28049,1070'), { sublabel: 'M1' }), dec)!;
+    const d = decodeAcars(
+      mk('H1', withCrc('POSN52081E020017,ABESI,085321,370,ASKIL,090000,XIMAL,M52,28049,1070'), {
+        sublabel: 'M1',
+      }),
+      dec,
+    )!;
     const segs = structureItems(d);
     const kinds = segs.map((s) => s.kind);
     expect(kinds).toContain('position');
     expect(kinds).toContain('route');
     expect(kinds).toContain('chip');
     const route = segs.find((s) => s.kind === 'route');
-    expect(route && route.kind === 'route' && route.waypoints.map((w) => w.name)).toEqual(['ABESI', 'ASKIL', 'XIMAL']);
+    expect(route && route.kind === 'route' && route.waypoints.map((w) => w.name)).toEqual([
+      'ABESI',
+      'ASKIL',
+      'XIMAL',
+    ]);
   });
   it('label 11 landing runways merge into one table', () => {
-    const d = decodeAcars(mk('11', 'LRW01,EPWA LANDING RUNWAYS,\r\n11  2800\r\n29  3690\r\n'), dec)!;
+    const d = decodeAcars(
+      mk('11', 'LRW01,EPWA LANDING RUNWAYS,\r\n11  2800\r\n29  3690\r\n'),
+      dec,
+    )!;
     const segs = structureItems(d);
     const landing = segs.filter((s) => s.kind === 'landing');
     expect(landing).toHaveLength(1);
-    expect(landing[0].kind === 'landing' && landing[0].rows.map((r) => r.runway)).toEqual(['11', '29']);
-    expect(landing[0].kind === 'landing' && landing[0].rows[0].parts[0]).toEqual({ label: 'Length', value: '2,800 ft' });
+    expect(landing[0].kind === 'landing' && landing[0].rows.map((r) => r.runway)).toEqual([
+      '11',
+      '29',
+    ]);
+    expect(landing[0].kind === 'landing' && landing[0].rows[0].parts[0]).toEqual({
+      label: 'Length',
+      value: '2,800 ft',
+    });
   });
   it('is cached per decoded object', () => {
     const d: DecodedAcars = { description: 'x', items: [item('icao', 'A', 'B')] };

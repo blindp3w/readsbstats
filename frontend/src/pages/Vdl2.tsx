@@ -32,7 +32,11 @@ export default function Vdl2Page() {
     staleTime: 60_000,
   });
   const enabled = settingsQ.data?.vdl2_enabled === true;
-  const { available, isLoading: healthLoading, isError: healthError } = useVdl2Health({
+  const {
+    available,
+    isLoading: healthLoading,
+    isError: healthError,
+  } = useVdl2Health({
     recheckMs: enabled ? 30_000 : undefined,
   });
   // Only hit /api/vdl2/* once the DB is known to be reachable: while health is
@@ -147,8 +151,7 @@ export default function Vdl2Page() {
     return (
       <div className="mx-auto max-w-5xl px-4 py-6" data-testid="page-vdl2">
         <Alert variant="warn" data-testid="vdl2-status-error">
-          Couldn’t load the VDL2 status (health check failed). Trying again
-          every 30 seconds.
+          Couldn’t load the VDL2 status (health check failed). Trying again every 30 seconds.
         </Alert>
       </div>
     );
@@ -206,7 +209,10 @@ export default function Vdl2Page() {
           {stats.data ? stats.data.aircraft.toLocaleString() : '—'} aircraft
         </Badge>
         {stats.isError && !stats.data && (
-          <span className="self-center text-xs text-[var(--color-text-dim)]" data-testid="vdl2-stats-error">
+          <span
+            className="self-center text-xs text-[var(--color-text-dim)]"
+            data-testid="vdl2-stats-error"
+          >
             Stats unavailable
           </span>
         )}

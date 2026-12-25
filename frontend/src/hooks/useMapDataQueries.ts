@@ -124,7 +124,12 @@ export function useMapDataQueries(playback: MapDataPlayback): MapDataQueries {
     // HIST keys on the raw time: the exposed histAt is re-clamped on every
     // nowSec tick at the oldest edge, which would refetch (and blank the map,
     // see snapshotData) every 10 s while parked (A2612-09).
-    queryKey: [MAP_SNAPSHOT_KEY, mode, mode === 'rewind' ? rewindOffsetSec : null, histAtKey ?? null],
+    queryKey: [
+      MAP_SNAPSHOT_KEY,
+      mode,
+      mode === 'rewind' ? rewindOffsetSec : null,
+      histAtKey ?? null,
+    ],
     queryFn: ({ signal }) => {
       const qs = new URLSearchParams({ trail: '20' });
       let at: number | null = null;
@@ -135,8 +140,7 @@ export function useMapDataQueries(playback: MapDataPlayback): MapDataQueries {
           histAtKey != null && maxRewindSec != null
             ? clampHist(histAtKey, Math.floor(Date.now() / 1000), maxRewindSec)
             : histAt;
-      }
-      else if (mode === 'rewind') at = Math.floor(Date.now() / 1000) - rewindOffsetSec;
+      } else if (mode === 'rewind') at = Math.floor(Date.now() / 1000) - rewindOffsetSec;
       if (at != null) qs.set('at', String(at));
       return apiJson<SnapshotResp>(`map/snapshot?${qs.toString()}`, { signal });
     },
@@ -195,8 +199,7 @@ export function useMapDataQueries(playback: MapDataPlayback): MapDataQueries {
 
   const vdl2PositionsQ = useQuery<Vdl2PositionsResponse>({
     queryKey: ['map-vdl2-positions', VDL2_MAP_WINDOW_MIN],
-    queryFn: () =>
-      apiJson<Vdl2PositionsResponse>(`vdl2/positions?minutes=${VDL2_MAP_WINDOW_MIN}`),
+    queryFn: () => apiJson<Vdl2PositionsResponse>(`vdl2/positions?minutes=${VDL2_MAP_WINDOW_MIN}`),
     enabled: showVdl2 && vdl2Available,
     refetchInterval: 30_000,
     staleTime: 30_000,

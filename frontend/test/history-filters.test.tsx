@@ -14,11 +14,12 @@ import { TooltipProvider } from '@/components/ui/Tooltip';
 import History from '@/pages/History';
 
 function setupFetchStub() {
-  globalThis.fetch = vi.fn(async () =>
-    new Response(JSON.stringify({ total: 0, limit: 100, offset: 0, flights: [] }), {
-      status: 200,
-      headers: { 'Content-Type': 'application/json' },
-    }),
+  globalThis.fetch = vi.fn(
+    async () =>
+      new Response(JSON.stringify({ total: 0, limit: 100, offset: 0, flights: [] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
   ) as unknown as typeof fetch;
 }
 
@@ -193,11 +194,12 @@ describe('History query params (A2612-45)', () => {
     total_positions: 100,
   };
   function stubWithFlight() {
-    globalThis.fetch = vi.fn(async () =>
-      new Response(JSON.stringify({ total: 500, limit: 100, offset: 0, flights: [F] }), {
-        status: 200,
-        headers: { 'Content-Type': 'application/json' },
-      }),
+    globalThis.fetch = vi.fn(
+      async () =>
+        new Response(JSON.stringify({ total: 500, limit: 100, offset: 0, flights: [F] }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
     ) as unknown as typeof fetch;
   }
   const lastParams = () => new URLSearchParams(flightsUrls().at(-1)!.split('?')[1]);
@@ -257,7 +259,9 @@ describe('History has_acars param vs the VDL2 config flag', () => {
         return Promise.resolve(new Response(JSON.stringify({ vdl2: {} }), { status: 200 }));
       }
       return Promise.resolve(
-        new Response(JSON.stringify({ total: 0, limit: 100, offset: 0, flights: [] }), { status: 200 }),
+        new Response(JSON.stringify({ total: 0, limit: 100, offset: 0, flights: [] }), {
+          status: 200,
+        }),
       );
     }) as unknown as typeof fetch;
   }

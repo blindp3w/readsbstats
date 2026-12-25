@@ -80,7 +80,10 @@ describe('useBasemapStyle', () => {
   });
 
   it('drops non-https tile URLs and falls back when none remain', async () => {
-    apiJsonMock.mockResolvedValue({ tiles: ['http://evil.example/{z}/{x}/{y}.png', 42], keyed: true });
+    apiJsonMock.mockResolvedValue({
+      tiles: ['http://evil.example/{z}/{x}/{y}.png', 42],
+      keyed: true,
+    });
     const { result } = renderHook(() => useBasemapStyle(), { wrapper: makeWrapper() });
     await waitFor(() => expect(tilesOf(result.current)).toEqual(CARTO_KEYLESS_TILES));
   });

@@ -19,11 +19,12 @@ describe('apiFetch', () => {
   beforeEach(() => {
     vi.stubGlobal(
       'fetch',
-      vi.fn(async (_url: string, init?: RequestInit) =>
-        new Response(JSON.stringify({ ok: true, method: init?.method, headers: init?.headers }), {
-          status: 200,
-          headers: { 'content-type': 'application/json' },
-        }),
+      vi.fn(
+        async (_url: string, init?: RequestInit) =>
+          new Response(JSON.stringify({ ok: true, method: init?.method, headers: init?.headers }), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          }),
       ),
     );
   });
@@ -61,9 +62,13 @@ describe('apiFetch', () => {
   it('surfaces the server {detail} in the ApiError (message + .detail)', async () => {
     vi.stubGlobal(
       'fetch',
-      vi.fn(async () =>
-        new Response(JSON.stringify({ detail: 'invalid registration' }),
-          { status: 400, statusText: 'Bad Request' })),
+      vi.fn(
+        async () =>
+          new Response(JSON.stringify({ detail: 'invalid registration' }), {
+            status: 400,
+            statusText: 'Bad Request',
+          }),
+      ),
     );
     let err: unknown;
     try {
@@ -81,7 +86,9 @@ describe('apiFetch', () => {
 
   it('preserves caller-supplied headers alongside X-Requested-With', async () => {
     await apiFetch('watchlist', {
-      method: 'POST', body: '{}', headers: { 'Content-Type': 'application/json' },
+      method: 'POST',
+      body: '{}',
+      headers: { 'Content-Type': 'application/json' },
     });
     const init = (fetch as unknown as ReturnType<typeof vi.fn>).mock.calls[0][1] as RequestInit;
     const headers = new Headers(init.headers);

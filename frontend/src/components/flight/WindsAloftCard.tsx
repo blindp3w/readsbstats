@@ -41,7 +41,9 @@ export function WindsAloftCard({ fixes }: { fixes: Vdl2Position[] }) {
                   <TD className="tabnum whitespace-nowrap text-xs">
                     {r.wind_dir != null || r.wind_kt != null
                       ? [
-                          r.wind_dir != null ? `${String(Math.round(r.wind_dir)).padStart(3, '0')}°` : null,
+                          r.wind_dir != null
+                            ? `${String(Math.round(r.wind_dir)).padStart(3, '0')}°`
+                            : null,
                           r.wind_kt != null ? fmtSpd(r.wind_kt) : null,
                         ]
                           .filter(Boolean)
