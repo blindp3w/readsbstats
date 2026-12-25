@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import math
 import re
+import unicodedata
 
 SQLITE_INT_MIN = -(2**63)
 SQLITE_INT_MAX = 2**63 - 1
@@ -64,6 +65,21 @@ def clean_short_text(value: object, limit: int) -> str | None:
     if not value:
         return None
     return value[:limit].rstrip()
+
+
+# Characters that show nothing but are not in Unicode's format category:
+# combining grapheme joiner, Hangul and Khmer fillers, variation selectors.
+_BLANK_RE = re.compile("[\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u3164\uffa0"
+                       "\ufe00-\ufe0f\U000e0100-\U000e01ef]")
+
+
+def strip_invisible(value: str) -> str:
+    """Remove characters a reader cannot see: format characters (zero-width,
+    text direction, tag letters), blank fillers, private use and lone
+    surrogates. For text handed to a language model, where hidden characters
+    can carry instructions."""
+    return "".join(ch for ch in _BLANK_RE.sub("", value)
+                   if unicodedata.category(ch) not in ("Cf", "Co", "Cs"))
 
 
 def coerce_metric_scalar(value: object) -> int | float | None:

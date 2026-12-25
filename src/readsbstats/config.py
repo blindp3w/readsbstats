@@ -349,6 +349,29 @@ MAP_TRAIL_WINDOW_SECONDS = _int(
 # Bind host/port are uvicorn CLI flags (systemd unit, scripts/dev.sh), not env vars.
 ROOT_PATH          = os.getenv(*_register("root_path", "RSBS_ROOT_PATH", "/stats", "ROOT_PATH"))          # reverse-proxy subpath
 
+
+_HOST_NAME_RE = re.compile(r"[a-z0-9_]([a-z0-9_-]*[a-z0-9_])?(\.[a-z0-9_]([a-z0-9_-]*[a-z0-9_])?)*")
+
+
+def _host_names(name: str) -> frozenset[str] | None:
+    """A comma-separated list of host names; None when unset or blank.
+
+    An invalid entry is dropped. If none is left the result is an empty set,
+    not None: a typo must not switch the check off."""
+    entries = [e.strip().lower().removesuffix(".") for e in os.getenv(name, "").split(",")]
+    entries = [e for e in entries if e]
+    if not entries:
+        return None
+    for e in entries:
+        if not _HOST_NAME_RE.fullmatch(e):
+            print(f"ERROR: {name}: ignoring {e!r}; use bare host names "
+                  "(no scheme, port, path or wildcard)", file=sys.stderr)
+    return frozenset(e for e in entries if _HOST_NAME_RE.fullmatch(e))
+
+
+# Host names the web app answers to; None = any. See web._AllowedHostsMiddleware.
+ALLOWED_HOSTS      = _host_names("RSBS_ALLOWED_HOSTS")
+
 # ---------------------------------------------------------------------------
 # UI
 # ---------------------------------------------------------------------------

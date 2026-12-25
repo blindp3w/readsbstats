@@ -23,18 +23,22 @@ def api_stats(
 ) -> dict:
     filtered = from_ts is not None or to_ts is not None
     cache_key = "stats" if not filtered else f"stats:{from_ts}:{to_ts}"
-    cached = cache._get_cache(cache_key)
+    # A result computed while the window was still open lacks its last flights:
+    # once the window has closed ("yesterday"), compute it again (A2612-77).
+    closed_at = to_ts if to_ts is not None and to_ts <= time.time() else None
+    cached = cache._get_cache(cache_key, stored_since=closed_at)
     if cached is not None:
         return cached
     # PERF-1: one cold compute at a time, filtered or all-time (each is ~15
     # queries), shared with the hourly prewarm. Warm hits returned above.
     with _deps.heavy_request(cache._stats_compute_lock):
         # Re-read: another thread may have filled this exact key while we waited.
-        cached = cache._get_cache(cache_key)
+        cached = cache._get_cache(cache_key, stored_since=closed_at)
         if cached is not None:
             return cached
+        started = time.time()
         result = _compute_stats_sync(from_ts, to_ts)
-        cache._set_cache(cache_key, result)
+        cache._set_cache(cache_key, result, as_of=started)
         return result
 
 

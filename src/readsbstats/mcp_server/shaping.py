@@ -48,7 +48,9 @@ def decode_flags(value: Any) -> list[str]:
 
 
 def _text(value: Any, limit: int = TEXT_LIMIT) -> str | None:
-    return cleaners.clean_short_text(value, limit)
+    if not isinstance(value, str):
+        return None
+    return cleaners.clean_short_text(cleaners.strip_invisible(value), limit)
 
 
 def _num(value: Any) -> int | float | None:

@@ -459,7 +459,7 @@ parse_update_args() {
 # is always started (blocking) before returning.
 run_db_update() {
   local tries="${COLLECTOR_SETTLE_TRIES:-300}" pause="${COLLECTOR_SETTLE_SLEEP:-1}"
-  local i=0 rc=0 before after inv
+  local i=0 rc=0 before after inv joined=""
   # The unit's ExecCondition skips the run while the collector is still
   # activating (e.g. its post-crash quick_check): wait for it to settle.
   while (( i < tries )) && \
@@ -467,13 +467,20 @@ run_db_update() {
     i=$((i + 1))
     sleep "$pause"
   done
+  # The weekly timer's run may be at work right now; `systemctl start` then
+  # waits for that run instead of starting another.
+  if [[ "$(systemctl show -p SubState --value readsbstats-updater)" == "start" ]]; then
+    joined=1
+    echo "==> The database updater is already running, waiting for it"
+  else
+    echo "==> Updating aircraft & airline databases (readsbstats-updater.service; stops the collector)"
+  fi
   before="$(systemctl show -p ExecMainStartTimestampMonotonic --value readsbstats-updater)"
-  echo "==> Updating aircraft & airline databases (readsbstats-updater.service; stops the collector)"
   systemctl start readsbstats-updater.service || rc=$?
   after="$(systemctl show -p ExecMainStartTimestampMonotonic --value readsbstats-updater)"
   inv="$(systemctl show -p InvocationID --value readsbstats-updater)"
   journalctl -u readsbstats-updater -o cat --no-pager "_SYSTEMD_INVOCATION_ID=$inv" || true
-  if (( rc == 0 )) && [[ "$after" == "$before" || -z "$after" || "$after" == "0" ]]; then
+  if (( rc == 0 )) && [[ -z "$joined" ]] && [[ "$after" == "$before" || -z "$after" || "$after" == "0" ]]; then
     # ExecCondition exit 1 means "skip", which systemctl reports as success.
     # ExecStart never ran: the main-process start time is unchanged (or unset,
     # if systemd clears it for the new start job).

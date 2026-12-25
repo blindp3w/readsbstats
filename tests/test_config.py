@@ -731,3 +731,32 @@ def test_config_module_state_restored_after_reload_tests():
     must not leave its value behind."""
     import readsbstats.config
     assert readsbstats.config.GRID_FINE_RETENTION_DAYS == 14
+
+
+class TestAllowedHosts:
+    """RSBS_ALLOWED_HOSTS (A2612-75)."""
+
+    @staticmethod
+    def _load(monkeypatch, value):
+        if value is None:
+            monkeypatch.delenv("RSBS_ALLOWED_HOSTS", raising=False)
+        else:
+            monkeypatch.setenv("RSBS_ALLOWED_HOSTS", value)
+        import readsbstats.config
+        return importlib.reload(readsbstats.config).ALLOWED_HOSTS
+
+    @pytest.mark.parametrize("value", [None, "", "  ", " , ,"])
+    def test_unset_or_blank_means_no_check(self, monkeypatch, value):
+        assert self._load(monkeypatch, value) is None
+
+    def test_names_are_trimmed_and_lowercased(self, monkeypatch):
+        assert self._load(monkeypatch, " Pi.Local , stats.example.com. ,") == {
+            "pi.local", "stats.example.com"}
+
+    @pytest.mark.parametrize("bad", [
+        "http://pi.local", "pi.local:8080", "*.example.com", "*", "pi local", "pi/x", "-x", "a..b"])
+    def test_invalid_entry_is_dropped_but_the_check_stays_on(self, monkeypatch, capsys, bad):
+        assert self._load(monkeypatch, f"{bad},pi.local") == {"pi.local"}
+        assert "RSBS_ALLOWED_HOSTS" in capsys.readouterr().err
+        # Only invalid entries: refuse every name rather than switch the check off.
+        assert self._load(monkeypatch, bad) == frozenset()

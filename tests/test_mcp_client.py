@@ -347,6 +347,11 @@ class TestResponses:
         with pytest.raises(ToolError, match="unexpected response"):
             call(make(rec), "live")
 
+    def test_4xx_detail_loses_invisible_characters(self):
+        rec = Recorder(ok({"detail": "Flight\u200b not\U000e0041 found"}, 404))
+        with pytest.raises(ToolError, match="Flight not found"):
+            call(make(rec), "flight", path={"flight_id": 5})
+
     def test_4xx_detail_string(self):
         rec = Recorder(ok({"detail": "Flight not found"}, 404))
         with pytest.raises(ToolError, match="Flight not found") as ei:

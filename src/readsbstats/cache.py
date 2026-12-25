@@ -124,19 +124,24 @@ def _ttl_for(key: str) -> int:
     return _CACHE_TTLS.get(base, _DEFAULT_TTL)
 
 
-def _get_cache(key: str) -> object | None:
+def _get_cache(key: str, *, stored_since: float | None = None) -> object | None:
+    """The cached value, or None. With *stored_since* an entry stored before
+    that moment counts as missing."""
     with _CACHE_LOCK:
         entry = _cache.get(key)
         if entry is None:
             return None
-        if time.time() - entry[0] < _ttl_for(key):
+        if (time.time() - entry[0] < _ttl_for(key)
+                and (stored_since is None or entry[0] >= stored_since)):
             return entry[1]
         # Lazy eviction so an expired key doesn't keep occupying the cap.
         del _cache[key]
         return None
 
 
-def _set_cache(key: str, value: object) -> None:
+def _set_cache(key: str, value: object, *, as_of: float | None = None) -> None:
+    """Store *value*. *as_of* is the moment its data was read, when that is
+    earlier than now (a slow computation)."""
     now = time.time()
     with _CACHE_LOCK:
         # Refreshing an existing key keeps insertion order useful only when
@@ -144,7 +149,7 @@ def _set_cache(key: str, value: object) -> None:
         # before never-touched-since keys.
         if key in _cache:
             _cache.move_to_end(key)
-        _cache[key] = (now, value)
+        _cache[key] = (now if as_of is None else as_of, value)
         if len(_cache) > _CACHE_MAX_ENTRIES:
             # Drop any expired entries first; if still over cap, evict in
             # insertion order (oldest first).

@@ -702,18 +702,18 @@ class TestPythonDeps:
 
 def test_update_downloads_before_it_changes_anything():
     text = (ROOT / "scripts" / "update.sh").read_text()
-    fetch = text.index('fetch_wheels "$APP_DIR/venv" "$SRC_DIR" || exit 1')
+    fetch = text.index('\nfetch_wheels "$APP_DIR/venv" "$SRC_DIR" || exit 1\n')
     for marker in ("backup_database", "prune_backups", "rsync -a --delete", "systemctl stop"):
         assert fetch < text.index(marker), marker
-    assert text.index("rsync -a --delete") < text.index('install_python_deps "$APP_DIR" || exit 1')
+    assert text.index("rsync -a --delete") < text.index('\ninstall_python_deps "$APP_DIR" || exit 1\n')
 
 
 def test_install_downloads_before_it_copies_code():
     text = (ROOT / "scripts" / "install.sh").read_text()
     venv = text.index('-m venv "$APP_DIR/venv"')
-    fetch = text.index('fetch_wheels "$APP_DIR/venv" "$SRC_DIR" || exit 1')
+    fetch = text.index('\nfetch_wheels "$APP_DIR/venv" "$SRC_DIR" || exit 1\n')
     copy = text.index("rsync -a --delete")
-    assert venv < fetch < copy < text.index('install_python_deps "$APP_DIR" || exit 1')
+    assert venv < fetch < copy < text.index('\ninstall_python_deps "$APP_DIR" || exit 1\n')
 
 
 @pytest.mark.parametrize("name", ["update.sh", "install.sh"])

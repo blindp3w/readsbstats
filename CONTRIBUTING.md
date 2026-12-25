@@ -8,9 +8,10 @@ Thanks for your interest in contributing! This guide covers what you need to get
 git clone https://github.com/YOUR_USER/readsbstats.git
 cd readsbstats
 python3 -m venv .venv
+.venv/bin/pip install --require-hashes -r requirements-build.lock   # pip, setuptools
 .venv/bin/pip install --require-hashes -r requirements.lock
 .venv/bin/pip install -r requirements-dev.txt
-.venv/bin/pip install -e .        # makes `from readsbstats import ...` resolve in tests
+.venv/bin/pip install --no-deps --no-build-isolation -e .   # makes `from readsbstats import ...` resolve in tests
 ```
 
 For local development with real data, copy the database from your Pi:
@@ -78,13 +79,13 @@ version updates only). Before merging:
   `npm ci` (`ERESOLVE`) usually means one package's peer range lags another.
 - Map-related bumps (`maplibre-gl`, `react-map-gl`): unit tests mock the map,
   so check the live map + a flight route map render after deploy.
-- pip bumps: Dependabot edits `requirements.txt` / `pyproject.toml` but not
-  `requirements.lock`; the `Dependabot lock` workflow regenerates the lock and
-  pushes it to the PR, and CI re-runs on that commit. If Dependabot then
+- pip bumps: Dependabot edits `requirements.txt`, `requirements-build.txt` and
+  `pyproject.toml` but not the lock files; the `Dependabot lock` workflow
+  regenerates them and pushes them to the PR, and CI re-runs on that commit. If Dependabot then
   refuses to rebase the PR because of the bot's commit, comment
-  `@dependabot recreate` and the workflow adds the lock again. If the workflow
+  `@dependabot recreate` and the workflow adds the locks again. If the workflow
   fails (for example the App secrets are missing), check out the branch, run
-  `scripts/lock_requirements.sh`, and push the lock by hand.
+  `scripts/lock_requirements.sh`, and push the locks by hand.
 - pip and npm bumps wait 14 days after a release (`cooldown` in
   `.github/dependabot.yml`); security updates are not delayed.
 - TypeScript majors are ignored in `.github/dependabot.yml` until

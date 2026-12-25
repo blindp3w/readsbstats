@@ -22,6 +22,15 @@ _POSITION_COLS_SQL = """ts, lat / 100000.0 AS lat, lon / 100000.0 AS lon,
                baro_rate, rssi / 10.0 AS rssi, source"""
 
 
+def _csv_text(value: str | None) -> str:
+    """A text cell for the CSV export. Spreadsheets run a cell that starts with
+    one of these characters as a formula, and texts such as the callsign come
+    from whoever transmits them; a leading ' makes it plain text (OWASP)."""
+    if not value:
+        return ""
+    return f"'{value}" if value[0] in "=+-@\t\r" else value
+
+
 def _position_row_dict(row) -> dict:
     """Row → response dict; positions.source (int code) becomes the public
     `source_type` field (string) — API contract unchanged from v5."""
@@ -190,13 +199,14 @@ def api_flights_export(
                 for r in chunk:
                     writer.writerow([
                         _deps._fmt_ts(r["first_seen"]), _deps._fmt_ts(r["last_seen"]), r["duration_sec"],
-                        r["icao_hex"], r["callsign"] or "", r["registration"] or "",
-                        r["aircraft_type"] or "", r["type_desc"] or "",
-                        r["squawk"] or "", r["category"] or "", r["primary_source"] or "",
+                        r["icao_hex"], _csv_text(r["callsign"]), _csv_text(r["registration"]),
+                        _csv_text(r["aircraft_type"]), _csv_text(r["type_desc"]),
+                        _csv_text(r["squawk"]), _csv_text(r["category"]),
+                        _csv_text(r["primary_source"]),
                         r["max_alt_baro"], r["max_gs"],
                         round(r["max_distance_nm"], 1) if r["max_distance_nm"] is not None else "",
                         r["total_positions"], r["adsb_positions"], r["mlat_positions"],
-                        r["origin_icao"] or "", r["dest_icao"] or "",
+                        _csv_text(r["origin_icao"]), _csv_text(r["dest_icao"]),
                     ])
                 yield buf.getvalue()
                 buf.seek(0); buf.truncate(0)

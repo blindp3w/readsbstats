@@ -142,6 +142,10 @@ def test_mcp_unit_cannot_reach_the_database_directory():
     lines = _lines(MCP_UNIT)
     assert not any(ln.startswith("ReadWritePaths") for ln in lines)
     assert "InaccessiblePaths=-@DATA_DIR@" in lines
+    # readsbstats.env (Telegram token) is group-readable on some installs and
+    # the unit is in that group. systemd itself reads mcp.env and mcp-tokens
+    # before it sets up the sandbox.
+    assert "InaccessiblePaths=-/etc/readsbstats" in lines
     assert not any(ln.startswith(("RequiresMountsFor", "Environment=RSBS_DATA_DIR"))
                    for ln in lines)
 
@@ -373,3 +377,12 @@ def test_foreign_path_check_catches_required_paths():
     assert _foreign_required_paths(["ReadOnlyPaths=-/run/readsb"]) == []
     assert _foreign_required_paths(["ReadWritePaths=@DATA_DIR@"]) == []
     assert _foreign_required_paths(["# ReadOnlyPaths=/run/readsb"]) == []
+
+
+@pytest.mark.parametrize("unit", sorted(
+    p.name for p in SYSTEMD.glob("*.service") if not p.name.startswith("notify-telegram")))
+def test_every_service_reports_its_failure(unit):
+    """A2612-77: the web and updater units failed silently."""
+    text = (SYSTEMD / unit).read_text()
+    unit_section = text.split("[Service]", 1)[0]
+    assert "\nOnFailure=notify-telegram@%n.service\n" in unit_section

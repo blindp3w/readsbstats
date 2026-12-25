@@ -2,6 +2,7 @@
 Description=readsbstats aircraft/airline database updater
 After=network-online.target
 Wants=network-online.target
+OnFailure=notify-telegram@%n.service
 
 # Wait for the data directory's mount when it is a separate one (e.g. an fstab
 # `nofail` USB disk). No-op when the directory lives on the root filesystem.

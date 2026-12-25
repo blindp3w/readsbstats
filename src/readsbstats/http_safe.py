@@ -158,6 +158,21 @@ def _redact_url(url: str) -> str:
         return "<invalid URL>"
 
 
+def _redact_location(location: str | None) -> str:
+    """Where a refused redirect pointed, without its path and query: a redirect
+    usually repeats the request path (see :func:`_redact_url`)."""
+    if not location:
+        return "no Location"
+    try:
+        parsed = urllib.parse.urlparse(location)
+    except ValueError:
+        return "<invalid URL>"
+    if not parsed.scheme and not parsed.netloc:
+        return "a relative URL"
+    shown = _redact_url(location)
+    return shown.removeprefix(":")      # "//host/path" has no scheme
+
+
 # Captured at import so test monkey-patches of ``socket.getaddrinfo``
 # can't accidentally feed the validator faked data. Tests patch this
 # name directly when they want to inject resolution results.
@@ -356,7 +371,7 @@ class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         raise urllib.error.HTTPError(
-            req.full_url, code, f"redirect blocked (would go to {newurl})",
+            req.full_url, code, f"redirect blocked (would go to {_redact_location(newurl)})",
             headers, fp,
         )
 
@@ -536,7 +551,7 @@ def safe_httpx_get(
             if resp.status_code in _REDIRECT_CODES:
                 raise UnsafeURLError(
                     f"redirect blocked: GET {_redact_url(url)} -> {resp.status_code} "
-                    f"-> {resp.headers.get('Location', '?')!r}"
+                    f"-> {_redact_location(resp.headers.get('Location'))}"
                 )
             # Defence in depth, mirroring the urllib path's final-URL re-validation
             # (see safe_urlopen): a non-empty history means a redirect was followed
@@ -565,7 +580,7 @@ def safe_httpx_get(
     if resp.status_code in _REDIRECT_CODES:
         raise UnsafeURLError(
             f"redirect blocked: GET {_redact_url(url)} -> {resp.status_code} "
-            f"-> {resp.headers.get('Location', '?')!r}"
+            f"-> {_redact_location(resp.headers.get('Location'))}"
         )
     # Defence in depth (mirror of the streaming branch + urllib path): reject a
     # response that arrived via a followed redirect chain. getattr keeps this
@@ -657,7 +672,7 @@ async def loopback_request(
         if resp.status_code in _REDIRECT_CODES:
             raise UnsafeURLError(
                 f"redirect blocked: {method} {url} -> {resp.status_code} "
-                f"-> {resp.headers.get('Location', '?')!r}"
+                f"-> {_redact_location(resp.headers.get('Location'))}"
             )
         buf = bytearray()
         async for chunk in resp.aiter_bytes():

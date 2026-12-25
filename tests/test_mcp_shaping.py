@@ -422,6 +422,28 @@ class TestMetrics:
         assert shaping.shape_metrics({"bucket_seconds": 0, "metrics": [], "data": []})["metrics"] == {}
 
 
+class TestInvisibleText:
+    """A2612-77: text a person cannot see must not reach the model."""
+
+    @pytest.mark.parametrize("hidden", [
+        "\u200b", "\u200d", "\u2060", "\ufeff",        # zero-width
+        "\u202e", "\u2066", "\u200f",                  # text direction
+        "\u00ad", "\u034f", "\u3164", "\u115f",        # soft hyphen, joiner, blank letters
+        "\ufe0f", "\U000e0101",                        # variation selectors
+        "\U000e0041\U000e0042", "\ue000", "\ud800",    # tag letters, private use, lone surrogate
+    ])
+    def test_hidden_characters_are_removed(self, hidden):
+        assert shaping._text(f"My{hidden} plane{hidden}") == "My plane"
+        assert shaping._text(hidden) is None
+
+    def test_hidden_characters_do_not_use_up_the_limit(self):
+        assert shaping._text("\u200b" * 50 + "ABC", 3) == "ABC"
+
+    def test_visible_text_is_kept(self):
+        text = "Łódź – Zürich 東京 مطار ✈ é e\u0301"
+        assert shaping._text(text) == text
+
+
 class TestMisc:
     def test_photo(self):
         raw = {"icao_hex": "48c1ea", "thumbnail_url": "https://t.example/a.jpg",

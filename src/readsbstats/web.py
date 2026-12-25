@@ -12,8 +12,10 @@ unambiguous (catch-all must come LAST).
 """
 
 import asyncio
+import ipaddress
 import logging
 import os
+import re
 import sqlite3
 import sys
 import urllib.parse
@@ -23,7 +25,7 @@ from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.gzip import GZipMiddleware
-from fastapi.responses import RedirectResponse, Response
+from fastapi.responses import PlainTextResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from . import cache, config, database
@@ -166,9 +168,58 @@ class _RootPathMiddleware:
         await self.app(scope, receive, send)
 
 
+def _bare_host(raw: str) -> str | None:
+    """The host of a ``Host`` header without its port; None if malformed.
+    IPv6 comes in brackets and is returned without them."""
+    m = _HOST_HEADER_RE.fullmatch(raw.lower())
+    if not m:
+        return None
+    return m["v6"] or m["name"].removesuffix(".") or None
+
+
+_HOST_HEADER_RE = re.compile(r"(?:\[(?P<v6>[0-9a-f:.]+)\]|(?P<name>[a-z0-9._-]+))(?::\d*)?")
+
+
+class _AllowedHostsMiddleware:
+    """Refuse unknown ``Host`` names when RSBS_ALLOWED_HOSTS is set (A2612-75).
+
+    Against DNS rebinding: a web page on a domain that the attacker controls
+    can make that domain resolve to this machine, and the browser then lets
+    the page read our answers. Such a request always carries a domain name, so
+    IP addresses and ``localhost`` always pass; the health check and the MCP
+    server rely on that. Starlette's TrustedHostMiddleware has no such rule.
+    Read at call time so tests can monkeypatch config.ALLOWED_HOSTS."""
+
+    def __init__(self, app_):
+        self.app = app_
+
+    @staticmethod
+    def _allowed(scope) -> bool:
+        values = [v for k, v in scope["headers"] if k == b"host"]
+        host = _bare_host(values[0].decode("latin-1")) if len(values) == 1 else None
+        if host is None:
+            return False
+        if host == "localhost" or host in config.ALLOWED_HOSTS:
+            return True
+        try:
+            ipaddress.ip_address(host)
+        except ValueError:
+            return False
+        return True
+
+    async def __call__(self, scope, receive, send):
+        if (config.ALLOWED_HOSTS is not None and scope["type"] in ("http", "websocket")
+                and not self._allowed(scope)):
+            await PlainTextResponse("Unknown host name. Add it to RSBS_ALLOWED_HOSTS.",
+                                    status_code=400)(scope, receive, send)
+            return
+        await self.app(scope, receive, send)
+
+
 app = FastAPI(docs_url=None, redoc_url=None, lifespan=_lifespan)
 app.add_middleware(_RootPathMiddleware)
 app.add_middleware(GZipMiddleware, minimum_size=1000)
+app.add_middleware(_AllowedHostsMiddleware)     # added last = runs first
 # `/static` still serves /api/airspace's bundled GeoJSON and the favicon
 # fallback. The old Jinja JS/CSS subtrees were removed at v2.0.0 cutover.
 app.mount("/static", StaticFiles(directory=BASE_DIR / "static"), name="static")

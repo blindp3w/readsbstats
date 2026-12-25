@@ -289,6 +289,8 @@ case "$*" in
     sed -n "${n}p" "$STUB_DIR/states" | grep . || tail -n 1 "$STUB_DIR/states" ;;
   "show -p ExecMainStartTimestampMonotonic --value readsbstats-updater")
     cat "$STUB_DIR/ts" ;;
+  "show -p SubState --value readsbstats-updater")
+    cat "$STUB_DIR/substate" ;;
   "show -p InvocationID --value readsbstats-updater")
     echo "inv-$(cat "$STUB_DIR/ts")" ;;
   "start readsbstats-updater.service")
@@ -308,7 +310,7 @@ echo "UPDATER LOG LINE"
 
 
 def _run_db_update(tmp_path, *, states=("active",), start_rc=0, skip=False,
-                   skip_resets=False, settle_tries=5, collector_rc=0) -> "tuple[subprocess.CompletedProcess, list[str]]":
+                   skip_resets=False, settle_tries=5, collector_rc=0, substate="dead") -> "tuple[subprocess.CompletedProcess, list[str]]":
     import os
     import subprocess
 
@@ -321,6 +323,7 @@ def _run_db_update(tmp_path, *, states=("active",), start_rc=0, skip=False,
     stub.mkdir()
     (stub / "states").write_text("\n".join(states) + "\n")
     (stub / "ts").write_text("100\n")
+    (stub / "substate").write_text(f"{substate}\n")
     (stub / "start_rc").write_text(f"{start_rc}\n")
     (stub / "collector_rc").write_text(f"{collector_rc}\n")
     if skip:
@@ -405,6 +408,29 @@ def test_run_db_update_reports_a_skipped_run(tmp_path):
     assert r.returncode != 0
     assert "skipped" in r.stderr
     assert calls[-1] == "systemctl start readsbstats-collector.service"
+
+
+def test_run_db_update_joins_a_run_that_is_already_in_progress(tmp_path):
+    """A2612-77: `systemctl start` on a running oneshot waits for that run, so
+    the main-process start time does not change. That is not a skip."""
+    r, calls = _run_db_update(tmp_path, skip=True, substate="start")
+    assert r.returncode == 0, r.stderr
+    assert "skipped" not in r.stderr
+    assert "already running" in r.stdout
+    assert calls[-1] == "systemctl start readsbstats-collector.service"
+
+
+def test_run_db_update_reports_the_failure_of_a_run_it_joined(tmp_path):
+    r, _ = _run_db_update(tmp_path, skip=True, substate="start", start_rc=1)
+    assert r.returncode == 1
+    assert "database update failed" in r.stderr
+
+
+@pytest.mark.parametrize("substate", ["condition", "start-pre", "stop-post", "failed"])
+def test_run_db_update_other_states_do_not_hide_a_skip(tmp_path, substate):
+    r, _ = _run_db_update(tmp_path, skip=True, substate=substate)
+    assert r.returncode != 0
+    assert "skipped" in r.stderr
 
 
 def test_update_runs_the_db_step_through_the_updater_unit():

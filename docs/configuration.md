@@ -195,6 +195,7 @@ Thresholds for the nine receiver-health checks. All effective values are also re
 | Variable | Default | Description |
 |---|---|---|
 | `RSBS_ROOT_PATH` | `/stats` | URL prefix for the nginx reverse proxy (trailing slash stripped) |
+| `RSBS_ALLOWED_HOSTS` | _(empty)_ | Comma-separated host names the web app answers to, for example `your-pi.local`; empty = any name. IP addresses and `localhost` always work and need no entry. Bare names only: no scheme, port or wildcard. An invalid entry is ignored with an error in the log. Any other name gets HTTP 400. Protects against DNS rebinding, see [Operations → Deployment security](operations.md#deployment-security) |
 
 ### Database updaters
 
