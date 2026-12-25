@@ -189,3 +189,28 @@ def test_location_sets_content_security_policy(header):
     assert "content-security-policy" in _locations()[header].add_headers(), (
         f"{header} has no Content-Security-Policy"
     )
+
+
+# ---------------------------------------------------------------------------
+# A2612-25: nginx compresses the static files it serves itself (HTML and JSON
+# come compressed from the web service).
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("header", ["location /stats/assets/", "location = /stats/favicon.svg"])
+def test_static_files_are_compressed(header):
+    directives = dict(_locations()[header].directives)
+    assert directives.get("gzip") == "on"
+    # Caches must keep the compressed and the plain copy apart.
+    assert directives.get("gzip_vary") == "on"
+    assert int(directives["gzip_min_length"]) <= 1024
+
+
+def test_compressed_types_cover_the_spa_files():
+    # .js is application/javascript in nginx's older mime.types and
+    # text/javascript in newer ones; both must match.
+    assets = dict(_locations()["location /stats/assets/"].directives)["gzip_types"].split()
+    assert {"application/javascript", "text/javascript", "text/css", "image/svg+xml"} <= set(assets)
+    icon = dict(_locations()["location = /stats/favicon.svg"].directives)["gzip_types"].split()
+    assert "image/svg+xml" in icon
+    # nginx warns about a duplicate: text/html is always compressed.
+    assert "text/html" not in assets + icon
