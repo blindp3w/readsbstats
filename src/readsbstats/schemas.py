@@ -21,8 +21,6 @@ on purpose: their inner shape varies with enrichment joins and the frontend
 already owns hand-written interfaces for them, so recursing a strict model
 there would add drop-risk and Pi-4 serialization cost for no real contract
 gain.
-
-Phase 6 (``api/*`` router split) imports these from here.
 """
 
 from __future__ import annotations

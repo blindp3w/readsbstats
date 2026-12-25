@@ -1,6 +1,6 @@
 """Playwright smoke tests for the React SPA.
 
-Runs against the `v2_server` fixture (RSBS_ROOT_PATH=/stats, port 18081) and
+Runs against the `v2_server` fixture (mounted at /stats, port 18081) and
 targets /stats/* URLs. Uses data-testid selectors — keep those stable across
 UI refactors. (The `v2_` prefixes are historical; the SPA is the only UI.)
 
@@ -362,8 +362,8 @@ def test_v2_stats_custom_range_popover_apply(request, v2_server):
     """Custom button opens the Radix Popover; Apply writes from/to to URL.
 
     Custom-range editing happens via the themed `<DatePicker>` + `<TimePicker>`
-    components (Radix Popover + react-day-picker + scrollable HH/MM columns —
-    see internal_docs/uiux/stats-page-layout-v2.md). Driving that flow from
+    components (Radix Popover + react-day-picker + scrollable HH/MM columns).
+    Driving that flow from
     Playwright would mean opening two nested popovers and clicking calendar
     cells — out of scope for a smoke test. We instead rely on the form's
     pre-filled defaults (initialFrom = now-24h, initialTo = now) and assert
@@ -531,7 +531,7 @@ def test_v2_map_playback_play_advances_time(request, v2_server):
         slider = _visible(page, "map-rewind-slider")
         before = int(slider.input_value())
         assert before >= 3600, f"expected slider ≥ 3600 after −1h, got {before}"
-        # Bump speed to 10× then play. At 10× the offset drops 10 s per real
+        # Bump speed to 10× then play. At 10× the offset drops 9 s per real
         # second; wait ~2.5 s for ≥ 2 ticks.
         _visible(page, "map-speed-10x").click()
         _visible(page, "map-play-toggle").click()

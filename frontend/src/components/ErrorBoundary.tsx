@@ -10,7 +10,7 @@ interface State {
 }
 
 // App-level error boundary. Without this, a single render exception in any
-// child (e.g. a Recharts crash on malformed data) takes down the whole SPA
+// child (e.g. a chart crash on malformed data) takes down the whole SPA
 // and the user sees a blank page. Per-route errorElement covers route-scoped
 // failures; this catches everything above the router (and the router itself).
 export class ErrorBoundary extends Component<Props, State> {

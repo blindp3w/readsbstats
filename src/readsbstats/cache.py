@@ -274,8 +274,8 @@ _prewarmer_thread: threading.Thread | None = None
 def _prewarm_one(kind: str, window: str) -> None:
     """Run the heavy compute for one (kind, window) and populate the cache.
     Cheap to call from any thread — the compute helpers open per-thread DB
-    connections via ``api._deps.db()`` and the cache dict is set-only (no
-    race risk beyond a last-writer-wins value swap).
+    connections via ``api._deps.db()`` and every cache access holds
+    ``_CACHE_LOCK``.
 
     The compute functions live in ``api/map.py`` and ``api/stats.py``; we
     import them lazily to break the ``cache → api.* → cache`` cycle that would

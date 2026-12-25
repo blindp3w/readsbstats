@@ -655,7 +655,7 @@ class TestSafeUrlopen:
     def test_post_data_attached_to_request(self, monkeypatch):
         """When `data=` is supplied, the urllib Request must carry it as the
         POST body so safe_urlopen can be used for the Telegram bot API
-        (sendMessage / sendPhoto) — improvements.md #124."""
+        (sendMessage / sendPhoto)."""
         _patch_validate(monkeypatch)
         captured = self._patch_opener(monkeypatch, body=b'{"ok":true}')
         body, _ = http_safe.safe_urlopen(

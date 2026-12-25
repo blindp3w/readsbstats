@@ -101,7 +101,7 @@ def find_ghost_ids(
     very first position was a bad anchor that poisoned all comparisons), falls
     back to a backward pass which correctly identifies the opening ghost.
 
-    improvements.md #126: streams one ordered query through ``itertools.groupby``
+    Streams one ordered query through ``itertools.groupby``
     instead of issuing ``SELECT DISTINCT flight_id`` followed by one
     per-flight SELECT.  On a 35 k-flight DB that's ~35 k round trips
     eliminated.

@@ -67,7 +67,7 @@ lives in `src/readsbstats/api/_deps.py` after the router split — and
 dropping them remains a deferred optimization. Prerequisites before the
 drop:
 
-- Production `journalctl -u readsbstats` confirms
+- Production `journalctl -u readsbstats-collector` confirms
   `_backfill_flights_enrichment` has run to completion.
 - A spot check of
   `SELECT COUNT(*) FROM flights WHERE registration IS NULL AND EXISTS (SELECT 1 FROM aircraft_db WHERE icao_hex = flights.icao_hex)`

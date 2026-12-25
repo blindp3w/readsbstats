@@ -4,7 +4,7 @@ import { create } from 'zustand';
 //
 // Storage key MUST remain `rsbs_units` — users with saved preferences
 // shouldn't lose them on cutover. Old "aero" value migrated to
-// "aeronautical" once at load time (matches improvements.md #121).
+// "aeronautical" once at load time.
 
 export type UnitSystem = 'metric' | 'imperial' | 'aeronautical';
 

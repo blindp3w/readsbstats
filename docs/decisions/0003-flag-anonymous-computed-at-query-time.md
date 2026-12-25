@@ -16,4 +16,4 @@
 - Adding a missing state allocation to `_RAW` retroactively reclassifies every historical flight on the next query — no backfill or migration needed.
 - The CASE expression (~10 KB of SQL) is embedded in every flag-projecting query. SQLite's prepared-statement cache amortises parsing cost across calls.
 - Queries use `_FLAGS_EXPR_F` / `_FLAGS_EXPR_SUB` / `_FLAGS_EXPR_AF` variants matching the `icao_hex` column alias in scope. Use these, not ad-hoc expressions.
-- The GS-physics cap in `web.py` deliberately uses the bare `(adb.flags | axo.flags)` expression — the anon bit doesn't affect the max-GS limit.
+- The ground-speed limit in `collector.py` reads only the military bit of the stored flags, so it needs none of these expressions.

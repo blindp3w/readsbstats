@@ -3953,7 +3953,7 @@ class TestReadAircraftJson:
 
 
 # ---------------------------------------------------------------------------
-# _close_flight: row is None — line 194
+# _close_flight: row is None
 # ---------------------------------------------------------------------------
 
 class TestCloseFlightOrphanedState:
@@ -3978,7 +3978,7 @@ class TestCloseFlightOrphanedState:
 
 
 # ---------------------------------------------------------------------------
-# Notification exception handler in _poll — lines 477-478
+# Notification exception handler in _poll
 # ---------------------------------------------------------------------------
 
 class TestNotificationException:
@@ -4026,7 +4026,7 @@ class TestNotificationException:
 
 
 # ---------------------------------------------------------------------------
-# _load_notified — lines 520-529
+# _load_notified
 # ---------------------------------------------------------------------------
 
 class TestLoadNotified:
@@ -4204,7 +4204,7 @@ class TestDispatchOne:
 
 
 # ---------------------------------------------------------------------------
-# _check_daily_summary — lines 534-544
+# _check_daily_summary
 # ---------------------------------------------------------------------------
 
 class TestCheckDailySummary:
@@ -4563,7 +4563,7 @@ class TestCheckDailySummary:
 
 
 # ---------------------------------------------------------------------------
-# main() — lines 552-592
+# main()
 # ---------------------------------------------------------------------------
 
 class TestMain:

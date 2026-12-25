@@ -35,7 +35,7 @@ tables answer the same aggregate windows in under 100 ms:
 Both rollups are maintained inside the collector's existing poll transaction — zero
 additional write latency. The `24h` window keeps exact rolling semantics over raw
 `positions` (ranged ts scan, which is small and fast with the existing
-`idx_positions_flight_ts` index).
+`idx_positions_ts` index).
 
 ## Decision
 

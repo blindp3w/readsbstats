@@ -102,7 +102,7 @@ def test_all_indices_within_input_range():
 ])
 def test_boundary_alignment_never_produces_out_of_range_index(n, target):
     """Audit 2026-06-01 S regression: with `target` close to `n`, the
-    bucket-empty guard at line 56-57 used to allow `cur_end > n`, and the
+    bucket-empty guard used to allow `cur_end > n`, and the
     default `best_idx = cur_start` could equal `n`. Downstream callers
     indexing `points[best_idx]` would then crash. Lock both:
       * No IndexError raised by lttb_indices itself.

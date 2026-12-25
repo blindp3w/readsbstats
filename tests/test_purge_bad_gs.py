@@ -872,8 +872,8 @@ class TestNullCoordinateGuard:
 # Audit-13 A13-031 — `gs IS NOT NULL` SELECT filter, not the Python guard
 #
 # The audit flagged "scan_flights advances `prev` on gs=None positions
-# regardless of geographic plausibility" (purge_bad_gs.py:119-121).
-# Round-2 triage found this concern is moot: the SELECT at line 93
+# regardless of geographic plausibility".
+# Round-2 triage found this concern is moot: the SELECT
 # already filters `WHERE gs IS NOT NULL`, so the cursor never yields a
 # gs=None row. The Python `if gs is None: prev = pos; continue` block
 # is defence-in-depth dead code — kept in case someone loosens the

@@ -152,7 +152,7 @@ class TestUpdateAirlinesDbDefensiveDrop:
         from _old, mirroring update_aircraft_db) instead of crashing at
         `SELECT COUNT(*) FROM airlines`. The normal main() path is masked by
         init_db()'s recovery; this guards a direct/standalone caller and the
-        latent `DROP airlines_old` data-loss if line 284 didn't crash first."""
+        latent `DROP airlines_old` data-loss if that SELECT didn't crash first."""
         from readsbstats import db_updater
 
         rows = (

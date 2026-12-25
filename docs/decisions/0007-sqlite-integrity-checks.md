@@ -43,9 +43,8 @@ sentinel, integrity-check timers) are unaffected and remain in force.
 collector writes it on startup and deletes it on graceful shutdown. On the
 next startup, if the sentinel is still present, the collector runs
 `PRAGMA quick_check(10)` and, on success, `PRAGMA wal_checkpoint(TRUNCATE)`
-to clean up. On corruption, it logs CRITICAL but continues (degraded) rather
-than refuse to start — observability over availability is the wrong trade-off
-for a 24/7 unattended Pi.
+to clean up. On corruption it logs CRITICAL, sends a Telegram alert and refuses
+to start (exit code 2), so it never writes to a damaged database.
 
 **3. Two systemd timers** for proactive checks:
 

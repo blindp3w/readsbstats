@@ -162,7 +162,7 @@ sudo systemctl restart readsbstats-collector
 
 ### Receiver health dashboard
 
-Thresholds for the nine receiver-health checks. All effective values are also rendered on the `/settings` page. Each int/float clamps to a stated minimum and falls back to the documented default below it.
+Thresholds for the nine receiver-health checks. All effective values are also rendered on the `/settings` page. Where a minimum is stated, a lower value falls back to the default.
 
 | Variable | Default | Description |
 |---|---|---|
@@ -194,7 +194,7 @@ Thresholds for the nine receiver-health checks. All effective values are also re
 
 | Variable | Default | Description |
 |---|---|---|
-| `RSBS_ROOT_PATH` | `/stats` | URL prefix for the nginx reverse proxy (trailing slash stripped) |
+| `RSBS_ROOT_PATH` | `/stats` | URL prefix the app is served under (trailing slash stripped). Leave it at the default: the frontend is built for `/stats/` (`base` in `frontend/vite.config.ts`) and `nginx-readsbstats.conf` uses the same path, so changing this variable alone gives a blank page |
 | `RSBS_ALLOWED_HOSTS` | _(empty)_ | Comma-separated host names the web app answers to, for example `your-pi.local`; empty = any name. IP addresses and `localhost` always work and need no entry. Bare names only: no scheme, port or wildcard. An invalid entry is ignored with an error in the log. Any other name gets HTTP 400. Protects against DNS rebinding, see [Operations → Deployment security](operations.md#deployment-security) |
 
 ### Database updaters
@@ -336,4 +336,9 @@ Two systemd timers run periodic integrity checks (configured via `systemd/readsb
 - Weekly `PRAGMA quick_check` — Sunday 03:30 local
 - Monthly `PRAGMA integrity_check` — 1st Sunday 04:00 local
 
-Both fire `OnFailure=notify-telegram@%n.service` on corruption. For manual checks: `python /opt/readsbstats/scripts/check_db.py --mode {quick,full}`.
+Both fire `OnFailure=notify-telegram@%n.service` on corruption. For a manual check, with your own data directory:
+
+```bash
+sudo -u readsbstats env RSBS_DATA_DIR=/var/lib/readsbstats \
+  /opt/readsbstats/venv/bin/python /opt/readsbstats/scripts/check_db.py --mode quick   # or full
+```

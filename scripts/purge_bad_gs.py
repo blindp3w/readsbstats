@@ -105,7 +105,7 @@ def scan_flights(
     """
     Scan all flights and return {flight_id: [position_ids with bad gs]}.
 
-    improvements.md #126: streams one ordered ``positions`` query through
+    Streams one ordered ``positions`` query through
     ``itertools.groupby`` instead of one SELECT per flight, eliminating
     ~35 k round trips on a typical DB.  The per-flight icao lookup is
     also batched into a single query.

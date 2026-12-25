@@ -105,7 +105,7 @@ class _StatsCtx(NamedTuple):
 # ---------------------------------------------------------------------------
 # Per-section helpers — each runs one independent sub-query and returns its
 # slice of the /api/stats payload. Kept module-private and split out of the
-# 500-LoC _compute_stats_sync orchestrator (the tightly-coupled aggregation
+# _compute_stats_sync orchestrator (the tightly-coupled aggregation
 # core stays inline in the orchestrator). Convention mirrors api/map.py's
 # _compute_*_sync helpers.
 # ---------------------------------------------------------------------------

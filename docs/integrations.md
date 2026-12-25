@@ -134,13 +134,14 @@ The position itself is always retained — only the `gs` field is set to NULL.
 **One-time historical cleanup:**
 
 ```bash
-# Hard-limit and cross-validation
-/opt/readsbstats/venv/bin/python /opt/readsbstats/scripts/purge_bad_gs.py          # dry-run
-/opt/readsbstats/venv/bin/python /opt/readsbstats/scripts/purge_bad_gs.py --apply
+# RSBS_DATA_DIR: the value from /etc/readsbstats/readsbstats.env
+# Hard-limit and cross-validation (dry run; add --apply to write)
+sudo -u readsbstats env RSBS_DATA_DIR=/var/lib/readsbstats \
+  /opt/readsbstats/venv/bin/python /opt/readsbstats/scripts/purge_bad_gs.py
 
-# MLAT acceleration spikes + statistical outliers
-/opt/readsbstats/venv/bin/python /opt/readsbstats/scripts/purge_mlat_gs_spikes.py          # dry-run
-/opt/readsbstats/venv/bin/python /opt/readsbstats/scripts/purge_mlat_gs_spikes.py --apply
+# MLAT acceleration spikes + statistical outliers (dry run; add --apply to write)
+sudo -u readsbstats env RSBS_DATA_DIR=/var/lib/readsbstats \
+  /opt/readsbstats/venv/bin/python /opt/readsbstats/scripts/purge_mlat_gs_spikes.py
 ```
 
 Options for `purge_bad_gs.py`: `--db PATH`, `--civil-limit` (default `RSBS_MAX_GS_CIVIL`), `--military-limit` (default `RSBS_MAX_GS_MILITARY`), `--deviation` (default `RSBS_MAX_GS_DEVIATION`), `--apply`, `--i-have-a-backup`.

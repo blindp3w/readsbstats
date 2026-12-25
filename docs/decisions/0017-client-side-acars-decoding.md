@@ -46,7 +46,8 @@ VDL2 remains fully read-only over the separate `vdl2.db`; no writes to `history.
 
 ## Consequences
 
-- **Bundle:** ~39 KB gz lazy chunk (`vdl2-decoder`). Loaded only when a user opens a
+- **Bundle:** lazy chunk (`vdl2-decoder`), ~39 KB gzipped at the time of the decision (about
+  53 KB in December 2026). Loaded only when a user opens a
   VDL2 surface; zero overhead for installations where `RSBS_VDL2_ENABLED` is unset.
 - **Pi CPU:** zero added server-side cost for decoding — everything runs in the
   browser. `#M1BPOS` parsing is a lightweight regex + string slice at query time.

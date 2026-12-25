@@ -168,7 +168,7 @@ class TestMaxDistanceAfterPurge:
         assert result < 100  # ghost excluded; real positions are ~20-25 nm
 
     def test_empty_ghost_ids_does_not_raise(self):
-        """Regression for audit-12 #143 / improvements.md #118 — empty
+        """Regression: empty
         ghost_ids must not produce `id NOT IN ()` SQL syntax error.
         apply_purge calls this with [] after DELETE; the dry-run report
         calls with the real list."""
@@ -182,7 +182,7 @@ class TestMaxDistanceAfterPurge:
         assert result < 100
 
     def test_empty_ghost_ids_query_omits_not_in_clause(self):
-        """Regression guard for improvements.md #118 — confirm the helper
+        """Regression guard: confirm the helper
         takes the no-IN branch (not just that it doesn't crash) so a
         future port to a stricter SQL engine doesn't silently regress."""
         captured: list[str] = []
@@ -254,7 +254,7 @@ class TestApplyPurge:
         max_distance_bearing pointing at the deleted ghost, so the polar/range
         plot rendered a max-distance marker at a bearing no surviving position
         supports. The collector updates both columns in lockstep
-        (collector.py:866 / :1152) — the purge must too."""
+        (collector._update_flight_agg) — the purge must too."""
         fid = insert_flight(self.conn)
         # Surviving fixes due NORTH of the receiver (bearing ~0°).
         surv_lat, surv_lon = RLAT + 0.5, RLON

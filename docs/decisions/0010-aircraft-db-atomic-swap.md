@@ -155,10 +155,9 @@ weekly refresh did not happen.
   both arrive at the same invariant (no concurrent writer during the
   IMMEDIATE window).
 
-`improvements.md` tracks **A26-FU-2** as a deferred follow-up: a
-concurrent-writer regression test for `update_aircraft_db()` that would
-have caught this in CI. Deferred because reproducing the timing reliably
-needs Pi-class slow storage.
+A regression test with a concurrent writer (`update_aircraft_db()` against a
+second connection) was left out at first, because the timing was hard to
+reproduce without slow storage. It was added in v2.35.26.
 
 ## Revision — 2026-12-04, v2.35.15 (one orchestration path)
 

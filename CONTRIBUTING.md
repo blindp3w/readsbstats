@@ -102,13 +102,15 @@ version updates only). Before merging:
 - Double quotes for strings
 - Type hints on function signatures
 - Keep imports ordered: stdlib, third-party, local
+- `ruff check .` must pass (CI runs it; rules `F` and `B`, which find real mistakes, not style)
 
 **TypeScript / React** (`frontend/src/`):
 - React 19 function components with hooks — no class components
 - `const` / `let` (no `var`); camelCase for variables and functions, PascalCase for components, UPPER_SNAKE for constants
 - Type props and API payloads explicitly; avoid `any`
 - Route any third-party URL or `href` through `lib/safeUrl.ts`; avoid `dangerouslySetInnerHTML`
-- `npm run lint` must pass with zero warnings (CI runs `eslint . --max-warnings 0`)
+- `npm run lint` must pass with zero warnings (CI runs `eslint . --max-warnings 0`), and so must `npm run format:check`; `npm run format` fixes the formatting
+- TypeScript runs in `strict` mode; `npm run build` checks the types
 
 **SQL:**
 - Use parameterized queries (`?` placeholders) — never interpolate user input
@@ -127,7 +129,7 @@ version updates only). Before merging:
 3. Run the full test suite
 4. Open a PR with a clear description of what and why
 
-Keep PRs focused — one feature or fix per PR.
+Keep PRs focused — one feature or fix per PR. How a merged PR becomes a release is described in [docs/development.md](docs/development.md#making-a-release).
 
 ## Project structure
 

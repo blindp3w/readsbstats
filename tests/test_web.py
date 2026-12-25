@@ -916,7 +916,7 @@ class TestApiMetricsHealth:
 class TestApiMetricsQueryValidation:
     """`from`/`to` must be validated by FastAPI as integers — earlier
     implementation read from request.query_params and called int() manually,
-    raising ValueError → HTTP 500 on garbage input.  See improvements.md #115."""
+    raising ValueError → HTTP 500 on garbage input."""
 
     def test_invalid_from_returns_4xx_not_500(self, client):
         r = client.get("/api/metrics?from=foo&metrics=signal")
@@ -2571,7 +2571,7 @@ class TestFeederDetailParsers:
         assert not feeders._is_safe_status_path(None)  # type: ignore[arg-type]
 
     def test_is_safe_status_path_honours_env_override(self, tmp_path, monkeypatch):
-        # improvements.md #136: tests should be able to set the root via
+        # Tests should be able to set the root via
         # config.FEEDER_STATUS_ROOT (backed by RSBS_FEEDER_STATUS_ROOT)
         # rather than depending on the production /run path.
         sub = tmp_path / "readsb"
@@ -3952,7 +3952,7 @@ class TestAirspaceEndpoint:
         assert r1.json() == r2.json()
 
     def test_non_regular_file_returns_empty_collection(self, client, monkeypatch, caplog):
-        # improvements.md #73: a path that resolves but isn't a regular file
+        # A path that resolves but isn't a regular file
         # (device, FIFO, directory) must be rejected with an empty result.
         # /dev/null is portable and definitely not a regular file.
         monkeypatch.setattr(config, "AIRSPACE_GEOJSON", "/dev/null")

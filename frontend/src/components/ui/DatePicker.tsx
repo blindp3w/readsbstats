@@ -12,8 +12,8 @@ import { parseYMD } from '@/lib/dateParse';
 //
 // Round-trips ISO date strings (`YYYY-MM-DD`) so callers can keep using the
 // same URL-state shape as `<input type="date">`. Use this for date-only fields
-// (History From/To); RangePicker's CustomRangeForm pairs this with a `<input
-// type="time">` for the time portion.
+// (History From/To); RangePicker's CustomRangeForm pairs this with
+// `<TimePicker>` for the time.
 
 interface DatePickerProps {
   id?: string;

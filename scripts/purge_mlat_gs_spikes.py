@@ -63,7 +63,7 @@ def scan_mlat_spikes(
     Scan all flights for MLAT GS spikes.
     Returns {flight_id: [position_ids with spike gs]}.
 
-    improvements.md #126: streams one ordered query through
+    Streams one ordered query through
     ``itertools.groupby`` instead of one SELECT per flight.
 
     Note: the WHERE filter keeps every position with a non-null GS (not
@@ -134,7 +134,7 @@ def scan_statistical_outliers(
     # statistics.quantiles(n=4) raises for <2 values; floor here (not only in the
     # CLI) so a non-CLI caller passing min_readings<2 can't crash. (Audit 2026-06-20)
     min_readings = max(2, min_readings)
-    # improvements.md #126: stream one ordered query through
+    # Stream one ordered query through
     # ``itertools.groupby`` instead of one SELECT per flight.
     cursor = conn.execute(
         "SELECT flight_id, id, gs / 10.0 AS gs FROM positions "

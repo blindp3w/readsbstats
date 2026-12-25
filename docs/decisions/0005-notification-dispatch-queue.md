@@ -9,7 +9,7 @@ The collector polls aircraft every 5 seconds. The previous design spawned a new 
 
 ## Decision
 
-Replace per-poll thread spawning with a single long-lived `tg-dispatch` consumer thread started once in `collector.main()` after `READY=1`. Alerts are enqueued onto `collector._notification_queue`. The consumer processes them serially, opening one sqlite connection at thread start (`notifier._thread_local.conn`) and reusing it for every alert.
+Replace per-poll thread spawning with a single long-lived `tg-dispatch` consumer thread started once in `collector.main()`, just before `READY=1`. Alerts are enqueued onto `collector._notification_queue`. The consumer processes them serially, opening one sqlite connection at thread start (`notifier._thread_local.conn`) and reusing it for every alert.
 
 ## Consequences
 

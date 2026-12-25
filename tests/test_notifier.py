@@ -365,7 +365,7 @@ class TestSend:
         assert notifier._send("hello") is True
 
     def test_routes_through_http_safe(self, monkeypatch):
-        """_send must call http_safe.safe_urlopen — improvements.md #124."""
+        """_send must call http_safe.safe_urlopen."""
         monkeypatch.setattr(config, "TELEGRAM_TOKEN", "tok")
         monkeypatch.setattr(config, "TELEGRAM_CHAT_ID", "123")
         calls = []
@@ -786,9 +786,7 @@ class TestSendDailySummary:
 
     def test_anonymous_badge(self, db_conn, monkeypatch):
         """Daily summary counts anonymous (non-ICAO hex) flights via the
-        icao_ranges anon CASE — no DB column required.  See improvements.md
-        line under 1.8.2 — closing the daily-summary coverage gap noted
-        when the FLAG_ANONYMOUS README was retrofitted."""
+        icao_ranges anon CASE — no DB column required."""
         sent = []
         monkeypatch.setattr(notifier, "_send", lambda txt: sent.append(txt))
         now = int(time.time())
@@ -1572,8 +1570,7 @@ class TestWatchlistBotCommands:
 
     def test_watch_remove_does_not_cross_match_types(self, db_conn, monkeypatch):
         """A 6-hex value should only remove the icao-typed row, even if a
-        registration-typed row happens to share the same literal value.
-        See improvements.md #116."""
+        registration-typed row happens to share the same literal value."""
         sent = []
         monkeypatch.setattr(notifier, "_send", lambda txt: sent.append(txt))
         db_conn.execute(

@@ -15,5 +15,5 @@ Enable WAL (Write-Ahead Logging) mode and open a separate SQLite connection per 
 
 - Read throughput scales with the uvicorn thread pool rather than being serialised.
 - Each thread holds its own connection; the connection is reused for the thread's lifetime.
-- Tests inject an in-memory DB by setting `web._db` directly — this override is honoured from any thread (in-memory DBs cannot be reopened via a path).
+- Tests inject an in-memory DB by setting `api._deps._db` directly — this override is honoured from any thread (in-memory DBs cannot be reopened via a path).
 - Never reintroduce a process-wide singleton connection.

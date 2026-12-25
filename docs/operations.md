@@ -146,7 +146,9 @@ Settings live in `/etc/readsbstats/readsbstats.env`, read by `readsbstats-collec
 To backfill `receiver_stats` from existing graphs1090 RRD files (needs `rrdtool`: `apt install rrdtool`):
 
 ```bash
-/opt/readsbstats/venv/bin/python /opt/readsbstats/scripts/import_rrd.py \
+# RSBS_DATA_DIR: the value from /etc/readsbstats/readsbstats.env
+sudo -u readsbstats env RSBS_DATA_DIR=/var/lib/readsbstats \
+  /opt/readsbstats/venv/bin/python /opt/readsbstats/scripts/import_rrd.py \
   --rrd-dir /path/to/dump1090-localhost [--db PATH] [--dry-run]
 ```
 
@@ -347,9 +349,11 @@ All purge scripts auto-snapshot to `<db>.backup-<ts>.db` before mutating. Skip w
 
 ```bash
 # Manual snapshot
-/opt/readsbstats/venv/bin/python -c "
-from readsbstats.database import snapshot_db
-snapshot_db('/var/lib/readsbstats/history.db')  # your RSBS_DATA_DIR/history.db
+# RSBS_DATA_DIR: the value from /etc/readsbstats/readsbstats.env
+sudo -u readsbstats env RSBS_DATA_DIR=/var/lib/readsbstats \
+  /opt/readsbstats/venv/bin/python -c "
+from readsbstats import config, database
+print(database.snapshot_db(config.DB_PATH))
 "
 ```
 

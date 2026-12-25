@@ -237,7 +237,7 @@ readsbstats/
 │   ├── purge_bad_gs.py         # One-shot: null implausible gs values
 │   └── purge_mlat_gs_spikes.py # One-shot: null MLAT gs spikes
 ├── frontend/                   # React 19 + Vite 8 SPA (979 Vitest tests)
-├── tests/                      # pytest (4565 tests) + Playwright UI (119 tests)
+├── tests/                      # pytest (4573 tests) + Playwright UI (119 tests)
 ├── static/airspace/            # Bundled airspace GeoJSON
 ├── systemd/                    # Service + timer unit files
 └── docs/                       # Public documentation
@@ -264,7 +264,8 @@ Full guides live in [`docs/`](docs/), grouped by reference / how-to / explanatio
 | [Integrations](docs/integrations.md) | Telegram setup, bot commands, ghost/GS filtering |
 | [MCP server](docs/mcp.md) | Optional LLM access: enabling, client tokens, client setup, tool list |
 | [Operations](docs/operations.md) | Updating code, DB sync, useful commands, backups |
-| [Development](docs/development.md) | Local setup, tests, build, deploy to Pi |
+| [Troubleshooting](docs/troubleshooting.md) | No data, a stuck collector, a blank page or map |
+| [Development](docs/development.md) | Local setup, tests, build, deploy to Pi, releases |
 | [dumpvdl2 on an Airspy Mini](docs/dumpvdl2-airspy-mini.md) | Driving dumpvdl2 from an Airspy Mini via external IQ resampling |
 | [Architecture decisions](docs/decisions/) | ADRs for key technical choices |
 

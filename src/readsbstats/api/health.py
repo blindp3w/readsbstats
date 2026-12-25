@@ -31,7 +31,7 @@ def api_metrics(
 
     Non-integer `from` / `to` are rejected at the FastAPI layer with HTTP 422
     rather than the 500 the old `int(request.query_params.get(...))` path
-    produced.  See improvements.md #115.
+    produced.
     """
     now = int(time.time())
     if from_ts is None:

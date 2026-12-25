@@ -139,9 +139,9 @@ def _settings_telegram() -> dict:
 
 
 def _settings_payload() -> dict:
-    """Return the runtime-settings dict shown on the React /v2/settings page.
+    """Return the runtime-settings dict shown on the Settings page.
 
-    improvements.md A13-083: decomposed into per-domain helpers so each group
+    Decomposed into per-domain helpers so each group
     of settings lives next to its own masking / formatting rules.  The
     payload shape (one flat dict of every key) is unchanged.
     """
