@@ -25,7 +25,7 @@ export function RouteError() {
       {detail ? <p className="mb-3 text-sm text-[var(--color-text-dim)]">{detail}</p> : null}
       <Link
         to="/"
-        className="inline-block rounded bg-[var(--color-accent)] px-3 py-1 text-sm text-white hover:opacity-90"
+        className="inline-block rounded bg-[var(--color-accent-fill)] px-3 py-1 text-sm text-white hover:opacity-90"
       >
         Back to statistics
       </Link>

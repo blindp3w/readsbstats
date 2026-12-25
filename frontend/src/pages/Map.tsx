@@ -353,8 +353,8 @@ function AircraftDetail({ ac }: { ac: Aircraft }) {
         <Link
           to={`/flight/${ac.flight_id}`}
           className={cn(
-            'inline-flex items-center justify-center rounded bg-[var(--color-accent)] px-3 py-1.5 text-sm text-white shadow-[var(--shadow-sm)]',
-            'hover:bg-[var(--color-accent-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)]',
+            'inline-flex items-center justify-center rounded bg-[var(--color-accent-fill)] px-3 py-1.5 text-sm text-white shadow-[var(--shadow-sm)]',
+            'hover:bg-[var(--color-accent-fill-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)]',
           )}
           data-testid="aircraft-detail-flight-link"
         >

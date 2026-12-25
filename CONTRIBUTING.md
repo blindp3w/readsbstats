@@ -56,10 +56,10 @@ All tests use in-memory SQLite — no Pi or external services needed.
 For coverage:
 
 ```bash
-.venv/bin/pytest --cov=readsbstats --cov-report=term-missing
+.venv/bin/pytest --cov --cov-report=term-missing
 ```
 
-Target: keep the current ~99% statement coverage; CI fails below 93%. New features and bug fixes should include tests.
+This measures statements and branches of `src/` and `scripts/`, about 98% today; CI fails below 95%. New features and bug fixes should include tests.
 
 UI tests (Playwright, WebKit + Chromium device matrix) live in `tests/ui/` and are
 excluded from the default run — see [docs/development.md](docs/development.md) for

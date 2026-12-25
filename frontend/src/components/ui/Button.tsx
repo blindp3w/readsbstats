@@ -11,7 +11,7 @@ interface Props extends ButtonHTMLAttributes<HTMLButtonElement> {
 
 const variantClass: Record<ButtonVariant, string> = {
   primary:
-    'bg-[var(--color-accent)] text-white shadow-[var(--shadow-sm)] hover:bg-[var(--color-accent-hover)] active:translate-y-px focus-visible:ring-[var(--color-accent)]',
+    'bg-[var(--color-accent-fill)] text-white shadow-[var(--shadow-sm)] hover:bg-[var(--color-accent-fill-hover)] active:translate-y-px focus-visible:ring-[var(--color-accent)]',
   secondary:
     'border border-[var(--color-border-default)] bg-[var(--color-surface)]/60 text-[var(--color-text)] hover:bg-[var(--color-surface-2)] hover:border-[var(--color-border-strong)] focus-visible:ring-[var(--color-accent)]',
   ghost:

@@ -67,7 +67,7 @@ export function SectionAnchors({ sections = STATS_SECTIONS }: { sections?: Secti
               'inline-flex items-center rounded-full border px-3 py-0.5 text-xs font-medium transition-colors',
               'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)]',
               isActive
-                ? 'border-[var(--color-accent)] bg-[var(--color-accent)] text-white'
+                ? 'border-[var(--color-accent-fill)] bg-[var(--color-accent-fill)] text-white'
                 : 'border-[var(--color-border-default)] text-[var(--color-text-dim)] hover:bg-[var(--color-surface-2)]',
             )}
           >

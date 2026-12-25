@@ -158,7 +158,7 @@ export function DatePicker({
             day_button:
               'inline-flex h-9 w-9 items-center justify-center rounded tabnum text-[var(--color-text)] hover:bg-[var(--color-surface-2)] focus:outline-none focus:ring-1 focus:ring-[var(--color-accent)] disabled:opacity-40 disabled:cursor-not-allowed',
             selected:
-              '[&_button]:!bg-[var(--color-accent)] [&_button]:!text-white [&_button]:hover:!bg-[var(--color-accent-hover)]',
+              '[&_button]:!bg-[var(--color-accent-fill)] [&_button]:!text-white [&_button]:hover:!bg-[var(--color-accent-fill-hover)]',
             today: '[&_button]:font-semibold [&_button]:underline [&_button]:underline-offset-4',
             outside: '[&_button]:text-[var(--color-text-dim)] [&_button]:opacity-50',
             disabled: '[&_button]:opacity-40 [&_button]:cursor-not-allowed',

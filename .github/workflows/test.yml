@@ -86,12 +86,12 @@ jobs:
         working-directory: frontend
         run: npm run build
 
-      # Gate raised 90 → 93 after the 2026-06-11 coverage push (measured 98%
-      # statement / 97% with --cov-branch); ≥5% headroom so a legitimately
-      # hard-to-test branch never blocks an unrelated PR.
+      # Statements and branches of src/ and scripts/ (scope: [tool.coverage.run]
+      # in pyproject.toml). Measured 98%; the headroom keeps a branch that is
+      # hard to test from blocking an unrelated PR.
       - name: Run tests with coverage
         if: matrix.python-version == '3.12'
-        run: pytest --cov=readsbstats --cov-report=term-missing --cov-fail-under=93
+        run: pytest --cov --cov-report=term-missing --cov-fail-under=95
 
       # Audit-15: strict gate. Errors and warnings both block merge. The
       # zero-warnings baseline was reached by:
@@ -120,7 +120,7 @@ jobs:
         working-directory: frontend
         run: npm run test:coverage
 
-  # Full Playwright UI suite (tests/ui, 84 tests): the device matrix (WebKit
+  # Full Playwright UI suite (tests/ui): the device matrix (WebKit
   # iPhone/iPad + Chromium Android/tablet) over every page, plus the Audit-15
   # regression locks (HealthStripe re-focus, History `+ filter…` reset,
   # range-picker reopen). It used to run only those three locks, and the rest

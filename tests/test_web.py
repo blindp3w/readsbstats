@@ -519,6 +519,13 @@ class TestApiFlightsExport:
         lines = r.text.splitlines()
         assert len(lines) == 1  # header only
 
+    def test_csv_stops_at_the_row_cap(self, client, db_conn, monkeypatch):
+        monkeypatch.setattr(config, "MAX_EXPORT_ROWS", 2)
+        for i in range(4):
+            insert_flight(db_conn, icao=f"aabb0{i}", first_seen=1_000_000 + i)
+        rows = client.get("/api/flights/export.csv").text.splitlines()[1:]
+        assert [r.split(",")[3] for r in rows] == ["aabb03", "aabb02"]
+
     @staticmethod
     def _row(r):
         import csv
@@ -959,6 +966,33 @@ class TestApiMetricsBucketing:
         assert data[1] == [-15.0]    # AVG(signal): continuous measurement
         assert data[2] == [12]       # SUM(messages): per-interval counter
         assert data[3] == [-1.0]     # MAX(peak_signal): peak/extreme
+
+    DAY = 86_400
+
+    @pytest.mark.parametrize("span, bucket", [
+        (DAY, 0), (DAY + 1, 300),
+        (7 * DAY, 300), (7 * DAY + 1, 900),
+        (30 * DAY, 900), (30 * DAY + 1, 3600),
+        (90 * DAY, 3600), (90 * DAY + 1, 14_400),
+    ])
+    def test_bucket_size_follows_the_span(self, client, db_conn, span, bucket):
+        start = 1_700_000_000
+        db_conn.executemany(
+            "INSERT INTO receiver_stats (ts, messages) VALUES (?, 1)",
+            [(start,), (start + 60,), (start + span,)])
+        db_conn.commit()
+        body = client.get(f"/api/metrics?from={start}&to={start + span}&metrics=messages").json()
+        assert body["bucket_seconds"] == bucket
+        step = bucket or 1
+        expected = sorted({t // step * step for t in (start, start + 60, start + span)})
+        assert body["data"][0] == expected
+        assert sum(body["data"][1]) == 3
+
+    def test_every_peak_column_uses_max(self):
+        """A sum or a mean of these is wrong, for example three times the
+        greatest distance of a period."""
+        for col in ("peak_signal", "strong_signals", "max_distance_m"):
+            assert _deps._metrics_agg(col) == f"MAX({col})"
 
     def test_metrics_agg_selects_expected_aggregate(self):
         assert _deps._metrics_agg("peak_signal") == "MAX(peak_signal)"
@@ -2038,7 +2072,11 @@ class TestFeederChecks:
     def test_check_systemd_unit_active(self, monkeypatch):
         import asyncio
 
+        calls = []
+
         async def mock_exec(*args, **kwargs):
+            calls.append(args)
+
             class Proc:
                 async def communicate(self):
                     return (b"active\n", b"")
@@ -2047,6 +2085,8 @@ class TestFeederChecks:
         monkeypatch.setattr(asyncio, "create_subprocess_exec", mock_exec)
         result = run_async(feeders._check_systemd_unit("test.service"))
         assert result["systemd"] == "active"
+        # "--" ends the options: a unit name can never be read as one.
+        assert calls == [("systemctl", "is-active", "--", "test.service")]
 
     def test_check_systemd_unit_not_found(self, monkeypatch):
         import asyncio

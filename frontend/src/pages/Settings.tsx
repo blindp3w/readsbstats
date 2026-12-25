@@ -305,6 +305,7 @@ function SettingRow({
                  py-2 first:border-t-0
                  md:grid-cols-[1fr_auto_minmax(0,1fr)] md:items-center
                  md:gap-x-4 md:py-1.5"
+      role="listitem"
       data-testid="settings-row"
     >
       <div className="text-sm font-medium text-[var(--color-text)]">{label}</div>

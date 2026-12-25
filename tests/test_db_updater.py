@@ -6,6 +6,7 @@ All network I/O is replaced by monkeypatching _fetch(); no real downloads.
 import gzip
 import io
 import sqlite3
+import time
 
 import pytest
 
@@ -1003,6 +1004,68 @@ class TestAtomicSwap:
         assert conn.execute(
             "SELECT registration FROM aircraft_db WHERE icao_hex='000000'"
         ).fetchone()[0] == "OLD0"
+        conn.close()
+
+    @pytest.mark.parametrize("wait_ms, blocked", [(50, True), (10_000, False)])
+    def test_concurrent_writer_fails_fast_or_waits(self, monkeypatch, tmp_path, wait_ms, blocked):
+        """A26-FU-2: a collector that writes while the swap holds the write
+        lock either gives up after its own busy_timeout or gets its turn after
+        the swap. Nothing it wrote is lost and the swap does not suffer."""
+        import threading
+        db_path = str(tmp_path / "swap.db")
+        conn = self._file_db(db_path, 40)
+        insert = "INSERT INTO flights (icao_hex, first_seen, last_seen) VALUES (?, 1, 2)"
+        lock_held, done, result = threading.Event(), threading.Event(), []
+
+        def collector_writes():
+            other = database.connect(db_path)
+            other.execute(f"PRAGMA busy_timeout = {wait_ms}")
+            with other:
+                other.execute(insert, ("aaaaaa",))      # before the swap
+            lock_held.wait(10)
+            t0 = time.monotonic()
+            try:
+                with other:
+                    other.execute(insert, ("bbbbbb",))
+                result.append("written")
+            except sqlite3.OperationalError as exc:
+                result.append(str(exc))
+            result.append(time.monotonic() - t0)
+            other.close()
+            done.set()
+
+        writer = threading.Thread(target=collector_writes)
+        real_parse, seen = db_updater._parse_aircraft_csv_row, []
+
+        def parse(parts):       # runs inside the swap transaction
+            if not seen:
+                lock_held.set()
+                # Keep the lock until the other writer has given up, or give it
+                # time to start waiting.
+                assert done.wait(10 if blocked else 0.3) == blocked
+            seen.append(parts)
+            return real_parse(parts)
+
+        monkeypatch.setattr(db_updater, "_parse_aircraft_csv_row", parse)
+        monkeypatch.setattr(db_updater, "_fetch", lambda url: _aircraft_gz(
+            *[[f"48{i:04x}", f"NEW{i}", "B738", "0", ""] for i in range(40)]))
+        writer.start()
+        while conn.execute("SELECT COUNT(*) FROM flights").fetchone()[0] == 0:
+            time.sleep(0.01)
+        assert db_updater.update_aircraft_db(conn) == 40
+        writer.join(15)
+        assert not writer.is_alive()
+
+        outcome, waited = result
+        flights = [r[0] for r in conn.execute("SELECT icao_hex FROM flights ORDER BY id")]
+        if blocked:
+            assert "locked" in outcome and waited < 5
+            assert flights == ["aaaaaa"]
+        else:
+            assert outcome == "written" and waited >= 0.2
+            assert flights == ["aaaaaa", "bbbbbb"]
+        assert conn.execute(
+            "SELECT COUNT(*) FROM aircraft_db WHERE registration LIKE 'NEW%'").fetchone()[0] == 40
         conn.close()
 
     def test_concurrent_reader_never_sees_missing_table(self, monkeypatch, tmp_path):

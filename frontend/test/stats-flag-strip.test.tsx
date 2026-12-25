@@ -53,10 +53,10 @@ describe('FlagBadgeStrip', () => {
   it('exposes accessible aria-labels mentioning the count', () => {
     renderStrip();
     expect(screen.getByTestId('flag-pill-military').getAttribute('aria-label')).toMatch(
-      /12 military/i,
+      /^Military 12\b/,
     );
     expect(screen.getByTestId('flag-pill-squawk-7700').getAttribute('aria-label')).toMatch(
-      /1 squawk 7700/i,
+      /^Sq 7700 · .* 1\b/,
     );
   });
 

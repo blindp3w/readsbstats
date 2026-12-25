@@ -1,14 +1,13 @@
 """
-Playwright mobile UI test fixtures.
+Playwright UI test fixtures.
 
-Session-scoped live_server: starts a real uvicorn subprocess with a temp SQLite
-database seeded with one flight + 3 positions, yields (base_url, flight_id),
-and kills the process on teardown.
+``v2_server`` starts a real uvicorn on a temporary database with one flight and
+yields (base_url, flight_id); ``vdl2_server`` is the same with VDL2 switched on
+and a few messages. Both serve the built SPA under /stats, as nginx does.
 
-Seven device context fixtures cover the approved device set.
-Two shared browser instances (one WebKit, one Chromium) are reused across all
-device contexts of the same engine to reduce memory and startup overhead.
+One browser per engine (WebKit, Chromium) is shared by all device contexts.
 """
+import contextlib
 import os
 import subprocess
 import sys
@@ -20,8 +19,8 @@ import httpx
 import pytest
 from playwright.sync_api import Browser, Playwright
 
-UI_TEST_PORT = 18080
-V2_TEST_PORT = 18081  # parallel server with root_path=/stats for v2 SPA tests
+V2_TEST_PORT = 18081
+VDL2_TEST_PORT = 18082
 SERVER_STARTUP_TIMEOUT = 15
 
 
@@ -57,6 +56,9 @@ def _seed_db(db_path: str) -> int:
             51.9, 52.5, 20.8, 21.3,
         ),
     )
+    # Known to have no photo, so that no test waits for (or depends on) the
+    # photo sites.
+    conn.execute("INSERT INTO photos (icao_hex, fetched_at) VALUES ('aabbcc', ?)", (now,))
     conn.commit()
     flight_id = cur.lastrowid
 
@@ -80,7 +82,7 @@ def _wait_for_server(proc: subprocess.Popen, base_url: str, timeout: float) -> N
         if proc.poll() is not None:
             raise RuntimeError(
                 f"Test server process exited early (code {proc.returncode}). "
-                f"Port {UI_TEST_PORT} may already be in use."
+                f"The port of {base_url} may already be in use."
             )
         try:
             if httpx.get(health_url, timeout=2.0).status_code == 200:
@@ -92,108 +94,87 @@ def _wait_for_server(proc: subprocess.Popen, base_url: str, timeout: float) -> N
 
 
 # ---------------------------------------------------------------------------
-# Live server fixture
+# Servers
 # ---------------------------------------------------------------------------
 
-@pytest.fixture(scope="session")
-def live_server():
-    with tempfile.TemporaryDirectory(prefix="rsbs_ui_") as tmpdir:
-        db_path = os.path.join(tmpdir, "test.db")
-        flight_id = _seed_db(db_path)
+# Set in the test servers, and must never appear in a page or an API answer.
+SECRET_TELEGRAM_TOKEN = "987654321:AAHsentinelTelegramTokenForUiTests"
+SECRET_CHAT_ID = "-100555000111"
 
-        base_url = f"http://127.0.0.1:{UI_TEST_PORT}"
-        env = {
+
+@contextlib.contextmanager
+def _spa_server(port: int, tmpdir: str, **extra_env):
+    """The built SPA behind /stats, without nginx: tests/ui/_v2_app.py strips
+    the prefix, and the app itself runs with an empty root path so that its
+    mounts match the bare paths."""
+    repo_root = Path(__file__).resolve().parents[2]
+    if not (repo_root / "frontend" / "dist" / "index.html").is_file():
+        pytest.skip("frontend/dist not built — run `cd frontend && npm run build`")
+    db_path = os.path.join(tmpdir, "test.db")
+    flight_id = _seed_db(db_path)
+    base_url = f"http://127.0.0.1:{port}/stats"
+    proc = subprocess.Popen(
+        [sys.executable, "-m", "uvicorn", "tests.ui._v2_app:app",
+         "--host", "127.0.0.1", "--port", str(port)],
+        env={
             **os.environ,
             "RSBS_DB_PATH":   db_path,
             "RSBS_ROOT_PATH": "",
             "RSBS_LAT":       "52.24199",
             "RSBS_LON":       "21.02872",
-        }
-
-        proc = subprocess.Popen(
-            [sys.executable, "-m", "uvicorn", "readsbstats.web:app",
-             "--host", "127.0.0.1", "--port", str(UI_TEST_PORT)],
-            env=env,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
+            # The web app only shows whether these are set; the collector sends.
+            "RSBS_TELEGRAM_TOKEN":   SECRET_TELEGRAM_TOKEN,
+            "RSBS_TELEGRAM_CHAT_ID": SECRET_CHAT_ID,
+            **extra_env,
+        },
+        cwd=str(repo_root),
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    try:
+        _wait_for_server(proc, base_url, timeout=SERVER_STARTUP_TIMEOUT)
+        yield base_url, flight_id
+    finally:
+        proc.terminate()
         try:
-            _wait_for_server(proc, base_url, timeout=SERVER_STARTUP_TIMEOUT)
-            yield base_url, flight_id
-        finally:
-            proc.terminate()
-            try:
-                proc.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                proc.kill()
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            proc.kill()
 
-
-# ---------------------------------------------------------------------------
-# v2 SPA live server (RSBS_ROOT_PATH=/stats so the prod-baked dist asset URLs
-# /stats/v2/assets/... resolve correctly). Runs on a separate port so it
-# coexists with the v1 fixture during the migration.
-#
-# Skips if frontend/dist isn't built — tests are skipped, not failed, when the
-# SPA is missing (e.g., fresh clone before npm run build).
-# ---------------------------------------------------------------------------
 
 @pytest.fixture(scope="session")
 def v2_server():
-    repo_root = Path(__file__).resolve().parents[2]
-    spa_index = repo_root / "frontend" / "dist" / "index.html"
-    if not spa_index.is_file():
-        pytest.skip("frontend/dist not built — run `cd frontend && npm run build`")
-
-    with tempfile.TemporaryDirectory(prefix="rsbs_v2_ui_") as tmpdir:
-        db_path = os.path.join(tmpdir, "test.db")
-        flight_id = _seed_db(db_path)
-
-        # External-facing base URL — what the browser sees. The dist's
-        # baked-in asset URLs are /stats/v2/assets/...; the wrapper
-        # (tests/ui/_v2_app.py) strips that prefix before passing to FastAPI,
-        # which itself runs with root_path='' so its mounts match bare paths.
-        # Net effect: the test environment behaves like nginx + uvicorn would
-        # in production, without needing nginx.
-        base_url = f"http://127.0.0.1:{V2_TEST_PORT}/stats"
-        env = {
-            **os.environ,
-            "RSBS_DB_PATH":   db_path,
-            "RSBS_ROOT_PATH": "",
-            "RSBS_LAT":       "52.24199",
-            "RSBS_LON":       "21.02872",
-            "RSBS_ENABLE_V2": "1",
-        }
-
-        proc = subprocess.Popen(
-            [sys.executable, "-m", "uvicorn", "tests.ui._v2_app:app",
-             "--host", "127.0.0.1", "--port", str(V2_TEST_PORT)],
-            env=env,
-            cwd=str(repo_root),
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
-        try:
-            _wait_for_server(proc, base_url, timeout=SERVER_STARTUP_TIMEOUT)
-            yield base_url, flight_id
-        finally:
-            proc.terminate()
-            try:
-                proc.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                proc.kill()
+    with tempfile.TemporaryDirectory(prefix="rsbs_v2_ui_") as tmpdir, \
+            _spa_server(V2_TEST_PORT, tmpdir, RSBS_VDL2_ENABLED="0") as server:
+        yield server
 
 
-# ---------------------------------------------------------------------------
-# Screenshot helper
-# ---------------------------------------------------------------------------
+def _seed_vdl2(path: str) -> None:
+    from readsbstats.vdl2 import db as vdl2_db
 
-_SCREENSHOT_BASE = Path(__file__).parent / "screenshots"
+    conn = vdl2_db.connect(path)
+    vdl2_db.ensure_schema(conn)
+    now = int(time.time())
+    common = {"icao_hex": "aabbcc", "registration": "SP-LRA", "flight": "LO0123",
+              "freq": 136.975, "decoder": "dumpvdl2"}
+    vdl2_db.insert_messages(conn, [
+        {**common, "ts": now - 1200, "label": "H1", "body": "DEPART EPWA GATE 12"},
+        {**common, "ts": now - 900, "label": "Q0"},
+        {**common, "ts": now - 600, "icao_hex": "48af11", "registration": "SP-LVS",
+         "flight": "LO0304", "label": "B9", "body": "ATIS REQUEST KRAKOW"},
+    ])
+    conn.commit()
+    conn.close()
 
 
-def screenshot_path(device_name: str, page_name: str) -> Path:
-    d = _SCREENSHOT_BASE / device_name
-    d.mkdir(parents=True, exist_ok=True)
-    return d / f"{page_name}.png"
+@pytest.fixture(scope="session")
+def vdl2_server():
+    with tempfile.TemporaryDirectory(prefix="rsbs_vdl2_ui_") as tmpdir:
+        path = os.path.join(tmpdir, "vdl2.db")
+        _seed_vdl2(path)
+        with _spa_server(VDL2_TEST_PORT, tmpdir, RSBS_VDL2_ENABLED="1",
+                         RSBS_VDL2_DB_PATH=path) as server:
+            yield server
 
 
 # ---------------------------------------------------------------------------
@@ -257,23 +238,6 @@ def ctx_galaxy_s24(_chromium_browser: Browser, playwright: Playwright):
 def ctx_lenovo_tab_11(_chromium_browser: Browser):
     ctx = _chromium_browser.new_context(
         viewport={"width": 1180, "height": 820},
-        device_scale_factor=1.75,
-        is_mobile=True,
-        has_touch=True,
-        user_agent=(
-            "Mozilla/5.0 (Linux; Android 14; Lenovo TB336FU) "
-            "AppleWebKit/537.36 (KHTML, like Gecko) "
-            "Chrome/124.0.0.0 Safari/537.36"
-        ),
-    )
-    yield ctx
-    ctx.close()
-
-
-@pytest.fixture(scope="session")
-def ctx_lenovo_tab_11_portrait(_chromium_browser: Browser):
-    ctx = _chromium_browser.new_context(
-        viewport={"width": 800, "height": 1180},
         device_scale_factor=1.75,
         is_mobile=True,
         has_touch=True,

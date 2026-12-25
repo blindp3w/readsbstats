@@ -44,6 +44,7 @@ function Cell({
   return (
     <SimpleTooltip content={`${label} — ${count} flights`}>
       <div
+        role="img"
         tabIndex={0}
         className="h-5 rounded-sm outline outline-1 outline-[var(--color-border-default)]/40 focus:outline-2 focus:outline-[var(--color-accent)]"
         style={{ background: rampColor(count, max) }}

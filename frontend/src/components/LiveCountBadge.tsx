@@ -47,7 +47,8 @@ export function LiveCountBadge() {
     <SimpleTooltip content={title}>
       <Link
         to="/map"
-        aria-label={title}
+        // The accessible name has to contain the visible count.
+        aria-label={count != null ? `${count}: ${title}` : title}
         data-testid="nav-live-badge"
         className={cn(
           'inline-flex items-center gap-1.5 rounded border px-2 py-1 text-xs font-medium tabnum',

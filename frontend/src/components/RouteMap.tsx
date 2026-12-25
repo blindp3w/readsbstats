@@ -154,6 +154,7 @@ export default function RouteMap({ positions, receiverLat, receiverLon, acarsFix
       {receiverLat != null && receiverLon != null && (
         <Marker longitude={receiverLon} latitude={receiverLat} anchor="center">
           <div
+            role="img"
             aria-label="Receiver"
             title="Receiver"
             style={{
@@ -174,6 +175,7 @@ export default function RouteMap({ positions, receiverLat, receiverLon, acarsFix
       {allPoints.length >= 1 && (
         <Marker longitude={allPoints[0][0]} latitude={allPoints[0][1]} anchor="center">
           <div
+            role="img"
             aria-label="Route start"
             title="Route start"
             data-testid="route-marker-start"
@@ -228,6 +230,7 @@ export default function RouteMap({ positions, receiverLat, receiverLon, acarsFix
           anchor="center"
         >
           <div
+            role="img"
             aria-label="Route end"
             title="Route end"
             data-testid="route-marker-end"
