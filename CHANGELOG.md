@@ -5,6 +5,43 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 2.35.24 — 2026-12-25
+
+Fixes for the web pages, from the 2026-12-25 audit. No change to the collector,
+the API or the database.
+
+### Fixed
+
+- **Map playback no longer blanks the map.** In HIST, and in Rewind above 1×,
+  every step removed all aircraft and closed the open details panel until the
+  next answer arrived. The previous picture now stays, playback keeps its speed
+  on a slow server, and moving the slider or the date by hand stops it. The
+  label of a paused HIST position shows the time of the data.
+- **Typing in the middle of a filter** on History and VDL2 no longer moves the
+  cursor to the end.
+- **Old results are marked while a new filter loads.** History and Gallery dim
+  them and say "Updating…" instead of showing the old rows and count as if they
+  matched.
+- **Failed requests looked like missing data.** The flight page and the heatmap
+  and coverage layers on the map now show the error.
+- **Units.** The vertical rate on the flight page is in m/s for metric units,
+  and the Feeders "Max range" follows the chosen units.
+- **The VDL2 page checks again** every 30 seconds while VDL2 is unavailable.
+- The map fits below the navigation bar at any height of the bar.
+
+### Changed
+
+- **History sends one request per pause in typing** instead of one per key, and
+  cancels the request that a newer filter replaced.
+- **The map uses less power.** The pulse around the receiver no longer makes the
+  browser redraw the whole map on every frame. It is off when the system asks for
+  reduced motion.
+
+### Accessibility
+
+- Aircraft in the list on the map can be opened from the keyboard.
+- Screen readers now announce the sort order of the flight tables.
+
 ## 2.35.23 — 2026-12-25
 
 Faster Statistics and Gallery pages, from the 2026-12-25 audit. No schema
