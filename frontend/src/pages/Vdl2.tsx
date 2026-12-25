@@ -33,7 +33,7 @@ export default function Vdl2Page() {
   });
   const enabled = settingsQ.data?.vdl2_enabled === true;
   const { available, isLoading: healthLoading, isError: healthError } = useVdl2Health({
-    recheckMs: 30_000,
+    recheckMs: enabled ? 30_000 : undefined,
   });
   // Only hit /api/vdl2/* once the DB is known to be reachable: while health is
   // loading (or says unavailable / failed) `available` is false, so the feed and

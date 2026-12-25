@@ -38,7 +38,10 @@ function snapshotAts(): number[] {
 function useBoth() {
   const playback = useMapPlaybackState(MAX_REWIND);
   const data = useMapDataQueries(playback);
-  return { playback, data };
+  // Read while rendering, like the page: TanStack Query only re-renders for
+  // the fields that were read.
+  const failed = data.snapshot.isError;
+  return { playback, data, failed };
 }
 
 beforeEach(() => {
@@ -237,5 +240,67 @@ describe('useMapDataQueries: playback with a slow server', () => {
     expect(result.current.data.aircraft).toHaveLength(0);
     await advanceSeconds(1);
     expect(result.current.data.aircraft).toHaveLength(1);
+  });
+
+  it('playing before a jump has loaded does not bring the old aircraft back', async () => {
+    slowServer(2_800);
+    const { result } = await startHist(5);
+    act(() => result.current.playback.onSeek(1800));
+    act(() => result.current.playback.setPlaying(true));
+    for (let i = 0; i < 2; i++) {
+      expect(result.current.data.aircraft).toHaveLength(0);
+      await advanceSeconds(1);
+    }
+    await advanceSeconds(2);
+    expect(result.current.data.aircraft).toHaveLength(1);
+  });
+
+  it('"Now" does not show the past under LIVE', async () => {
+    slowServer(700);
+    // HIST from the start, so that there is no earlier live picture to show.
+    vi.setSystemTime(new Date('2026-06-05T12:00:00Z'));
+    const { result } = renderHook(() => useBoth(), { wrapper: makeWrapper() });
+    act(() => result.current.playback.handleModeChange('hist'));
+    await advanceSeconds(2);
+    expect(result.current.data.aircraft).toHaveLength(1);
+    act(() => result.current.playback.onJumpNow());
+    expect(result.current.data.aircraft).toHaveLength(0);
+  });
+
+  it('a request left behind by a jump does not hold playback up', async () => {
+    slowServer(100);
+    const { result } = await startHist(10);
+    const answer = apiJsonMock.getMockImplementation()!;
+    let signal: AbortSignal | undefined;
+    apiJsonMock.mockImplementationOnce((_path: string, init?: RequestInit) => {
+      signal = init?.signal ?? undefined;
+      return new Promise(() => {}); // never answers
+    });
+    act(() => result.current.playback.onSeek(1800));
+    await advanceSeconds(1);
+    apiJsonMock.mockImplementation(answer);
+    act(() => result.current.playback.onSeek(600));
+    await advanceSeconds(1);
+    expect(signal?.aborted).toBe(true);
+    const start = result.current.playback.histAt!;
+    act(() => result.current.playback.setPlaying(true));
+    await advanceSeconds(10);
+    expect(result.current.playback.histAt! - start).toBeGreaterThanOrEqual(90);
+  });
+
+  it('a failed step keeps the aircraft and reports the error', async () => {
+    slowServer(100);
+    const { result } = await startHist(5);
+    act(() => result.current.playback.setPlaying(true));
+    await advanceSeconds(2);
+    apiJsonMock.mockImplementation(() => Promise.reject(new Error('HTTP 504')));
+    await advanceSeconds(1);
+    await act(() => vi.advanceTimersByTimeAsync(50));
+    expect(result.current.failed).toBe(true);
+    expect(result.current.data.aircraft).toHaveLength(1);
+    expect(result.current.data.snapshotData).toBeTruthy();
+    // ... but a jump away from it starts empty.
+    act(() => result.current.playback.onSeek(1800));
+    expect(result.current.data.aircraft).toHaveLength(0);
   });
 });

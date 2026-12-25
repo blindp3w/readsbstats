@@ -58,11 +58,15 @@ async function open() {
 const card = (name: string) => screen.getByTestId(`flight-${name}-card`);
 
 describe('Flight page: failed position requests (A2612-64)', () => {
-  it('a failed track is an error in the route and profile cards', async () => {
+  it('a failed track is an error and not a missing profile', async () => {
     stub({ chart: 'fail' });
     await open();
-    for (const name of ['map', 'profile'])
-      expect((await within(card(name)).findByRole('alert')).textContent).toContain('query timed out');
+    expect((await within(card('map')).findByRole('alert')).textContent).toContain(
+      'query timed out',
+    );
+    // Said once: the profile card names the reason, but is not a second alert.
+    expect(card('profile').textContent).toContain('track could not be loaded');
+    expect(within(card('profile')).queryByRole('alert')).toBeNull();
     expect(card('profile').textContent).not.toContain('no altitude / speed data');
     expect(within(card('positions')).queryByRole('alert')).toBeNull();
   });

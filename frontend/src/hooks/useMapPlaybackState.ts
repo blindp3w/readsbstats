@@ -31,9 +31,9 @@ export interface MapPlaybackState {
   histAtRaw: number | null;
   maxRewindSec: number;
   playing: boolean;
-  // Since the last manual jump the position only moved by playback: show the
-  // previous snapshot until the next one arrives.
-  keepPicture: boolean;
+  // Counts the jumps by hand. While it stays the same, the position only moved by
+  // playback, and the last snapshot may stay until the next one arrives.
+  jump: number;
   speed: PlaybackSpeed;
   nowSec: number;
   // setters surfaced for the page's command-bar wiring
@@ -69,18 +69,14 @@ export function useMapPlaybackState(maxRewindSec: number): MapPlaybackState {
   const [histAtRaw, setHistAt] = useState<number | null>(null);
 
   // ── playback ──────────────────────────────────────────────────────────
-  const [playing, setPlayingRaw] = useState(false);
-  const [keepPicture, setKeepPicture] = useState(false);
+  const [playing, setPlaying] = useState(false);
+  const [jump, setJump] = useState(0);
   const [speed, setSpeed] = useState<PlaybackSpeed>(1);
 
-  const setPlaying: MapPlaybackState['setPlaying'] = (next) => {
-    setPlayingRaw(next);
-    setKeepPicture(true); // stays on after a pause: that fetch may still run
-  };
   // Every jump by hand goes through here.
   const stopForJump = () => {
-    setPlayingRaw(false);
-    setKeepPicture(false);
+    setPlaying(false);
+    setJump((n) => n + 1);
   };
 
   // `nowSec` (epoch seconds) drives the scrubber bounds. It must advance over
@@ -112,6 +108,7 @@ export function useMapPlaybackState(maxRewindSec: number): MapPlaybackState {
     const id = window.setInterval(() => {
       // A slow server must not collect requests: wait for the running one, then
       // move by the whole time that has passed, which keeps the speed.
+      // (A request that a jump left behind is aborted, so it does not count.)
       ticks += 1;
       if (queryClient.isFetching({ queryKey: [MAP_SNAPSHOT_KEY] }) > 0) return;
       const elapsedSec = ticks * (PLAYBACK_TICK_MS / 1000);
@@ -125,7 +122,7 @@ export function useMapPlaybackState(maxRewindSec: number): MapPlaybackState {
           const next = Math.max(0, v - (speed - 1) * elapsedSec);
           if (next === 0) {
             // Reached now — switch back to live and stop the timer.
-            setPlayingRaw(false);
+            setPlaying(false);
             setMode('live');
           }
           return next;
@@ -143,7 +140,7 @@ export function useMapPlaybackState(maxRewindSec: number): MapPlaybackState {
           const nowSec = Math.floor(Date.now() / 1000);
           const next = v + speed * elapsedSec;
           if (next >= nowSec) {
-            setPlayingRaw(false);
+            setPlaying(false);
             setMode('live');
             return nowSec;
           }
@@ -270,7 +267,7 @@ export function useMapPlaybackState(maxRewindSec: number): MapPlaybackState {
     histAtRaw,
     maxRewindSec,
     playing,
-    keepPicture,
+    jump,
     speed,
     nowSec,
     setSpeed,

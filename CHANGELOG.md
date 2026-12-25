@@ -14,9 +14,10 @@ the API or the database.
 
 - **Map playback no longer blanks the map.** In HIST, and in Rewind above 1×,
   every step removed all aircraft and closed the open details panel until the
-  next answer arrived. The previous picture now stays, playback keeps its speed
-  on a slow server, and moving the slider or the date by hand stops it. The
-  label of a paused HIST position shows the time of the data.
+  next answer arrived. The previous picture now stays, also when a step fails,
+  and playback keeps its speed on a slow server. Changing the time by hand (the
+  slider, the date or the seek buttons) stops playback. The label of a paused
+  HIST position shows the time of the data.
 - **Typing in the middle of a filter** on History and VDL2 no longer moves the
   cursor to the end.
 - **Old results are marked while a new filter loads.** History and Gallery dim

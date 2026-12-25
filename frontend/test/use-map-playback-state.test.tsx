@@ -229,29 +229,22 @@ describe('useMapPlaybackState: manual jumps during playback', () => {
     vi.setSystemTime(new Date('2026-06-05T12:00:00Z'));
     const { result } = render();
     act(() => result.current.handleModeChange('hist'));
-    expect(result.current.keepPicture).toBe(false);
+    const before = result.current.jump;
     act(() => result.current.setPlaying(true));
-    expect(result.current.keepPicture).toBe(true);
+    expect(result.current.jump).toBe(before);
     act(() => jump(result.current));
     expect(result.current.playing).toBe(false);
-    expect(result.current.keepPicture).toBe(false);
+    expect(result.current.jump).toBe(before + 1);
   });
 
-  it('pausing keeps the picture until the user jumps', () => {
+  it('changing the mode is a jump too, playing and pausing are not', () => {
     const { result } = render();
     act(() => result.current.handleModeChange('hist'));
-    act(() => result.current.setPlaying(true));
-    act(() => result.current.setPlaying(false));
-    expect(result.current.keepPicture).toBe(true);
-    act(() => result.current.onSeek(60));
-    expect(result.current.keepPicture).toBe(false);
-  });
-
-  it('changing the mode ends it too', () => {
-    const { result } = render();
-    act(() => result.current.handleModeChange('hist'));
+    const before = result.current.jump;
     act(() => result.current.setPlaying((v) => !v));
+    act(() => result.current.setPlaying(false));
+    expect(result.current.jump).toBe(before);
     act(() => result.current.handleModeChange('rewind'));
-    expect(result.current.keepPicture).toBe(false);
+    expect(result.current.jump).toBe(before + 1);
   });
 });

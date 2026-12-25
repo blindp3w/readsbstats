@@ -44,6 +44,7 @@ export default function MapPage() {
 
   const {
     snapshot,
+    snapshotData,
     aircraft,
     heatmapQ,
     coverageQ,
@@ -65,10 +66,10 @@ export default function MapPage() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
 
   const initialCenter: [number, number] | null = useMemo(() => {
-    const lat = snapshot.data?.receiver_lat;
-    const lon = snapshot.data?.receiver_lon;
+    const lat = snapshotData?.receiver_lat;
+    const lon = snapshotData?.receiver_lon;
     return lat != null && lon != null ? [lat, lon] : null;
-  }, [snapshot.data?.receiver_lat, snapshot.data?.receiver_lon]);
+  }, [snapshotData?.receiver_lat, snapshotData?.receiver_lon]);
 
   const selectedAircraft = aircraft.find((a) => a.flight_id === selectedFlightId) ?? null;
 
@@ -86,8 +87,8 @@ export default function MapPage() {
         <Suspense fallback={<Skeleton className="h-full w-full" />}>
           <LiveMap
             aircraft={aircraft}
-            receiverLat={snapshot.data?.receiver_lat ?? null}
-            receiverLon={snapshot.data?.receiver_lon ?? null}
+            receiverLat={snapshotData?.receiver_lat ?? null}
+            receiverLon={snapshotData?.receiver_lon ?? null}
             selectedFlightId={selectedFlightId}
             onSelect={(a) => setSelectedFlightId(a.flight_id)}
             initialCenter={initialCenter}
@@ -154,9 +155,9 @@ export default function MapPage() {
         vdl2Loading={showVdl2 && (vdl2ActiveQ.isLoading || vdl2PositionsQ.isLoading)}
         sidebarOpen={sidebarOpen}
         onToggleSidebar={() => setSidebarOpen((v) => !v)}
-        snapshotAt={snapshot.data?.at ?? null}
+        snapshotAt={snapshotData?.at ?? null}
         snapshotIsError={snapshot.isError}
-        snapshotIsStale={snapshot.isError && snapshot.data != null}
+        snapshotIsStale={snapshot.isError && snapshotData != null}
         aircraftCount={aircraft.length}
         scrubMin={playback.scrubMin}
         scrubMax={playback.scrubMax}

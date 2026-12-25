@@ -339,6 +339,20 @@ describe('Vdl2 page pre-freeze fixes', () => {
     }
   });
 
+  it('does not keep asking while the feature is switched off', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      stubFetch({ vdl2_enabled: false });
+      const { findByTestId } = renderPage();
+      await findByTestId('vdl2-disabled');
+      const n = fetchUrls().filter((u) => u.includes('/api/health')).length;
+      await act(() => vi.advanceTimersByTimeAsync(120_000));
+      expect(fetchUrls().filter((u) => u.includes('/api/health'))).toHaveLength(n);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('says status could not be loaded (not "DB unreachable") when /api/health fails', async () => {
     stubFailing({ health: true });
     const { findByTestId, queryByTestId } = renderPage();
