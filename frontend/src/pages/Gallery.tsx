@@ -12,6 +12,7 @@ import { FlagBadge } from '@/components/FlagBadge';
 import { primaryFlagLabel } from '@/lib/flags';
 import { HeavyQueryNotice } from '@/components/HeavyQueryNotice';
 import { Pagination } from '@/components/Pagination';
+import { Results } from '@/components/Results';
 import { ToggleGroupRoot, ToggleGroupItem } from '@/components/ui/ToggleGroup';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/Popover';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/Tooltip';
@@ -79,6 +80,8 @@ export default function GalleryPage() {
     ...heavyQueryRetry,
   });
 
+  const updating = q.isPlaceholderData;
+
   const currentSortLabel =
     SORT_OPTIONS.find((o) => o.value === sort)?.label ?? SORT_OPTIONS[0].label;
 
@@ -88,7 +91,13 @@ export default function GalleryPage() {
         <h1 className="text-xl font-semibold">Gallery</h1>
         <p className="text-xs text-[var(--color-text-dim)]">
           Flagged aircraft — military, interesting, anonymous (non-ICAO hex).
-          {q.data ? ` ${q.data.total.toLocaleString()} matching.` : ''}
+          <span role="status">
+            {updating
+              ? ' Updating…'
+              : q.data
+                ? ` ${q.data.total.toLocaleString()} matching.`
+                : ''}
+          </span>
         </p>
       </header>
 
@@ -142,69 +151,71 @@ export default function GalleryPage() {
         </div>
       )}
 
-      {q.data && q.data.aircraft.length === 0 && (
-        <Alert variant="info" data-testid="gallery-empty">
-          No matching aircraft.
-        </Alert>
-      )}
+      <Results updating={updating} data-testid="gallery-results">
+        {q.data && q.data.aircraft.length === 0 && (
+          <Alert variant="info" data-testid="gallery-empty">
+            No matching aircraft.
+          </Alert>
+        )}
 
-      {q.data && q.data.aircraft.length > 0 && (
-        <div
-          className="grid gap-3 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4"
-          data-testid="gallery-grid"
-        >
-          {q.data.aircraft.map((a) => (
-            <Card
-              key={a.icao_hex}
-              className="overflow-hidden"
-              data-testid={`gallery-card-${a.icao_hex}`}
-            >
-              <Link
-                to={`/aircraft/${a.icao_hex}`}
-                className="block focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)]"
+        {q.data && q.data.aircraft.length > 0 && (
+          <div
+            className="grid gap-3 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4"
+            data-testid="gallery-grid"
+          >
+            {q.data.aircraft.map((a) => (
+              <Card
+                key={a.icao_hex}
+                className="overflow-hidden"
+                data-testid={`gallery-card-${a.icao_hex}`}
               >
-                <PhotoBox photo={a} />
-                <CardContent className="space-y-1">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="font-medium tabnum">
-                      {a.registration ? (
-                        a.registration
-                      ) : (
-                        <span className="inline-flex items-baseline gap-1">
-                          <span className="font-mono">{a.icao_hex}</span>
-                          <span className="text-[10px] font-normal uppercase tracking-wide text-[var(--color-text-dim)]">
-                            hex
+                <Link
+                  to={`/aircraft/${a.icao_hex}`}
+                  className="block focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)]"
+                >
+                  <PhotoBox photo={a} />
+                  <CardContent className="space-y-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="font-medium tabnum">
+                        {a.registration ? (
+                          a.registration
+                        ) : (
+                          <span className="inline-flex items-baseline gap-1">
+                            <span className="font-mono">{a.icao_hex}</span>
+                            <span className="text-[10px] font-normal uppercase tracking-wide text-[var(--color-text-dim)]">
+                              hex
+                            </span>
                           </span>
-                        </span>
-                      )}
+                        )}
+                      </div>
+                      <FlagBadge flags={a.flags} />
                     </div>
-                    <FlagBadge flags={a.flags} />
-                  </div>
-                  <div className="text-xs text-[var(--color-text-dim)]">
-                    {a.aircraft_type ?? '—'}
-                    {a.type_desc || a.country ? <> · {a.type_desc || a.country}</> : null}
-                  </div>
-                  <div className="text-xs text-[var(--color-text-dim)] tabnum">
-                    {a.flight_count} flights · last {fmtTs(a.last_seen)}
-                  </div>
-                  {/* M8.2: "type photo" caption moved into the PhotoBox
-                      itself as a corner stamp so it no longer reads as
-                      metadata text. */}
-                </CardContent>
-              </Link>
-            </Card>
-          ))}
-        </div>
-      )}
+                    <div className="text-xs text-[var(--color-text-dim)]">
+                      {a.aircraft_type ?? '—'}
+                      {a.type_desc || a.country ? <> · {a.type_desc || a.country}</> : null}
+                    </div>
+                    <div className="text-xs text-[var(--color-text-dim)] tabnum">
+                      {a.flight_count} flights · last {fmtTs(a.last_seen)}
+                    </div>
+                    {/* M8.2: "type photo" caption moved into the PhotoBox
+                        itself as a corner stamp so it no longer reads as
+                        metadata text. */}
+                  </CardContent>
+                </Link>
+              </Card>
+            ))}
+          </div>
+        )}
 
-      {q.data && q.data.total > PAGE_SIZE && (
-        <Pagination
-          total={q.data.total}
-          limit={PAGE_SIZE}
-          offset={offset}
-          onOffsetChange={(o) => update({ offset: o || null })}
-        />
-      )}
+        {q.data && q.data.total > PAGE_SIZE && (
+          <Pagination
+            total={q.data.total}
+            limit={PAGE_SIZE}
+            offset={offset}
+            onOffsetChange={(o) => update({ offset: o || null })}
+          />
+        )}
+      </Results>
     </div>
   );
 }
