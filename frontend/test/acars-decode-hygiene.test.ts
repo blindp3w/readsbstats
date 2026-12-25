@@ -3,8 +3,11 @@ import type { MessageDecoder } from '@airframes/acars-decoder';
 import { decodeAcars } from '@/lib/acarsDecode';
 import type { Vdl2Message } from '@/lib/types';
 
-const mk = (label: string | null, body: string | null, extra: Partial<Vdl2Message> = {}): Vdl2Message =>
-  ({ id: 1, ts: 0, label, body, ...extra }) as Vdl2Message;
+const mk = (
+  label: string | null,
+  body: string | null,
+  extra: Partial<Vdl2Message> = {},
+): Vdl2Message => ({ id: 1, ts: 0, label, body, ...extra }) as Vdl2Message;
 
 type Item = { type: string; code: string; label: string; value: string };
 // Stub decoder returning a canned airframes-shaped result; records the Message it was given.
@@ -54,10 +57,10 @@ describe('decodeAcars hygiene — echoed body', () => {
 
 describe('decodeAcars — extended optional fields', () => {
   it('exposes item type/code, raw and decode level', () => {
-    const { dec } = stub(
-      [{ type: 'icao', code: 'ORG', label: 'Origin', value: 'LIMC' }],
-      { level: 'full', raw: { departure_icao: 'LIMC' } },
-    );
+    const { dec } = stub([{ type: 'icao', code: 'ORG', label: 'Origin', value: 'LIMC' }], {
+      level: 'full',
+      raw: { departure_icao: 'LIMC' },
+    });
     const d = decodeAcars(mk('QR', 'LIMCEPMO1009'), dec)!;
     expect(d.items[0]).toEqual({ label: 'Origin', value: 'LIMC', type: 'icao', code: 'ORG' });
     expect(d.raw).toEqual({ departure_icao: 'LIMC' });

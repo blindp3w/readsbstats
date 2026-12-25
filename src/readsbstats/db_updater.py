@@ -88,7 +88,7 @@ def _parse_flags(flags_str: str) -> int:
     """
     if not flags_str or not all(c in "01" for c in flags_str):
         return 0
-    return sum(bit for bit, ch in zip(_FLAG_BITS, flags_str) if ch == "1")
+    return sum(bit for bit, ch in zip(_FLAG_BITS, flags_str, strict=False) if ch == "1")
 
 
 _HEX_CHARS = frozenset("0123456789abcdef")
@@ -353,8 +353,8 @@ def update_airlines_db(conn: sqlite3.Connection) -> int:
     # Per-step clear of this process's caches only (see update_aircraft_db).
     enrichment.clear_cache()
 
-    log.info("airlines updated (%d rows)", len(rows))
-    return len(rows)
+    log.info("airlines updated (%d rows)", new_count)
+    return new_count
 
 
 # ---------------------------------------------------------------------------

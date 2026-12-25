@@ -64,6 +64,7 @@ funnel.
 """
 from __future__ import annotations
 
+import asyncio
 import http.client
 import ipaddress
 import socket
@@ -645,6 +646,7 @@ async def loopback_request(
 
     Enforces: ``is_loopback_http_url(url)``; method in GET/POST/DELETE;
     ``follow_redirects=False`` with any 3xx raising :class:`UnsafeURLError`;
+    ``timeout`` for the whole exchange (httpx alone limits each single read);
     the body is streamed and aborted with :class:`UnsafeURLError` once it
     exceeds ``max_bytes``. Non-2xx statuses are returned, not raised, so the
     caller can read 4xx bodies. httpx network / timeout exceptions propagate
@@ -668,18 +670,24 @@ async def loopback_request(
     if json is not None:
         kwargs["json"] = json
 
-    async with client.stream(method, url, **kwargs) as resp:
-        if resp.status_code in _REDIRECT_CODES:
-            raise UnsafeURLError(
-                f"redirect blocked: {method} {url} -> {resp.status_code} "
-                f"-> {_redact_location(resp.headers.get('Location'))}"
-            )
-        buf = bytearray()
-        async for chunk in resp.aiter_bytes():
-            buf.extend(chunk)
-            if len(buf) > max_bytes:
+    async def exchange() -> tuple[int, "httpx.Headers", bytes]:
+        async with client.stream(method, url, **kwargs) as resp:
+            if resp.status_code in _REDIRECT_CODES:
                 raise UnsafeURLError(
-                    f"response from {url} exceeded max_bytes={max_bytes} "
-                    f"(streamed {len(buf)} before cutoff)"
+                    f"redirect blocked: {method} {url} -> {resp.status_code} "
+                    f"-> {_redact_location(resp.headers.get('Location'))}"
                 )
-        return resp.status_code, resp.headers, bytes(buf)
+            buf = bytearray()
+            async for chunk in resp.aiter_bytes():
+                buf.extend(chunk)
+                if len(buf) > max_bytes:
+                    raise UnsafeURLError(
+                        f"response from {url} exceeded max_bytes={max_bytes} "
+                        f"(streamed {len(buf)} before cutoff)"
+                    )
+            return resp.status_code, resp.headers, bytes(buf)
+
+    try:
+        return await asyncio.wait_for(exchange(), timeout)
+    except asyncio.TimeoutError:
+        raise httpx.ReadTimeout(f"no complete answer within {timeout} s") from None

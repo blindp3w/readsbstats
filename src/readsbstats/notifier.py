@@ -189,7 +189,6 @@ def _send(text: str) -> "bool | RetryLater":
 
     Routes through :func:`http_safe.safe_urlopen` so the policy is consistent
     with every other outbound call (HTTPS-only, no-redirect, size cap).
-    See improvements.md #124.
     """
     if not telegram_enabled():
         return False

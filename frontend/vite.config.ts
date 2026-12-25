@@ -136,7 +136,7 @@ const _CODE_SPLITTING_GROUPS = Object.entries(_MANUAL_CHUNK_GROUPS).map(
 const _CHUNK_BUDGETS_GZ_KB: Record<string, number> = {
   maps: 340,
   charts: 230,
-  'vdl2-decoder': 60,  // ~53 KB gz (acars-decoder 1.9.7 + pako); ceiling ~15% above current. 1.10 would be ~68 KB: see dependabot ignore
+  'vdl2-decoder': 60, // ~53 KB gz (acars-decoder 1.9.7 + pako); ceiling ~15% above current. 1.10 would be ~68 KB: see dependabot ignore
 };
 
 function bundleBudget(): Plugin {
@@ -157,7 +157,9 @@ function bundleBudget(): Plugin {
       }
       for (const name of Object.keys(_CHUNK_BUDGETS_GZ_KB)) {
         if (!seen.has(name)) {
-          violations.push(`  ${name}: chunk missing — grouping broke or the dependency was removed`);
+          violations.push(
+            `  ${name}: chunk missing — grouping broke or the dependency was removed`,
+          );
         }
       }
       // (a) Reachability: walk STATIC imports from every entry chunk. Dynamic

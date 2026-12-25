@@ -272,7 +272,11 @@ function FlightProfileChart({ positions }: { positions: Position[] }) {
         .map((p) => {
           const alt = convAlt(p.alt_baro);
           const gs = convSpd(p.gs);
-          return { ts: p.ts, alt: alt == null ? null : Math.round(alt), gs: gs == null ? null : Math.round(gs) };
+          return {
+            ts: p.ts,
+            alt: alt == null ? null : Math.round(alt),
+            gs: gs == null ? null : Math.round(gs),
+          };
         }),
     [positions, convAlt, convSpd],
   );

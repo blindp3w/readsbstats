@@ -3,7 +3,6 @@ import csv
 import gzip
 import sqlite3
 import time
-from pathlib import Path
 
 import pytest
 

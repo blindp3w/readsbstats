@@ -18,25 +18,6 @@ from readsbstats import collector, config, enrichment
 from tests._helpers import make_db  # noqa: E402 — kept under section header
 
 
-def insert_flight(conn, *, icao="aabbcc", callsign="LOT123",
-                  first_seen=1_000_000, last_seen=1_003_600, active=False):
-    cur = conn.execute(
-        """INSERT INTO flights
-           (icao_hex, callsign, first_seen, last_seen, total_positions,
-            lat_min, lat_max, lon_min, lon_max)
-           VALUES (?,?,?,?,10,0,0,0,0)""",
-        (icao, callsign, first_seen, last_seen),
-    )
-    fid = cur.lastrowid
-    if active:
-        conn.execute(
-            "INSERT INTO active_flights (icao_hex, flight_id, last_seen) VALUES (?,?,?)",
-            (icao, fid, last_seen),
-        )
-    conn.commit()
-    return fid
-
-
 # ---------------------------------------------------------------------------
 # _parse_area_response
 # ---------------------------------------------------------------------------
@@ -160,8 +141,8 @@ class TestParseAreaResponse:
             "desc": "Z" * 10_000,
         }]}
         r = self.parse(data)[0]
-        assert len(r["registration"]) == 32   # matches collector._cap("r", 32)
-        assert len(r["type_code"])    == 16   # matches collector._cap("t", 16)
+        assert len(r["registration"]) == 32   # as in the collector
+        assert len(r["type_code"])    == 16   # as in the collector
         assert len(r["type_desc"])    == 128  # type_desc has no collector cap; new bound
 
     def test_combined_flags(self):
@@ -713,18 +694,6 @@ class TestRunEnricherLoop:
             self._drive(monkeypatch, [T("x"), RuntimeError("bug")])
         assert self.sleeps == [120, 60]
         assert any("enricher error" in r.getMessage() for r in caplog.records)
-
-
-class _MockClient:
-    """Minimal mock for httpx.Client context manager."""
-    def __init__(self, get_fn):
-        self._get = get_fn
-    def __enter__(self):
-        return self
-    def __exit__(self, *a):
-        pass
-    def get(self, *args, **kwargs):
-        return self._get(*args, **kwargs)
 
 
 # ---------------------------------------------------------------------------

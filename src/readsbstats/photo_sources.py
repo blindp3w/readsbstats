@@ -187,13 +187,8 @@ class PhotoResult:
 
 
 # ---------------------------------------------------------------------------
-# Re-exports of the SSRF-safe HTTP primitives.  Tests monkeypatch these names
-# directly (e.g. ``photo_sources._safe_open``), so they remain stable here
-# even though the implementation lives in ``http_safe``.
+# The SSRF-safe fetch from ``http_safe``, under a name that tests monkeypatch.
 # ---------------------------------------------------------------------------
-_NoRedirectHandler = http_safe._NoRedirectHandler
-_validate_url = http_safe.validate_url
-_ip_is_public = http_safe._ip_is_public
 _safe_open = http_safe.safe_urlopen
 # Note: pre-Phase-9 we also re-exported ``_no_redirect_opener``, but the
 # Phase 9 redesign of safe_urlopen builds a fresh opener per call (see

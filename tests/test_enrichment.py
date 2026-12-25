@@ -2,7 +2,7 @@
 
 Previously covered transitively via collector / web tests, which left
 thread-safety of `_LRUDict` and the negative-cache behaviour of the
-lookup_* helpers under-asserted.  See improvements.md #131.
+lookup_* helpers under-asserted.
 """
 
 import threading

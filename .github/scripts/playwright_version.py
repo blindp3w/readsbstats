@@ -12,7 +12,6 @@ Exits non-zero unless there is exactly one `"playwright==X.Y.Z"` pin.
 from __future__ import annotations
 
 import re
-import sys
 from pathlib import Path
 
 PYPROJECT = Path(__file__).resolve().parents[2] / "pyproject.toml"

@@ -49,17 +49,13 @@ beforeEach(() => {
 describe('Vdl2StatsCard top-label names', () => {
   it('renders the label name next to known codes', async () => {
     renderCard();
-    await waitFor(() =>
-      expect(screen.getByTestId('vdl2-top-labels').textContent).toContain('Q0'),
-    );
+    await waitFor(() => expect(screen.getByTestId('vdl2-top-labels').textContent).toContain('Q0'));
     expect(screen.getByTestId('vdl2-top-labels').textContent).toContain('Link test');
   });
 
   it('renders bare code for unknown labels', async () => {
     renderCard();
-    await waitFor(() =>
-      expect(screen.getByTestId('vdl2-top-labels').textContent).toContain('ZZ'),
-    );
+    await waitFor(() => expect(screen.getByTestId('vdl2-top-labels').textContent).toContain('ZZ'));
     // No " · " separator after the unknown code — i.e. no invented name.
     expect(screen.getByTestId('vdl2-top-labels').textContent).not.toContain('ZZ ·');
   });
@@ -84,31 +80,32 @@ describe('Vdl2StatsCard top-label names', () => {
 describe('Vdl2StatsCard null codes and disabled state (batch 3 F5)', () => {
   it('renders placeholders and no duplicate-key warnings for null label/airline codes', async () => {
     const err = vi.spyOn(console, 'error').mockImplementation(() => {});
-    globalThis.fetch = vi.fn(async () =>
-      new Response(
-        JSON.stringify({
-          ...FIXTURE,
-          top_labels: [
-            { label: null, messages: 9, aircraft: 2 },
-            { label: null, messages: 4, aircraft: 1 },
-          ],
-          top_airlines: [
-            { code: null, messages: 8, name: null },
-            { code: null, messages: 3, name: null },
-          ],
-        }),
-        { status: 200, headers: { 'Content-Type': 'application/json' } },
-      ),
+    globalThis.fetch = vi.fn(
+      async () =>
+        new Response(
+          JSON.stringify({
+            ...FIXTURE,
+            top_labels: [
+              { label: null, messages: 9, aircraft: 2 },
+              { label: null, messages: 4, aircraft: 1 },
+            ],
+            top_airlines: [
+              { code: null, messages: 8, name: null },
+              { code: null, messages: 3, name: null },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        ),
     ) as unknown as typeof fetch;
     renderCard();
     await waitFor(() => screen.getByTestId('vdl2-top-labels'));
-    await waitFor(() =>
-      expect(screen.getByTestId('vdl2-top-labels').textContent).toContain('9'),
-    );
+    await waitFor(() => expect(screen.getByTestId('vdl2-top-labels').textContent).toContain('9'));
     expect(screen.getByTestId('vdl2-top-labels').textContent).toContain('—');
     expect(screen.getByTestId('vdl2-top-airlines').textContent).toContain('—');
     expect(
-      err.mock.calls.some((c) => String(c[0]).includes('same key') || String(c[0]).includes('unique "key"')),
+      err.mock.calls.some(
+        (c) => String(c[0]).includes('same key') || String(c[0]).includes('unique "key"'),
+      ),
     ).toBe(false);
     err.mockRestore();
   });

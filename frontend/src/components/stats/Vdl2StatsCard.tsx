@@ -74,7 +74,10 @@ export function Vdl2StatsCard({ enabled = true }: { enabled?: boolean }) {
             {data && data.top_labels.length > 0 ? (
               <ul className="space-y-1 text-sm">
                 {data.top_labels.map((l, i) => (
-                  <li key={`${l.label ?? 'none'}-${i}`} className="flex items-center justify-between gap-2">
+                  <li
+                    key={`${l.label ?? 'none'}-${i}`}
+                    className="flex items-center justify-between gap-2"
+                  >
                     <span className="min-w-0 truncate">
                       <span className="font-mono">{l.label ?? '—'}</span>
                       {labelName(l.label) && (
@@ -103,7 +106,10 @@ export function Vdl2StatsCard({ enabled = true }: { enabled?: boolean }) {
             {data && data.top_airlines.length > 0 ? (
               <ul className="space-y-1 text-sm">
                 {data.top_airlines.map((a, i) => (
-                  <li key={`${a.code ?? 'none'}-${i}`} className="flex items-center justify-between gap-2">
+                  <li
+                    key={`${a.code ?? 'none'}-${i}`}
+                    className="flex items-center justify-between gap-2"
+                  >
                     <span>
                       <span className="font-mono">{a.code ?? '—'}</span>
                       {a.name ? ` · ${a.name}` : ''}

@@ -48,11 +48,12 @@ function renderNav(initialEntry: string = '/') {
 beforeEach(() => {
   // LiveCountBadge polls /api/live; stub fetch so the query resolves to
   // a benign shape and doesn't pollute test output.
-  globalThis.fetch = vi.fn(async () =>
-    new Response(JSON.stringify({ count: 0, aircraft: [] }), {
-      status: 200,
-      headers: { 'Content-Type': 'application/json' },
-    }),
+  globalThis.fetch = vi.fn(
+    async () =>
+      new Response(JSON.stringify({ count: 0, aircraft: [] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
   ) as unknown as typeof fetch;
   globalThis.localStorage.clear();
 });
@@ -130,9 +131,7 @@ describe('Nav', () => {
       expect(document.querySelector('[data-testid="nav-more-item-settings"]')).toBeTruthy();
     });
     for (const label of OVERFLOW_LABELS) {
-      expect(
-        document.querySelector(`[data-testid="nav-more-item-${label}"]`),
-      ).toBeTruthy();
+      expect(document.querySelector(`[data-testid="nav-more-item-${label}"]`)).toBeTruthy();
     }
   });
 

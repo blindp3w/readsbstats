@@ -19,7 +19,7 @@ _INLINE_REBUILD_MAX = 200_000
 WATCHLIST_VALUE_MAX = 64    # ICAO=6, reg ≤10, callsign ≤8 — 64 is generous
 WATCHLIST_LABEL_MAX = 255
 
-# improvements.md A13-079: single source of truth for tables that were
+# Single source of truth for tables that were
 # previously declared twice — once in the top-of-file DDL block (used by
 # fresh DBs via `executescript(DDL)`) and once again inside `_migrate()`
 # (so the web server, which only calls `_migrate()`, picks them up on
@@ -473,7 +473,7 @@ def _migrate(conn: sqlite3.Connection) -> None:
 
     # New tables added after initial schema — created here so the web server
     # (which only calls _migrate, not the full DDL) picks them up on existing DBs.
-    # improvements.md A13-079: each `_DDL_*` constant is the single source of
+    # Each `_DDL_*` constant is the single source of
     # truth, used here and inlined into `DDL` above for fresh installs.
     conn.execute(_DDL_WATCHLIST)
     conn.execute(

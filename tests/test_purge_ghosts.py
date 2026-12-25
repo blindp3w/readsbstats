@@ -168,7 +168,7 @@ class TestMaxDistanceAfterPurge:
         assert result < 100  # ghost excluded; real positions are ~20-25 nm
 
     def test_empty_ghost_ids_does_not_raise(self):
-        """Regression for audit-12 #143 / improvements.md #118 — empty
+        """Regression: empty
         ghost_ids must not produce `id NOT IN ()` SQL syntax error.
         apply_purge calls this with [] after DELETE; the dry-run report
         calls with the real list."""
@@ -182,7 +182,7 @@ class TestMaxDistanceAfterPurge:
         assert result < 100
 
     def test_empty_ghost_ids_query_omits_not_in_clause(self):
-        """Regression guard for improvements.md #118 — confirm the helper
+        """Regression guard: confirm the helper
         takes the no-IN branch (not just that it doesn't crash) so a
         future port to a stricter SQL engine doesn't silently regress."""
         captured: list[str] = []
@@ -254,7 +254,7 @@ class TestApplyPurge:
         max_distance_bearing pointing at the deleted ghost, so the polar/range
         plot rendered a max-distance marker at a bearing no surviving position
         supports. The collector updates both columns in lockstep
-        (collector.py:866 / :1152) — the purge must too."""
+        (collector._update_flight_agg) — the purge must too."""
         fid = insert_flight(self.conn)
         # Surviving fixes due NORTH of the receiver (bearing ~0°).
         surv_lat, surv_lon = RLAT + 0.5, RLON
@@ -323,12 +323,12 @@ class TestApplyPurge:
         periodically rather than holding the write lock for the entire
         flight loop. On a DB with thousands of flagged flights the
         single-transaction pattern starved the collector for minutes."""
-        from purge_ghosts import _BATCH_SIZE
+        from _purge_helpers import BATCH_SIZE
         from tests._helpers import CountingConn as _CountingConn
 
-        # Build 2 × _BATCH_SIZE + 5 flights, each with one ghost
+        # Build 2 × BATCH_SIZE + 5 flights, each with one ghost
         ghosts: dict[int, list[int]] = {}
-        n_flights = _BATCH_SIZE * 2 + 5
+        n_flights = BATCH_SIZE * 2 + 5
         for i in range(n_flights):
             fid = insert_flight(self.conn, icao=f"a{i:05x}")
             insert_pos(self.conn, fid, 1000 + i, 52.6, 20.75)
@@ -340,11 +340,11 @@ class TestApplyPurge:
 
         # At least 3 commits (2 batch boundaries + final): proves batching
         assert counter.commits >= 3, (
-            f"expected ≥3 commits for {n_flights} flights at batch={_BATCH_SIZE},"
+            f"expected ≥3 commits for {n_flights} flights at batch={BATCH_SIZE},"
             f" got {counter.commits}"
         )
         # All ghosts still deleted (correctness preserved)
-        for fid, ghost_ids in ghosts.items():
+        for ghost_ids in ghosts.values():
             placeholders = ",".join("?" * len(ghost_ids))
             remaining = self.conn.execute(
                 f"SELECT COUNT(*) FROM positions WHERE id IN ({placeholders})",
@@ -353,13 +353,13 @@ class TestApplyPurge:
             assert remaining == 0
 
     def test_interrupted_apply_is_resumable(self):
-        """apply_purge commits per _BATCH_SIZE; a crash mid-run leaves earlier
+        """apply_purge commits per BATCH_SIZE; a crash mid-run leaves earlier
         batches committed and later ones rolled back. Re-running must finish the
         job — the docstring's idempotency claim. Audit 2026-06-20."""
-        from purge_ghosts import _BATCH_SIZE
+        from _purge_helpers import BATCH_SIZE
         from tests._helpers import CountingConn
 
-        n_flights = _BATCH_SIZE * 2 + 5
+        n_flights = BATCH_SIZE * 2 + 5
         ghost_ids_all: list[int] = []
         for i in range(n_flights):
             fid = insert_flight(self.conn, icao=f"a{i:05x}")
@@ -444,7 +444,7 @@ class TestApplyPurgeAggregates:
         fid = insert_flight(self.conn)
         insert_pos(self.conn, fid, 1000, 52.6, 20.75)
         insert_pos(self.conn, fid, 1060, 52.5, 20.7)
-        gid = insert_pos(self.conn, fid, 1065, 59.7, 21.5)
+        insert_pos(self.conn, fid, 1065, 59.7, 21.5)
         self.conn.execute("UPDATE flights SET last_seen = 1065 WHERE id = ?", (fid,))
         self.conn.commit()
         apply_purge(self.conn, find_ghost_ids(self.conn, MAX_SPEED), RLAT, RLON)

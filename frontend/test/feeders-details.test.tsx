@@ -39,11 +39,12 @@ afterEach(() => {
 });
 
 function stubFeeders(feeders: unknown[]) {
-  globalThis.fetch = vi.fn(async () =>
-    new Response(JSON.stringify({ feeders, has_feeders: feeders.length > 0 }), {
-      status: 200,
-      headers: { 'Content-Type': 'application/json' },
-    }),
+  globalThis.fetch = vi.fn(
+    async () =>
+      new Response(JSON.stringify({ feeders, has_feeders: feeders.length > 0 }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
   ) as unknown as typeof fetch;
 }
 

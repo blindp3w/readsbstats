@@ -37,9 +37,10 @@ import os
 import sqlite3
 
 from readsbstats import cleaners, config, database, geo
-# _BATCH_SIZE (A13-084): single source of truth for the batch-commit cadence
-# shared by the three purge scripts.
-from _purge_helpers import BATCH_SIZE as _BATCH_SIZE, recompute_flight_aggregates, require_existing_db
+from _purge_helpers import (
+    BATCH_SIZE, add_apply_args, fmt, ready_to_apply, recompute_flight_aggregates,
+    require_existing_db,
+)
 
 log = logging.getLogger("purge_ghosts")
 
@@ -100,7 +101,7 @@ def find_ghost_ids(
     very first position was a bad anchor that poisoned all comparisons), falls
     back to a backward pass which correctly identifies the opening ghost.
 
-    improvements.md #126: streams one ordered query through ``itertools.groupby``
+    Streams one ordered query through ``itertools.groupby``
     instead of issuing ``SELECT DISTINCT flight_id`` followed by one
     per-flight SELECT.  On a 35 k-flight DB that's ~35 k round trips
     eliminated.
@@ -210,7 +211,7 @@ def max_distance_after_purge(
 # Commit every N flights so a multi-thousand-flight purge doesn't hold the
 # SQLite write lock for the whole run (would starve the collector). The
 # delete/update for a single flight stays in one transaction; only the
-# batch boundary commits early. (_BATCH_SIZE imported at top — A13-084.)
+# batch boundary commits early.
 
 
 def active_flight_ids(conn: sqlite3.Connection) -> set[int]:
@@ -233,7 +234,7 @@ def apply_purge(
     are returned so the caller can report them.
 
     NOT atomic across the whole run. Audit-12 Phase 3 switched from one
-    transaction wrapping the entire flight loop to per-``_BATCH_SIZE``
+    transaction wrapping the entire flight loop to per-``BATCH_SIZE``
     commits — the original blanket transaction held the SQLite write
     lock long enough to starve the collector on multi-thousand-flight
     purges. The trade-off: a Ctrl-C / OSError / disk-full mid-run leaves
@@ -268,7 +269,7 @@ def apply_purge(
         )
         recompute_flight_aggregates(conn, fid)
         pending += 1
-        if pending >= _BATCH_SIZE:
+        if pending >= BATCH_SIZE:
             conn.commit()
             pending = 0
     if pending:
@@ -313,11 +314,7 @@ def main() -> None:
     parser.add_argument("--db",        default=config.DB_PATH,        help="SQLite DB path")
     parser.add_argument("--max-speed", default=config.MAX_SPEED_KTS,  type=int,
                         help=f"Speed threshold in kts (default: {config.MAX_SPEED_KTS})")
-    parser.add_argument("--apply",     action="store_true",
-                        help="Commit changes (default: dry-run)")
-    parser.add_argument("--i-have-a-backup", action="store_true",
-                        help="Skip the automatic VACUUM INTO snapshot taken "
-                             "before --apply (you've made one yourself)")
+    add_apply_args(parser)
     args = parser.parse_args()
     require_existing_db(args.db)
 
@@ -351,28 +348,21 @@ def main() -> None:
         label = f"{flight['icao_hex']} {flight['callsign'] or ''}".strip() if flight else f"flight {fid}"
         old_max = flight["max_distance_nm"] if flight else None
         new_max = max_distance_after_purge(conn, fid, ghost_ids, rlat, rlon)
-        old_str = f"{old_max:.1f}" if old_max is not None else "NULL"
-        new_str = f"{new_max:.1f}" if new_max is not None else "NULL"
         note = "  [ACTIVE - skipped on --apply]" if fid in active else ""
         print(f"  [{fid}] {label:20s}  {len(ghost_ids)} ghost(s)  "
-              f"max_dist {old_str} → {new_str} nm{note}")
+              f"max_dist {fmt(old_max)} → {fmt(new_max)} nm{note}")
 
     n_active = sum(1 for fid in ghosts if fid in active)
     if n_active:
         print(f"\n{n_active} flight(s) are still open (active) and are left untouched "
               f"on --apply; re-run once they close.")
 
-    if not args.apply:
-        print("\nDry-run — pass --apply to commit changes.")
+    if not ready_to_apply(args):
         conn.close()
         return
 
-    if not args.i_have_a_backup:
-        snapshot = database.snapshot_db(args.db)
-        print(f"\nSnapshot: {snapshot}")
-
-    skipped = apply_purge(conn, ghosts, rlat, rlon)
-    done = {fid: ids for fid, ids in ghosts.items() if fid not in set(skipped)}
+    skipped = set(apply_purge(conn, ghosts, rlat, rlon))
+    done = {fid: ids for fid, ids in ghosts.items() if fid not in skipped}
     print(f"\nDone — removed {sum(len(v) for v in done.values())} ghost position(s), "
           f"updated {len(done)} flight(s)"
           + (f", skipped {len(skipped)} active flight(s)." if skipped else "."))

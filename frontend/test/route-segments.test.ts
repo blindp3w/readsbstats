@@ -56,7 +56,11 @@ describe('routeBounds', () => {
 
 describe('routePoints', () => {
   it('swaps [lat,lon] → [lng,lat] and drops null coords', () => {
-    const out = routePoints([pos(1, 10, 'adsb_icao'), pos(null, 20, 'adsb_icao'), pos(3, 30, 'mlat')]);
+    const out = routePoints([
+      pos(1, 10, 'adsb_icao'),
+      pos(null, 20, 'adsb_icao'),
+      pos(3, 30, 'mlat'),
+    ]);
     expect(out).toEqual([
       [10, 1],
       [30, 3],

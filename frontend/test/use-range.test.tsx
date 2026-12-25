@@ -11,9 +11,7 @@ import { useRange } from '@/components/useRange';
 // changes every second and every load misses the backend response cache.
 
 function wrap(initial = '/'): FC<{ children: ReactNode }> {
-  return ({ children }) => (
-    <MemoryRouter initialEntries={[initial]}>{children}</MemoryRouter>
-  );
+  return ({ children }) => <MemoryRouter initialEntries={[initial]}>{children}</MemoryRouter>;
 }
 
 describe('useRange', () => {

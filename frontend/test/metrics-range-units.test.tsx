@@ -58,9 +58,13 @@ async function rangeTooltip(units: 'metric' | 'imperial' | 'aeronautical') {
     </QueryClientProvider>,
   );
   await waitFor(() => {
-    expect(options.some((o) => o?.series?.[0]?.name === 'max_distance_m' && o.series[0].data.length)).toBe(true);
+    expect(
+      options.some((o) => o?.series?.[0]?.name === 'max_distance_m' && o.series[0].data.length),
+    ).toBe(true);
   });
-  const opt = options.filter((o) => o?.series?.[0]?.name === 'max_distance_m' && o.series[0].data.length).at(-1);
+  const opt = options
+    .filter((o) => o?.series?.[0]?.name === 'max_distance_m' && o.series[0].data.length)
+    .at(-1);
   return {
     tip: opt.tooltip.valueFormatter(444_480) as string,
     tick: opt.yAxis.axisLabel.formatter(444_480) as string,

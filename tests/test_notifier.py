@@ -7,7 +7,6 @@ from __future__ import annotations
 import json
 import threading
 import time
-from unittest.mock import MagicMock
 
 import pytest
 
@@ -46,17 +45,6 @@ def insert_flight(conn, *, icao="aabbcc", callsign=None, registration=None,
     )
     conn.commit()
     return conn.execute("SELECT last_insert_rowid()").fetchone()[0]
-
-
-def _mock_urlopen(response_bytes=b'{"ok":true}', content_type="image/jpeg"):
-    """Legacy context-manager-style mock — used by the photo-download path
-    (still routed through `urllib.request.urlopen` patches at the photo_sources
-    layer, before #124's notifier-side refactor)."""
-    mock_resp = MagicMock()
-    mock_resp.__enter__.return_value = mock_resp
-    mock_resp.read.return_value = response_bytes
-    mock_resp.headers = {"Content-Type": content_type}
-    return mock_resp
 
 
 def _make_safe_urlopen(response_bytes=b'{"ok":true}',
@@ -377,7 +365,7 @@ class TestSend:
         assert notifier._send("hello") is True
 
     def test_routes_through_http_safe(self, monkeypatch):
-        """_send must call http_safe.safe_urlopen — improvements.md #124."""
+        """_send must call http_safe.safe_urlopen."""
         monkeypatch.setattr(config, "TELEGRAM_TOKEN", "tok")
         monkeypatch.setattr(config, "TELEGRAM_CHAT_ID", "123")
         calls = []
@@ -798,9 +786,7 @@ class TestSendDailySummary:
 
     def test_anonymous_badge(self, db_conn, monkeypatch):
         """Daily summary counts anonymous (non-ICAO hex) flights via the
-        icao_ranges anon CASE — no DB column required.  See improvements.md
-        line under 1.8.2 — closing the daily-summary coverage gap noted
-        when the FLAG_ANONYMOUS README was retrofitted."""
+        icao_ranges anon CASE — no DB column required."""
         sent = []
         monkeypatch.setattr(notifier, "_send", lambda txt: sent.append(txt))
         now = int(time.time())
@@ -1584,8 +1570,7 @@ class TestWatchlistBotCommands:
 
     def test_watch_remove_does_not_cross_match_types(self, db_conn, monkeypatch):
         """A 6-hex value should only remove the icao-typed row, even if a
-        registration-typed row happens to share the same literal value.
-        See improvements.md #116."""
+        registration-typed row happens to share the same literal value."""
         sent = []
         monkeypatch.setattr(notifier, "_send", lambda txt: sent.append(txt))
         db_conn.execute(

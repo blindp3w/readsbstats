@@ -50,7 +50,11 @@ beforeEach(() => {
   apiJsonMock.mockImplementation((path: string) => {
     if (path.startsWith('map/snapshot')) {
       return Promise.resolve({
-        at: 0, is_live: false, receiver_lat: null, receiver_lon: null, aircraft: [],
+        at: 0,
+        is_live: false,
+        receiver_lat: null,
+        receiver_lon: null,
+        aircraft: [],
       });
     }
     return Promise.resolve({});

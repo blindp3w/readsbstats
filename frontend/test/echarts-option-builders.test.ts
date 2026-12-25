@@ -3,7 +3,12 @@ import { describe, it, expect, vi } from 'vitest';
 import { buildPanelOption, buildSignalSmallMultiplesOption } from '@/pages/metricsCharts';
 import { buildBarOption } from '@/pages/statsCharts';
 import { buildFlightProfileOption } from '@/pages/flightCharts';
-import { buildTopChartOption, buildRows, type Row, type ViewKey } from '@/components/charts/topRows';
+import {
+  buildTopChartOption,
+  buildRows,
+  type Row,
+  type ViewKey,
+} from '@/components/charts/topRows';
 import { abbreviateAxis } from '@/components/charts/topRows';
 
 describe('buildRows', () => {
@@ -13,10 +18,8 @@ describe('buildRows', () => {
 });
 
 const fakeFmtTs = (epoch: number) => new Date(epoch * 1000).toISOString();
-const fakeFmtAxisTime = (epoch: number) =>
-  new Date(epoch * 1000).toISOString().slice(11, 16);
-const fakeFmtAxisDate = (epoch: number) =>
-  new Date(epoch * 1000).toISOString().slice(5, 10);
+const fakeFmtAxisTime = (epoch: number) => new Date(epoch * 1000).toISOString().slice(11, 16);
+const fakeFmtAxisDate = (epoch: number) => new Date(epoch * 1000).toISOString().slice(5, 10);
 
 describe('buildPanelOption (Metrics)', () => {
   it('emits one line series per metric key with LTTB sampling', () => {
@@ -29,7 +32,14 @@ describe('buildPanelOption (Metrics)', () => {
         [-30, -31],
       ],
     };
-    const opt = buildPanelOption(resp, ['signal', 'noise'], ['#1', '#2'], fakeFmtAxisTime, fakeFmtAxisDate, fakeFmtTs);
+    const opt = buildPanelOption(
+      resp,
+      ['signal', 'noise'],
+      ['#1', '#2'],
+      fakeFmtAxisTime,
+      fakeFmtAxisDate,
+      fakeFmtTs,
+    );
     expect(opt.series).toHaveLength(2);
     const s0 = (opt.series as any)[0];
     expect(s0).toMatchObject({ type: 'line', sampling: 'lttb', name: 'signal' });
@@ -40,7 +50,12 @@ describe('buildPanelOption (Metrics)', () => {
   });
 
   it('returns an empty series array when resp is undefined / empty', () => {
-    expect((buildPanelOption(undefined, ['signal'], ['#1'], fakeFmtAxisTime, fakeFmtAxisDate, fakeFmtTs).series as any[]).length).toBe(0);
+    expect(
+      (
+        buildPanelOption(undefined, ['signal'], ['#1'], fakeFmtAxisTime, fakeFmtAxisDate, fakeFmtTs)
+          .series as any[]
+      ).length,
+    ).toBe(0);
     expect(
       (
         buildPanelOption(
@@ -70,12 +85,20 @@ describe('buildPanelOption (Metrics)', () => {
     expect(yAxis.axisLabel.formatter(42)).toBe('42!');
     const tt = opt.tooltip as any;
     expect(tt.valueFormatter(7)).toBe('7!');
+    expect(tt.valueFormatter(null)).toBe('—');
   });
 
   it('uses HH:MM tick formatter when data span is < 36h', () => {
     const day = 86_400;
     const opt = buildPanelOption(
-      { bucket_seconds: 0, metrics: ['s'], data: [[1000, 1000 + day], [1, 2]] },
+      {
+        bucket_seconds: 0,
+        metrics: ['s'],
+        data: [
+          [1000, 1000 + day],
+          [1, 2],
+        ],
+      },
       ['s'],
       ['#1'],
       fakeFmtAxisTime,
@@ -90,7 +113,14 @@ describe('buildPanelOption (Metrics)', () => {
   it('switches to DD/MM tick formatter when data span is >= 36h', () => {
     const days = 7 * 86_400;
     const opt = buildPanelOption(
-      { bucket_seconds: 0, metrics: ['s'], data: [[1000, 1000 + days], [1, 2]] },
+      {
+        bucket_seconds: 0,
+        metrics: ['s'],
+        data: [
+          [1000, 1000 + days],
+          [1, 2],
+        ],
+      },
       ['s'],
       ['#1'],
       fakeFmtAxisTime,
@@ -111,7 +141,7 @@ describe('buildPanelOption (Metrics)', () => {
       fakeFmtAxisDate,
       fakeFmtTs,
     );
-    expect((opt.series as any[])).toHaveLength(2);
+    expect(opt.series as any[]).toHaveLength(2);
     expect((opt.series as any[])[1].data).toEqual([]);
   });
 });
@@ -148,16 +178,14 @@ describe('buildTopChartOption', () => {
     // airport name, …). With the default renderMode 'html' ECharts assigns the
     // formatter's return via el.innerHTML, executing any markup on hover.
     // 'richText' draws the tooltip as canvas text, neutralising the sink.
-    const malicious: Row[] = [
-      { label: 'X', fullLabel: '<img src=x onerror=alert(1)>', value: 1 },
-    ];
+    const malicious: Row[] = [{ label: 'X', fullLabel: '<img src=x onerror=alert(1)>', value: 1 }];
     const opt = buildTopChartOption(malicious, false);
     expect((opt.tooltip as any).renderMode).toBe('richText');
   });
 
   it('reflects clickable flag in series.cursor', () => {
-    expect(((buildTopChartOption(rows, true).series as any)[0]).cursor).toBe('pointer');
-    expect(((buildTopChartOption(rows, false).series as any)[0]).cursor).toBe('default');
+    expect((buildTopChartOption(rows, true).series as any)[0].cursor).toBe('pointer');
+    expect((buildTopChartOption(rows, false).series as any)[0].cursor).toBe('default');
   });
 
   it('carries icao_hex in series.data for click navigation', () => {
@@ -184,7 +212,7 @@ describe('buildFlightProfileOption (Flight)', () => {
 
   it('emits two series — altitude (area) + speed (line)', () => {
     const opt = buildFlightProfileOption(rows, 'ft', 'kt', fakeFmtAxisTime, fakeFmtTs);
-    expect((opt.series as any[])).toHaveLength(2);
+    expect(opt.series as any[]).toHaveLength(2);
     expect((opt.series as any)[0].areaStyle).toBeDefined();
     expect((opt.series as any)[1].areaStyle).toBeUndefined();
   });

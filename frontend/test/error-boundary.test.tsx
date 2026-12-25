@@ -114,9 +114,7 @@ describe('RouteError', () => {
   });
 
   it('shows status + statusText for a Response-style route error', async () => {
-    renderRoute(
-      new Response('flight not found', { status: 404, statusText: 'Not Found' }),
-    );
+    renderRoute(new Response('flight not found', { status: 404, statusText: 'Not Found' }));
     const alert = await screen.findByRole('alert');
     expect(alert).toHaveTextContent('404 Not Found');
   });

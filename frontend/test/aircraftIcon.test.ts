@@ -38,7 +38,9 @@ describe('aircraftIconSvg', () => {
   it('picks the viewBox by iconType', () => {
     expect(renderToStaticMarkup(aircraftIconSvg(0, 'jet'))).toContain('viewBox="-1 -2 34 34"');
     expect(renderToStaticMarkup(aircraftIconSvg(0, 'heli'))).toContain('viewBox="-13 -13 90 90"');
-    expect(renderToStaticMarkup(aircraftIconSvg(0, 'glider'))).toContain('viewBox="-5.8 -10 76 76"');
+    expect(renderToStaticMarkup(aircraftIconSvg(0, 'glider'))).toContain(
+      'viewBox="-5.8 -10 76 76"',
+    );
   });
 
   it('does not embed any rotate() string — rotation is the Marker prop now', () => {

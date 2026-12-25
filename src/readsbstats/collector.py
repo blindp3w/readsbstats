@@ -63,16 +63,6 @@ def _coerce_int(v) -> int | None:
         return int(v) if math.isfinite(v) else None
     return None
 
-
-def _cap(value, maxlen: int):
-    """BE-8 (Audit 2026-05-31): bound a feed-supplied string to ``maxlen``
-    characters. A corrupt or abusive feed could otherwise persist an
-    arbitrarily long callsign/registration/etc. into the ``flights`` row.
-    Non-strings and empties collapse to None."""
-    if not isinstance(value, str):
-        return None
-    return value[:maxlen] or None
-
 # Sentinel written at startup, removed only on clean shutdown.
 # Presence on next startup → previous run ended uncleanly → run quick_check.
 _SENTINEL: pathlib.Path = pathlib.Path(config.DB_PATH).parent / ".dirty_shutdown"
@@ -131,9 +121,6 @@ _notification_queue: "queue.Queue[tuple | None]" = queue.Queue(
     maxsize=_NOTIFICATION_QUEUE_MAXSIZE
 )
 _consumer_thread: threading.Thread | None = None
-# Back-compat alias for tests that want to assert the dispatch thread is
-# daemon / non-main.
-_notifications_thread: threading.Thread | None = None
 
 
 # True while sd_notify sends fail, so a persistent failure warns once, not on
@@ -396,14 +383,10 @@ def _open_flight(
     lon: float,
     alt: int | None,
     gs,
-    source_type,
     distance_nm: float | None,
     distance_bearing: float | None,
 ) -> int:
     """Insert a new flight row and register it as active. Returns flight_id."""
-    # `source_type` is accepted for call-site symmetry but unused here — the
-    # opening flights row stores no per-fix source; the first _insert_position
-    # records it. Kept rather than churn ~16 callers. (Audit 2026-06-20)
     cur = conn.execute(
         """
         INSERT INTO flights
@@ -830,14 +813,13 @@ def _notification_consumer() -> None:
 
 def start_notification_consumer() -> threading.Thread:
     """Idempotently start the consumer thread.  Returns the thread."""
-    global _consumer_thread, _notifications_thread
+    global _consumer_thread
     if _consumer_thread is not None and _consumer_thread.is_alive():
         return _consumer_thread
     t = threading.Thread(
         target=_notification_consumer, daemon=True, name="tg-dispatch",
     )
     _consumer_thread = t
-    _notifications_thread = t
     t.start()
     return t
 
@@ -1100,17 +1082,15 @@ def _parse_aircraft(ac, ref_time: float) -> _Sample | None:
     # ── Flexible fields: bad coercion becomes NULL, the record
     # still processes. Callsign/registration/squawk are strings
     # in the feed; non-string trash becomes None.
-    callsign      = (ac.get("flight") or "").strip() or None \
-        if isinstance(ac.get("flight"), str) else None
+    # Cleaned and capped, so that a corrupt feed can't store unbounded
+    # or blank values in the flights row.
+    callsign      = clean_short_text(ac.get("flight"), 16)
     if callsign and "@" in callsign:
         callsign = None
-    # BE-8: cap every feed-supplied string at ingestion so a corrupt
-    # feed can't store unbounded values into the flights row.
-    callsign      = _cap(callsign, 16)
-    registration  = _cap(ac.get("r"), 32)
-    aircraft_type = _cap(ac.get("t"), 16)
-    squawk        = _cap(ac.get("squawk"), 8)
-    category      = _cap(ac.get("category"), 16)
+    registration  = clean_short_text(ac.get("r"), 32)
+    aircraft_type = clean_short_text(ac.get("t"), 16)
+    squawk        = clean_short_text(ac.get("squawk"), 8)
+    category      = clean_short_text(ac.get("category"), 16)
 
     raw_alt = ac.get("alt_baro")
     if raw_alt == "ground":
@@ -1294,7 +1274,7 @@ def _ingest_aircraft(
     if state is None:
         flight_id = _open_flight(
             conn, icao, pos_ts, callsign, registration, aircraft_type,
-            squawk, category, lat, lon, alt_baro, gs, source_type,
+            squawk, category, lat, lon, alt_baro, gs,
             distance_nm, distance_bearing,
         )
         is_new_flight = True
@@ -1304,7 +1284,7 @@ def _ingest_aircraft(
             out.extend(_close_flight(conn, icao))
             flight_id = _open_flight(
                 conn, icao, pos_ts, callsign, registration, aircraft_type,
-                squawk, category, lat, lon, alt_baro, gs, source_type,
+                squawk, category, lat, lon, alt_baro, gs,
                 distance_nm, distance_bearing,
             )
             is_new_flight = True
@@ -2206,7 +2186,7 @@ def main() -> None:
         except StartupCheckInterrupted:
             # SIGTERM during the check: nothing was written, sentinel stays.
             conn.close()
-            raise SystemExit(0)
+            raise SystemExit(0) from None
         except StartupIntegrityError as exc:
             # Fail closed: do NOT load active flights, start background
             # threads, or enter the poll loop — writing to a corrupt DB would
@@ -2226,7 +2206,7 @@ def main() -> None:
                 log.exception("Failed to send DB integrity alert")
             _sd_notify("STATUS=DB integrity check failed — refusing to start")
             log.critical("Exiting (code 2): DB integrity check failed; sentinel retained")
-            raise SystemExit(2)
+            raise SystemExit(2) from None
 
     database.init_db()
     _load_active(conn)

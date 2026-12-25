@@ -25,7 +25,15 @@ vi.mock('@airframes/acars-decoder', () => ({
     }
     decode() {
       h.decodeCalls++;
-      return h.result ?? { decoded: false, decoder: { decodeLevel: 'none' }, formatted: { description: 'Not Decoded', items: [] }, raw: {}, remaining: {} };
+      return (
+        h.result ?? {
+          decoded: false,
+          decoder: { decodeLevel: 'none' },
+          formatted: { description: 'Not Decoded', items: [] },
+          raw: {},
+          remaining: {},
+        }
+      );
     }
   },
 }));
@@ -119,7 +127,9 @@ describe('priority', () => {
   it('airframes wins over the local decoder when both could decode', async () => {
     h.result = decodedResult('Airframes says');
     const { result } = renderHook(() => useAcarsDecoder());
-    await waitFor(() => expect(result.current(msg(1, 'SA', '0EV123456V'))?.description).toBe('Airframes says'));
+    await waitFor(() =>
+      expect(result.current(msg(1, 'SA', '0EV123456V'))?.description).toBe('Airframes says'),
+    );
   });
 
   it('uses the local decoder when airframes returns null', async () => {

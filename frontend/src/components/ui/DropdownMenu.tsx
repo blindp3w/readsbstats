@@ -47,15 +47,3 @@ export const DropdownMenuItem = forwardRef<
   />
 ));
 DropdownMenuItem.displayName = 'DropdownMenuItem';
-
-export const DropdownMenuSeparator = forwardRef<
-  HTMLDivElement,
-  React.ComponentPropsWithoutRef<typeof DM.Separator>
->(({ className, ...props }, ref) => (
-  <DM.Separator
-    ref={ref}
-    className={cn('-mx-1 my-1 h-px bg-[var(--color-border-default)]', className)}
-    {...props}
-  />
-));
-DropdownMenuSeparator.displayName = 'DropdownMenuSeparator';

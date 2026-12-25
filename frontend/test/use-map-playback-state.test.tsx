@@ -40,9 +40,9 @@ describe('useMapPlaybackState', () => {
     expect(result.current.rewindOffsetSec).toBe(600);
     act(() => result.current.onSeek(-600));
     expect(result.current.rewindOffsetSec).toBe(0);
-    act(() => result.current.onSeek(-600));   // clamp at 0 (lower bound)
+    act(() => result.current.onSeek(-600)); // clamp at 0 (lower bound)
     expect(result.current.rewindOffsetSec).toBe(0);
-    act(() => result.current.onSeek(MAX_REWIND + 600));  // clamp at max-margin (upper bound)
+    act(() => result.current.onSeek(MAX_REWIND + 600)); // clamp at max-margin (upper bound)
     expect(result.current.rewindOffsetSec).toBe(MAX_REWIND - MARGIN);
   });
 

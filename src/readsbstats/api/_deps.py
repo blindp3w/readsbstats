@@ -431,7 +431,8 @@ _HEATMAP_PRECISION: dict[str, int] = {
     "all": 1,
 }
 
-# Coverage polygon bearing buckets
+# Bearing buckets of the coverage polygon and the polar range plot. 10° (36
+# buckets) is a good default.
 _BUCKET_DEG = 10
 _NUM_BUCKETS = 360 // _BUCKET_DEG
 
@@ -551,7 +552,7 @@ def _build_flight_filter(
         try:
             day = datetime.strptime(date, "%Y-%m-%d")
         except ValueError:
-            raise HTTPException(400, "date must be YYYY-MM-DD")
+            raise HTTPException(400, "date must be YYYY-MM-DD") from None
         day_start = _local_midnight(day, "date")
         day_end = _local_midnight(day, "date", next_day=True)
         conditions.append("f.first_seen >= ? AND f.first_seen < ?")
@@ -565,14 +566,14 @@ def _build_flight_filter(
             try:
                 lo_day = datetime.strptime(date_from, "%Y-%m-%d")
             except ValueError:
-                raise HTTPException(400, "date_from must be YYYY-MM-DD")
+                raise HTTPException(400, "date_from must be YYYY-MM-DD") from None
             conditions.append("f.first_seen >= ?")
             params.append(_local_midnight(lo_day, "date_from"))
         if date_to:
             try:
                 hi_day = datetime.strptime(date_to, "%Y-%m-%d")
             except ValueError:
-                raise HTTPException(400, "date_to must be YYYY-MM-DD")
+                raise HTTPException(400, "date_to must be YYYY-MM-DD") from None
             # End of day inclusive: up to (but not including) the next LOCAL
             # midnight (not +86400: DST days are 23 or 25 hours long).
             conditions.append("f.first_seen < ?")

@@ -68,8 +68,6 @@ describe('bodyKind', () => {
 
   it('has no key that is a prefix of another (first-match is unambiguous)', () => {
     const keys = Object.keys(VDL2_BODY_KINDS);
-    for (const a of keys)
-      for (const b of keys)
-        if (a !== b) expect(b.startsWith(a)).toBe(false);
+    for (const a of keys) for (const b of keys) if (a !== b) expect(b.startsWith(a)).toBe(false);
   });
 });

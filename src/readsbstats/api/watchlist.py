@@ -69,7 +69,7 @@ def api_watchlist_add(body: _WatchlistEntry) -> dict:
     # independently of any client.
     if cleaners.valid_watch_value(body.match_type, value) is None:
         raise HTTPException(422, _INVALID_VALUE_MSG[body.match_type])
-    label = body.label.strip() if body.label else None
+    label = (body.label or "").strip() or None
     try:
         with _deps.db():
             cur = _deps.db().execute(
@@ -78,7 +78,7 @@ def api_watchlist_add(body: _WatchlistEntry) -> dict:
                 (body.match_type, value, label),
             )
     except sqlite3.IntegrityError:
-        raise HTTPException(409, "Entry already exists")
+        raise HTTPException(409, "Entry already exists") from None
     return {"id": cur.lastrowid, "match_type": body.match_type, "value": value, "label": label}
 
 

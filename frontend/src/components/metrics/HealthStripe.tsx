@@ -106,7 +106,7 @@ export function HealthStripe({ q }: Props) {
   if (q.isError || !q.data) {
     return (
       <Alert variant="warn" data-testid="health-unavailable">
-        Receiver health checks unavailable — retry on next poll.
+        Receiver health checks unavailable. Reload the page to try again.
       </Alert>
     );
   }

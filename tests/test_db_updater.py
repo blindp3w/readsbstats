@@ -530,6 +530,14 @@ class TestUpdateAirlinesDb:
         row = conn.execute("SELECT active FROM airlines WHERE icao_code='OAL'").fetchone()
         assert row["active"] == 0
 
+    def test_returns_the_number_of_airlines_stored(self, monkeypatch):
+        """Two lines with one code are one airline."""
+        monkeypatch.setattr(db_updater, "_fetch", lambda url: _airlines_csv(
+            ["1", "First", r"\N", "LO", "LOT", "LOT", "Poland", "N"],
+            ["2", "Second", r"\N", "LO", "LOT", "LOT", "Poland", "Y"],
+        ))
+        assert db_updater.update_airlines_db(self.conn) == 1
+
     def test_null_icao_code_skipped(self, monkeypatch):
         conn = self.conn
         monkeypatch.setattr(db_updater, "_fetch", lambda url: _airlines_csv(
@@ -856,7 +864,6 @@ class TestFetch:
         # Bypass resolve+validate (`_resolve_and_validate`) and replace the
         # opener factory with one that returns our FakeResp.
         import urllib.parse as _up
-        monkeypatch.setattr(http_safe, "validate_url", lambda url: None)
         monkeypatch.setattr(
             http_safe, "_resolve_and_validate",
             lambda url: (_up.urlparse(url), [

@@ -8,7 +8,6 @@ import { cn } from '@/lib/cn';
 // but anchored to the screen edge with a slide animation.
 
 export const Sheet = Dlg.Root;
-export const SheetTrigger = Dlg.Trigger;
 export const SheetClose = Dlg.Close;
 
 type Side = 'right' | 'left' | 'top' | 'bottom';
@@ -16,10 +15,8 @@ type Side = 'right' | 'left' | 'top' | 'bottom';
 const sideClass: Record<Side, string> = {
   right:
     'right-0 top-0 h-full w-[min(420px,90vw)] border-l data-[state=open]:animate-in data-[state=open]:slide-in-from-right data-[state=closed]:animate-out data-[state=closed]:slide-out-to-right',
-  left:
-    'left-0 top-0 h-full w-[min(420px,90vw)] border-r data-[state=open]:animate-in data-[state=open]:slide-in-from-left data-[state=closed]:animate-out data-[state=closed]:slide-out-to-left',
-  top:
-    'top-0 inset-x-0 h-[60vh] border-b data-[state=open]:animate-in data-[state=open]:slide-in-from-top data-[state=closed]:animate-out data-[state=closed]:slide-out-to-top',
+  left: 'left-0 top-0 h-full w-[min(420px,90vw)] border-r data-[state=open]:animate-in data-[state=open]:slide-in-from-left data-[state=closed]:animate-out data-[state=closed]:slide-out-to-left',
+  top: 'top-0 inset-x-0 h-[60vh] border-b data-[state=open]:animate-in data-[state=open]:slide-in-from-top data-[state=closed]:animate-out data-[state=closed]:slide-out-to-top',
   bottom:
     'bottom-0 inset-x-0 h-[60vh] border-t data-[state=open]:animate-in data-[state=open]:slide-in-from-bottom data-[state=closed]:animate-out data-[state=closed]:slide-out-to-bottom',
 };

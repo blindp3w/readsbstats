@@ -92,11 +92,7 @@ export default function GalleryPage() {
         <p className="text-xs text-[var(--color-text-dim)]">
           Flagged aircraft — military, interesting, anonymous (non-ICAO hex).
           <span role="status">
-            {updating
-              ? ' Updating…'
-              : q.data
-                ? ` ${q.data.total.toLocaleString()} matching.`
-                : ''}
+            {updating ? ' Updating…' : q.data ? ` ${q.data.total.toLocaleString()} matching.` : ''}
           </span>
         </p>
       </header>

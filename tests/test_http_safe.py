@@ -1,8 +1,10 @@
 """Tests for the shared SSRF-safe HTTP helpers."""
 from __future__ import annotations
 
+import asyncio
 import re
 import socket
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -40,11 +42,9 @@ def _mock_urllib_resp(body: bytes, headers: dict | None = None, url: str | None 
 
 def _patch_validate(monkeypatch, allow=True, ip="1.1.1.1"):
     """Bypass the resolve+validate step so urllib/httpx-path tests can focus
-    on the post-validation behaviour. Patches both ``validate_url`` (for
-    callers that still use the old API) and ``_resolve_and_validate`` (the
-    new internal helper that returns the parsed URL + addrinfo)."""
+    on the post-validation behaviour. Both paths go through
+    ``_resolve_and_validate``, which returns the parsed URL + addrinfo."""
     if allow:
-        monkeypatch.setattr(http_safe, "validate_url", lambda url: None)
         monkeypatch.setattr(
             http_safe, "_resolve_and_validate",
             lambda url: (
@@ -55,7 +55,6 @@ def _patch_validate(monkeypatch, allow=True, ip="1.1.1.1"):
     else:
         def _reject(url):
             raise ValueError("blocked by test")
-        monkeypatch.setattr(http_safe, "validate_url", _reject)
         monkeypatch.setattr(http_safe, "_resolve_and_validate", _reject)
 
 
@@ -656,7 +655,7 @@ class TestSafeUrlopen:
     def test_post_data_attached_to_request(self, monkeypatch):
         """When `data=` is supplied, the urllib Request must carry it as the
         POST body so safe_urlopen can be used for the Telegram bot API
-        (sendMessage / sendPhoto) — improvements.md #124."""
+        (sendMessage / sendPhoto)."""
         _patch_validate(monkeypatch)
         captured = self._patch_opener(monkeypatch, body=b'{"ok":true}')
         body, _ = http_safe.safe_urlopen(
@@ -823,7 +822,7 @@ class TestSafeHttpxGet:
                                       "https://example.com/", max_bytes=1024)
 
     def test_non_https_rejected_before_get(self, monkeypatch):
-        # leave validate_url un-patched so it really runs
+        # _resolve_and_validate is not patched, so the real check runs
         called = []
         # If get were called we'd notice
         class TripClient:
@@ -1071,6 +1070,20 @@ class TestLoopbackRequest:
 
         with pytest.raises(httpx.TimeoutException):
             self._call(handler)
+
+    def test_timeout_covers_the_whole_answer(self):
+        """httpx limits each read; a body that trickles in must not take longer
+        than the timeout in total."""
+        class Drip(httpx.AsyncByteStream):
+            async def __aiter__(self):
+                for _ in range(40):
+                    await asyncio.sleep(0.05)
+                    yield b"x"
+
+        started = time.monotonic()
+        with pytest.raises(httpx.TimeoutException):
+            self._call(lambda request: httpx.Response(200, stream=Drip()), timeout=0.2)
+        assert time.monotonic() - started < 1.5
 
     def test_connect_error_propagates(self):
         def handler(request):

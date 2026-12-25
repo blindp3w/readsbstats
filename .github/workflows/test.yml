@@ -52,6 +52,10 @@ jobs:
         if: matrix.python-version != '3.12'
         run: pytest --tb=short -q
 
+      - name: Lint Python (Ruff)
+        if: matrix.python-version == '3.12'
+        run: ruff check .
+
       # Frontend is built BEFORE the coverage run so the SPA-shell tests in
       # tests/test_web.py (skipif frontend/dist is missing) really execute here
       # instead of silently skipping.
@@ -111,6 +115,11 @@ jobs:
         if: matrix.python-version == '3.12'
         working-directory: frontend
         run: npm run lint -- --max-warnings 0
+
+      - name: Check frontend formatting (Prettier)
+        if: matrix.python-version == '3.12'
+        working-directory: frontend
+        run: npm run format:check
 
       # Coverage is report-only (no thresholds): the v8 report in the job log
       # tracks which src/ files have no tests at all (coverage.include in

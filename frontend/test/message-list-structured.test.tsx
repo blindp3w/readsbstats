@@ -20,22 +20,42 @@ describe('MessageList structured decoded items', () => {
     renderWith({
       description: 'Position Report',
       items: [
-        { type: 'aircraft_position', code: 'POS', label: 'Aircraft Position', value: '52.135 N, 20.028 E' },
-        { type: 'aircraft_route', code: 'ROUTE', label: 'Aircraft Route', value: 'ABESI@08:53:21 > ASKIL > XIMAL' },
+        {
+          type: 'aircraft_position',
+          code: 'POS',
+          label: 'Aircraft Position',
+          value: '52.135 N, 20.028 E',
+        },
+        {
+          type: 'aircraft_route',
+          code: 'ROUTE',
+          label: 'Aircraft Route',
+          value: 'ABESI@08:53:21 > ASKIL > XIMAL',
+        },
         { type: 'gross_weight', code: 'GWT', label: 'Gross Weight', value: '123400 pounds' },
         { type: 'fuel_on_board', code: 'FOB', label: 'Fuel On Board', value: '12400' },
-        { type: 'runway_landing_data', code: 'RWYLDG', label: 'Runway Landing Data', value: '11: 2800 feet' },
-        { type: 'runway_landing_data', code: 'RWYLDG', label: 'Runway Landing Data', value: '29: 3690 feet' },
+        {
+          type: 'runway_landing_data',
+          code: 'RWYLDG',
+          label: 'Runway Landing Data',
+          value: '11: 2800 feet',
+        },
+        {
+          type: 'runway_landing_data',
+          code: 'RWYLDG',
+          label: 'Runway Landing Data',
+          value: '29: 3690 feet',
+        },
         { type: 'icao', code: 'ORG', label: 'Origin', value: 'EPWA' },
       ],
     });
     expect(screen.getByTestId('vdl2-pos-chip').textContent).toContain('52.135°N 20.028°E');
     const route = screen.getByTestId('vdl2-route');
-    expect(within(route).getAllByRole('listitem').map((li) => li.textContent)).toEqual([
-      'ABESI@08:53:21',
-      '›ASKIL',
-      '›XIMAL',
-    ]);
+    expect(
+      within(route)
+        .getAllByRole('listitem')
+        .map((li) => li.textContent),
+    ).toEqual(['ABESI@08:53:21', '›ASKIL', '›XIMAL']);
     const figs = screen.getAllByTestId('vdl2-figure').map((f) => f.textContent);
     expect(figs).toEqual(['Gross Weight 123,400 lb', 'Fuel On Board 12,400']);
     const landing = screen.getByTestId('vdl2-landing');

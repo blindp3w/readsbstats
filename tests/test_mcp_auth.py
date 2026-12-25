@@ -367,6 +367,10 @@ class TestMcpConfig:
     def test_allowed_hosts_blank(self, reload_config):
         assert reload_config(RSBS_MCP_ALLOWED_HOSTS=" , ").MCP_ALLOWED_HOSTS == []
 
+    def test_port_above_the_range_falls_back(self, reload_config):
+        assert reload_config(RSBS_MCP_PORT="65535").MCP_PORT == 65535
+        assert reload_config(RSBS_MCP_PORT="65536").MCP_PORT == 8765
+
     @pytest.mark.parametrize("attr,env,default", [
         ("MCP_PORT", "RSBS_MCP_PORT", 8765),
         ("MCP_READ_PER_MIN", "RSBS_MCP_READ_PER_MIN", 30),

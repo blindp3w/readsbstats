@@ -23,6 +23,10 @@ def test_target_zero_or_one_short_circuits():
     assert lttb_indices(points, 1) == list(range(100))
 
 
+def test_target_two_keeps_the_two_ends():
+    assert lttb_indices([(float(i), 0.0) for i in range(50)], 2) == [0, 49]
+
+
 def test_empty_input_returns_empty():
     # n == 0 hits the `target >= n` short-circuit (range(0)) — no IndexError,
     # no division by zero.
@@ -98,7 +102,7 @@ def test_all_indices_within_input_range():
 ])
 def test_boundary_alignment_never_produces_out_of_range_index(n, target):
     """Audit 2026-06-01 S regression: with `target` close to `n`, the
-    bucket-empty guard at line 56-57 used to allow `cur_end > n`, and the
+    bucket-empty guard used to allow `cur_end > n`, and the
     default `best_idx = cur_start` could equal `n`. Downstream callers
     indexing `points[best_idx]` would then crash. Lock both:
       * No IndexError raised by lttb_indices itself.

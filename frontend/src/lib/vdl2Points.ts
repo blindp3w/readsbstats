@@ -51,7 +51,8 @@ export interface Vdl2PointDescription {
   rows: [string, string][];
 }
 
-const num = (v: number | null | undefined): v is number => typeof v === 'number' && Number.isFinite(v);
+const num = (v: number | null | undefined): v is number =>
+  typeof v === 'number' && Number.isFinite(v);
 
 // Text for the map popup / route-map tooltip. Only rows with data are emitted; the
 // formatters are injected so the app's unit + clock settings apply (useFormat()).
@@ -91,8 +92,7 @@ export function filterFixesToFlight(
   lastSeen: number,
 ): Vdl2Position[] {
   return fixes.filter(
-    (p) =>
-      p.ts != null && p.ts >= firstSeen && p.ts <= lastSeen && p.lat != null && p.lon != null,
+    (p) => p.ts != null && p.ts >= firstSeen && p.ts <= lastSeen && p.lat != null && p.lon != null,
   );
 }
 

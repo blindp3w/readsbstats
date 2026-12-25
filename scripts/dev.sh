@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Local development server.
-# Runs the FastAPI web server against ./db/history.db with no nginx subpath.
-# Usage: bash dev.sh
+# Runs the FastAPI web server against ./db/history.db, without nginx.
+# Usage: bash scripts/dev.sh
 
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -13,9 +13,11 @@ if [[ ! -f "$DB" ]]; then
 fi
 
 export RSBS_DB_PATH="$DB"
-export RSBS_ROOT_PATH=""
+# RSBS_ROOT_PATH keeps its default, /stats: the SPA is built for that prefix, and
+# the server also answers under it without nginx.
+unset RSBS_ROOT_PATH
 
-echo "Starting web server → http://127.0.0.1:8080/"
+echo "Starting web server → http://127.0.0.1:8080/stats/"
 echo "  DB: $DB"
 VENV="$(pwd)/.venv"
 if [[ -d "$VENV" ]]; then

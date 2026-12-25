@@ -220,9 +220,6 @@ app = FastAPI(docs_url=None, redoc_url=None, lifespan=_lifespan)
 app.add_middleware(_RootPathMiddleware)
 app.add_middleware(GZipMiddleware, minimum_size=1000)
 app.add_middleware(_AllowedHostsMiddleware)     # added last = runs first
-# `/static` still serves /api/airspace's bundled GeoJSON and the favicon
-# fallback. The old Jinja JS/CSS subtrees were removed at v2.0.0 cutover.
-app.mount("/static", StaticFiles(directory=BASE_DIR / "static"), name="static")
 
 # ---------------------------------------------------------------------------
 # React SPA mount.  Serves the Vite build from frontend/dist/ at the root of
@@ -358,7 +355,7 @@ _include_optional_routers(app)
 
 # ---------------------------------------------------------------------------
 # SPA root catch-all — MUST be registered last so it doesn't shadow literal
-# /api/* routes, the compat redirects, or /static. FastAPI's router tries
+# /api/* routes or the compat redirects. FastAPI's router tries
 # routes in registration order; this `path:path` parameter matches anything,
 # so it's the final fallback.
 # ---------------------------------------------------------------------------
@@ -390,7 +387,7 @@ if _SPA_AVAILABLE:
         try:
             body = SPA_INDEX.read_bytes()
         except FileNotFoundError:  # pragma: no cover — disappears mid-flight
-            raise HTTPException(status_code=503, detail="SPA dist missing")
+            raise HTTPException(status_code=503, detail="SPA dist missing") from None
         return Response(
             content=body,
             media_type="text/html; charset=utf-8",

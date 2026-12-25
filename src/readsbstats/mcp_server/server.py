@@ -69,7 +69,6 @@ SearchSort = Literal[SEARCH_SORTS]
 FlaggedSort = Literal[FLAGGED_SORTS]
 MatchType = Literal[MATCH_TYPES]
 
-Period = Annotated[str, Field(max_length=40)]
 Limit50 = Annotated[int, Field(ge=1, le=50, description="Rows to return (1-50).")]
 Offset = Annotated[int, Field(ge=0, le=10000, description="Rows to skip, for paging.")]
 IcaoHex = Annotated[str, Field(pattern=r"^~?[0-9A-Fa-f]{6}$",
@@ -405,7 +404,7 @@ def build_server(api: ApiClient, limiter: limits.Limiter) -> MCPServer:
         ctx: Context,
         metrics: Annotated[list[Metric], Field(min_length=1, max_length=6, description=(
             "Up to 6 metric names, e.g. signal, noise, messages, ac_with_pos, "
-            "max_distance_m, cpu_demod."))] = ["signal", "noise", "messages"],
+            "max_distance_m, cpu_demod."))] = ["signal", "noise", "messages"],  # noqa: B006 (only read)
         period: Annotated[str, Field(max_length=40, description=(
             "24h (default) up to 7 days: 6h, 3d, today, yesterday, YYYY-MM-DD."))] = "24h",
     ) -> CallToolResult:

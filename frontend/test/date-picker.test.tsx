@@ -12,12 +12,7 @@ import { DatePicker } from '@/components/ui/DatePicker';
 function setup(value = '') {
   const onChange = vi.fn();
   const utils = render(
-    <DatePicker
-      value={value}
-      onChange={onChange}
-      data-testid="dp"
-      ariaLabel="Pick a date"
-    />,
+    <DatePicker value={value} onChange={onChange} data-testid="dp" ariaLabel="Pick a date" />,
   );
   return { ...utils, onChange };
 }

@@ -5,7 +5,12 @@ import { errMsg } from '@/lib/errMsg';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/Card';
 import { Badge } from '@/components/ui/Badge';
 import { useVdl2FlightWindow } from '@/hooks/useVdl2Enabled';
-import { buildTimeline, formatDuration, timelineSummary, type TimelineItem } from '@/lib/oooiTimeline';
+import {
+  buildTimeline,
+  formatDuration,
+  timelineSummary,
+  type TimelineItem,
+} from '@/lib/oooiTimeline';
 import type { Vdl2OooiRoute, Vdl2OooiSummary } from '@/lib/types';
 
 // Route confirmation + (when available) OOOI block times for this flight.
@@ -78,7 +83,9 @@ function Timeline({ items }: { items: TimelineItem[] }) {
                 <span className="mt-0.5 text-center text-[10px] leading-tight text-[var(--color-text-dim)]">
                   {it.name}
                   <br />
-                  <span className="tabnum text-[var(--color-text)]">{formatDuration(it.duration)}</span>
+                  <span className="tabnum text-[var(--color-text)]">
+                    {formatDuration(it.duration)}
+                  </span>
                 </span>
               )}
             </div>

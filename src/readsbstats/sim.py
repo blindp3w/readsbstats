@@ -24,7 +24,7 @@ import random
 import sys
 import time
 
-OUTPUT_PATH = sys.argv[1] if len(sys.argv) > 1 else "/tmp/rsbs_sim.json"
+DEFAULT_OUTPUT = "/tmp/rsbs_sim.json"
 INTERVAL = 5  # seconds between writes
 
 # Receiver location (example coordinates — override via RSBS_LAT/RSBS_LON in production)
@@ -109,8 +109,8 @@ def _build_aircraft_list(now: float) -> list:
     return result
 
 
-def main():
-    print(f"sim.py: writing aircraft.json to {OUTPUT_PATH} every {INTERVAL}s")
+def main(output_path: str = DEFAULT_OUTPUT):
+    print(f"sim.py: writing aircraft.json to {output_path} every {INTERVAL}s")
     print("Stop with Ctrl-C\n")
     while True:
         now = time.time()
@@ -119,13 +119,13 @@ def main():
             "messages": random.randint(50000, 200000),
             "aircraft": _build_aircraft_list(now),
         }
-        tmp = OUTPUT_PATH + ".tmp"
+        tmp = output_path + ".tmp"
         with open(tmp, "w") as fh:
             json.dump(data, fh)
-        os.replace(tmp, OUTPUT_PATH)
+        os.replace(tmp, output_path)
         print(f"\r{time.strftime('%H:%M:%S')}  {len(data['aircraft'])} aircraft", end="", flush=True)
         time.sleep(INTERVAL)
 
 
 if __name__ == "__main__":
-    main()
+    main(*sys.argv[1:2])

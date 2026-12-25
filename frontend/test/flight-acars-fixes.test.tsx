@@ -59,7 +59,7 @@ let urls: string[] = [];
 function stubFetch(o: { enabled: boolean; available: boolean; points?: unknown[] }) {
   urls = [];
   globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
-    const url = typeof input === 'string' ? input : (input as Request).url ?? String(input);
+    const url = typeof input === 'string' ? input : ((input as Request).url ?? String(input));
     urls.push(url);
     let body: unknown = {};
     if (url.includes('/api/settings')) body = { vdl2_enabled: o.enabled };

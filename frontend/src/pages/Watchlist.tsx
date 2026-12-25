@@ -37,7 +37,8 @@ import {
 //
 // Pinned constants from database.py (must NOT drift — they're enforced both
 // server-side via Pydantic Field(max_length=...) and client-side here so
-// the user sees a clear error before a network roundtrip).
+// the user sees a clear error before a network roundtrip). The shape of a
+// registration or callsign is checked by the server only.
 const VALUE_MAX = 64; // database.WATCHLIST_VALUE_MAX
 const LABEL_MAX = 255; // database.WATCHLIST_LABEL_MAX
 

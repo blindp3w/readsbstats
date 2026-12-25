@@ -5,12 +5,12 @@ import sqlite3
 import pytest
 
 from readsbstats import database
+from _purge_helpers import new_max_gs
 from purge_mlat_gs_spikes import (
     apply_purge,
     scan_mlat_spikes,
     scan_orphan_max_gs,
     scan_statistical_outliers,
-    _new_max_gs,
 )
 
 
@@ -191,7 +191,7 @@ class TestScanOrphanMaxGs:
 
 
 # ---------------------------------------------------------------------------
-# _new_max_gs — empty-list guard (audit-12 #164)
+# new_max_gs — empty-list guard (audit-12 #164)
 # ---------------------------------------------------------------------------
 
 class TestNewMaxGsEmptyList:
@@ -205,12 +205,12 @@ class TestNewMaxGsEmptyList:
         fid = insert_flight(self.conn)
         insert_pos(self.conn, fid, 1000, 400.0)
         insert_pos(self.conn, fid, 1005, 450.0)
-        result = _new_max_gs(self.conn, fid, [])
+        result = new_max_gs(self.conn, fid, [])
         assert result == 450.0
 
     def test_empty_bad_ids_with_no_positions_returns_none(self):
         fid = insert_flight(self.conn)
-        result = _new_max_gs(self.conn, fid, [])
+        result = new_max_gs(self.conn, fid, [])
         assert result is None
 
 
@@ -225,11 +225,11 @@ class TestApplyPurgeBatching:
         self.conn.close()
 
     def test_apply_purge_batches_commits(self):
-        from purge_mlat_gs_spikes import _BATCH_SIZE
+        from _purge_helpers import BATCH_SIZE
         from tests._helpers import CountingConn as _CountingConn
 
         bad: dict[int, list[int]] = {}
-        n_flights = _BATCH_SIZE * 2 + 5
+        n_flights = BATCH_SIZE * 2 + 5
         for i in range(n_flights):
             fid = insert_flight(self.conn, icao=f"a{i:05x}")
             insert_pos(self.conn, fid, 1000 + i, 90.0)
@@ -239,7 +239,7 @@ class TestApplyPurgeBatching:
         counter = _CountingConn(self.conn)
         apply_purge(counter, bad, {})
         assert counter.commits >= 3, (
-            f"expected ≥3 commits for {n_flights} flights at batch={_BATCH_SIZE},"
+            f"expected ≥3 commits for {n_flights} flights at batch={BATCH_SIZE},"
             f" got {counter.commits}"
         )
 
@@ -247,10 +247,10 @@ class TestApplyPurgeBatching:
         """A crash mid-run leaves earlier batches committed and later ones rolled
         back; re-running the scan+purge must finish the job (the docstring's
         idempotency claim). Audit 2026-06-20."""
-        from purge_mlat_gs_spikes import _BATCH_SIZE
+        from _purge_helpers import BATCH_SIZE
         from tests._helpers import CountingConn
 
-        n_flights = _BATCH_SIZE * 2 + 5
+        n_flights = BATCH_SIZE * 2 + 5
         spike_ids: list[int] = []
         for i in range(n_flights):
             fid = insert_flight(self.conn, icao=f"a{i:05x}")

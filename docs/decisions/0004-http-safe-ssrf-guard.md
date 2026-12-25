@@ -24,3 +24,10 @@ Both enforce:
 - Any new outbound call must use the appropriate helper and set a `max_bytes` sized for the expected payload (a few KB for JSON APIs, up to tens of MB for binary downloads).
 - If an upstream legitimately redirects (e.g., GitHub `/raw/` → `raw.githubusercontent.com`), use the direct final URL instead — chasing redirects safely would require post-flight IP re-validation that the helper deliberately avoids.
 - A regression test asserts `_NoRedirectHandler` is wired in the urllib opener.
+
+## Revision (2026-12-25): calls to this machine
+
+The rules above are for calls that leave the machine. They reject loopback addresses, so calls to a service on the same host have their own paths:
+
+- `http_safe.loopback_request()` is for this project's own services; the MCP server uses it to call the web API. It accepts only `http://` with a literal loopback host, follows no redirects, and limits both the size and the total time.
+- `api/feeders.py` reads the FR24 feeder's `monitor.json` with `httpx` directly. The URL is checked to be loopback first (`_is_safe_status_url`), redirects are off, and the body is cut off at 256 KB while streaming.

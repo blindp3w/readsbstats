@@ -17,16 +17,9 @@ import { FlightsTable, type Flight, type SortDir } from '@/components/FlightsTab
 import { ALL_SORT_KEYS, isSortKey, type SortKey } from '@/components/flightsSort';
 import { Pagination } from '@/components/Pagination';
 import { AcarsPanel } from '@/components/vdl2/AcarsPanel';
+import type { PhotoResp } from '@/components/flight/types';
 import { fmtDur } from '@/lib/format';
 import { useFormat } from '@/hooks/useFormat';
-
-interface PhotoResp {
-  thumbnail_url: string | null;
-  large_url: string | null;
-  link_url: string | null;
-  photographer: string | null;
-  is_type_photo: boolean;
-}
 
 interface AircraftFlightsResp {
   total: number;

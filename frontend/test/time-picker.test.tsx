@@ -12,12 +12,7 @@ import { TimePicker } from '@/components/ui/TimePicker';
 function setup(value = '') {
   const onChange = vi.fn();
   const utils = render(
-    <TimePicker
-      value={value}
-      onChange={onChange}
-      data-testid="tp"
-      ariaLabel="Pick a time"
-    />,
+    <TimePicker value={value} onChange={onChange} data-testid="tp" ariaLabel="Pick a time" />,
   );
   return { ...utils, onChange };
 }
@@ -70,9 +65,7 @@ describe('TimePicker', () => {
     // at most once, when the column mounts on open.
     const spy = vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(() => {});
     try {
-      render(
-        <TimePicker value="09:30" onChange={vi.fn()} data-testid="tp" ariaLabel="t" />,
-      );
+      render(<TimePicker value="09:30" onChange={vi.fn()} data-testid="tp" ariaLabel="t" />);
       fireEvent.click(screen.getByTestId('tp')); // open → both columns mount + scroll
       const afterOpen = spy.mock.calls.length;
       expect(afterOpen).toBeGreaterThan(0);

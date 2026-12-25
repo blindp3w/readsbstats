@@ -92,13 +92,13 @@ delete the copied `-shm`, then run `integrity_check`.
 bash scripts/dev.sh
 ```
 
-Opens at `http://127.0.0.1:8080/`. `--reload` enabled — saving any `.py` restarts automatically. For SPA hot-reload:
+Open `http://127.0.0.1:8080/stats/` (build the SPA first: `( cd frontend && npm ci && npm run build )`). `--reload` is enabled — saving any `.py` restarts automatically. For SPA hot-reload:
 
 ```bash
 ( cd frontend && npm run dev )   # → http://127.0.0.1:5173/, proxies /api to :8080
 ```
 
-`RSBS_ROOT_PATH=""` is required locally (no nginx proxy in dev mode).
+Leave `RSBS_ROOT_PATH` at its default `/stats`. The SPA is built for that prefix, so with an empty value the page stays blank.
 
 ## Test the collector
 
@@ -114,7 +114,7 @@ RSBS_AIRCRAFT_JSON=/tmp/rsbs_sim.json RSBS_DB_PATH=./db/history.db \
 ## Running tests
 
 ```bash
-.venv/bin/pytest                                              # 4565 Python tests
+.venv/bin/pytest                                              # 4573 Python tests
 ( cd frontend && npm test )                                   # 979 Vitest tests
 
 # Coverage (CI gates src/ and scripts/ at 95% with branches; frontend report is informational)
@@ -126,13 +126,13 @@ RSBS_AIRCRAFT_JSON=/tmp/rsbs_sim.json RSBS_DB_PATH=./db/history.db \
 RSBS_RECORD_GOLDEN=1 .venv/bin/pytest tests/test_stats_compute_identity.py
 ```
 
-> **Run the linter before pushing.** CI runs `eslint . --max-warnings 0` as a
-> step of the main `test` job (Python 3.12 leg) and fails on any warning — `npm test` only runs Vitest and will
-> **not** catch lint errors (e.g. `react-hooks/set-state-in-effect`). Run it
-> locally so strict-lint failures don't surface only in CI:
+> **Run the linters before pushing.** CI runs them in the main `test` job (Python
+> 3.12 leg) and fails on any finding; the test commands above do **not** include
+> them. Ruff checks for real mistakes only (rules `F` and `B`, see `pyproject.toml`).
 >
 > ```bash
-> ( cd frontend && npm run lint )
+> .venv/bin/ruff check .
+> ( cd frontend && npm run lint && npm run format:check )   # `npm run format` fixes the formatting
 > ```
 
 ### Playwright mobile UI tests
@@ -177,7 +177,7 @@ The accessibility scan reads axe-core from `frontend/node_modules`, so run
 | `tests/test_rebuild_rollups.py` | `scripts/rebuild_rollups.py`: rebuilding rollup days from `positions` |
 | `tests/test_startup_check.py` | Interruptible startup `quick_check` |
 | `tests/test_deploy_lib.py`, `tests/test_update_script.py` | Deploy helper functions and `scripts/update.sh` |
-| `tests/test_systemd_units.py` | settings env file wiring in the systemd units and `install.sh` |
+| `tests/test_systemd_units.py` | systemd units: settings files, sandbox, limits, timers, failure alerts; how `install.sh` installs them |
 | `tests/test_ci_workflow.py` | CI workflow: the Playwright image tag follows the `pyproject.toml` pin |
 | `tests/test_requirements_lock.py`, `tests/test_dependabot_lock_workflow.py` | The lock files agree with the pins; `lock_requirements.sh`; the Dependabot relock workflow's safety properties and the pip/npm cooldown |
 | `tests/test_audit_workflow.py` | The weekly dependency audit covers both lock files and the npm packages |
@@ -190,7 +190,7 @@ The accessibility scan reads axe-core from `frontend/node_modules`, so run
 
 | Workflow | Runs on | What it does |
 |---|---|---|
-| `test.yml` (Tests) | push to `main`, every PR | pytest on Python 3.10–3.12 (the 3.12 leg adds coverage, the SPA build, ESLint and Vitest); in parallel, `playwright-version` and the `ui` job that depends on it |
+| `test.yml` (Tests) | push to `main`, every PR | pytest on Python 3.10–3.12 (the 3.12 leg adds coverage, the Ruff check, the SPA build, ESLint, the Prettier check and Vitest); in parallel, `playwright-version` and the `ui` job that depends on it |
 | `shellcheck.yml` | push/PR touching `scripts/**.sh` | `shellcheck scripts/*.sh`; run it locally before changing a deploy script |
 | `dependabot-lock.yml` (Dependabot lock) | Dependabot PRs touching `requirements.txt`, `requirements-build.txt` or `pyproject.toml` | regenerates the lock files with main's `lock_requirements.sh` and pushes them with the relock App's token (skips everyone else) |
 | `audit.yml` (Dependency audit) | weekly (Monday 05:17 UTC), by hand | pip-audit on both lock files, `npm audit --omit=dev`; fails when a deployed package has a known vulnerability |
@@ -219,6 +219,24 @@ ssh your-pi.local sudo bash /tmp/readsbstats/scripts/update.sh
 ```
 
 `update.sh` downloads the Python packages before it changes anything (see [Dependencies and the lock file](#dependencies-and-the-lock-file)). It refuses to run if `frontend/dist/` is missing, or if `frontend/src/`, `frontend/public/`, `index.html`, `vite.config.ts`, `package.json`, a `tsconfig*.json` or `package-lock.json` is newer than the build. It restarts `readsbstats-vdl2` and `readsbstats-mcp` only if they are active. The rsync goes to `dist.new/` then atomic-renames to `dist/` so a half-finished sync never serves a broken page.
+
+## Making a release
+
+Every merge to `main` is a release (the maintainer does this part):
+
+1. In the pull request, set `version` in `pyproject.toml` and add a `CHANGELOG.md` entry with the same version. Describe what the user notices first, and say whether an upgrade needs a manual step.
+2. Update the test counts in `README.md` and in this file if they changed.
+3. Wait for green CI, then merge with a merge commit (no squash: `.git-blame-ignore-revs` names commits by their hash).
+4. When the `Tests` run on `main` is green, put an annotated tag on the merge commit and publish the release with the changelog entry as its text:
+
+   ```bash
+   git switch main && git pull
+   git tag -a vX.Y.Z -m "vX.Y.Z: short title"
+   git push origin vX.Y.Z
+   gh release create vX.Y.Z --verify-tag --title "vX.Y.Z: short title" --notes-file notes.md
+   ```
+
+5. Build the SPA from that commit and deploy it as above.
 
 ## Frontend notes
 

@@ -15,7 +15,7 @@ import time
 
 import pytest
 
-from readsbstats import config, photo_sources
+from readsbstats import photo_sources
 from readsbstats.photo_sources import PhotoResult, resolve_photo
 from tests._helpers import make_db
 

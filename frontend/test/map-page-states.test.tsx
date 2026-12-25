@@ -10,9 +10,24 @@ import { TooltipProvider } from '@/components/ui/Tooltip';
 import MapPage from '@/pages/Map';
 
 const AC = {
-  flight_id: 7, icao_hex: 'abc123', callsign: 'TST1', registration: 'X-TEST', aircraft_type: 'A320',
-  category: null, primary_source: 'adsb', flags: 0, origin_icao: null, dest_icao: null, lat: 52,
-  lon: 21, ts: 1, alt_baro: 1000, gs: 100, track: 0, source_type: 'adsb_icao', seconds_ago: 1,
+  flight_id: 7,
+  icao_hex: 'abc123',
+  callsign: 'TST1',
+  registration: 'X-TEST',
+  aircraft_type: 'A320',
+  category: null,
+  primary_source: 'adsb',
+  flags: 0,
+  origin_icao: null,
+  dest_icao: null,
+  lat: 52,
+  lon: 21,
+  ts: 1,
+  alt_baro: 1000,
+  gs: 100,
+  track: 0,
+  source_type: 'adsb_icao',
+  seconds_ago: 1,
   trail: [],
 };
 const failing = new Set<string>();
@@ -89,6 +104,8 @@ describe('Aircraft list on the map (A2612-67)', () => {
 describe('Map height (A2612-69)', () => {
   it('fills what the nav leaves, at the height that App measured', () => {
     open();
-    expect(screen.getByTestId('page-map').className).toContain('h-[calc(100dvh-var(--rsbs-nav-h))]');
+    expect(screen.getByTestId('page-map').className).toContain(
+      'h-[calc(100dvh-var(--rsbs-nav-h))]',
+    );
   });
 });

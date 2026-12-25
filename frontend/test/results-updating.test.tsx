@@ -22,14 +22,36 @@ const json = (b: unknown) =>
   new Response(JSON.stringify(b), { status: 200, headers: { 'Content-Type': 'application/json' } });
 
 const FLIGHT = {
-  id: 1, icao_hex: 'aabb01', callsign: 'TEST', registration: 'X-TEST', aircraft_type: 'A320',
-  flags: 0, primary_source: 'adsb', first_seen: 1_700_000_000, last_seen: 1_700_000_060,
-  duration_sec: 60, max_alt_baro: 10000, max_gs: 400, max_distance_nm: 50, total_positions: 100,
+  id: 1,
+  icao_hex: 'aabb01',
+  callsign: 'TEST',
+  registration: 'X-TEST',
+  aircraft_type: 'A320',
+  flags: 0,
+  primary_source: 'adsb',
+  first_seen: 1_700_000_000,
+  last_seen: 1_700_000_060,
+  duration_sec: 60,
+  max_alt_baro: 10000,
+  max_gs: 400,
+  max_distance_nm: 50,
+  total_positions: 100,
 };
 const AIRCRAFT = {
-  icao_hex: 'aabb01', registration: 'X-TEST', aircraft_type: 'A320', type_desc: null, flags: 1,
-  flight_count: 3, first_seen: 1, last_seen: 2, thumbnail_url: null, large_url: null,
-  link_url: null, photographer: null, is_type_photo: false, country: null,
+  icao_hex: 'aabb01',
+  registration: 'X-TEST',
+  aircraft_type: 'A320',
+  type_desc: null,
+  flags: 1,
+  flight_count: 3,
+  first_seen: 1,
+  last_seen: 2,
+  thumbnail_url: null,
+  large_url: null,
+  link_url: null,
+  photographer: null,
+  is_type_photo: false,
+  country: null,
 };
 
 beforeEach(() => {

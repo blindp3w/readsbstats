@@ -13,7 +13,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from readsbstats import config, database, enrichment, geo, photo_sources, web
+from readsbstats import config, database, downsample, enrichment, geo, photo_sources, web
 from readsbstats import cache
 from readsbstats.api import _deps
 from readsbstats.api import _photos
@@ -694,6 +694,54 @@ class TestApiFlightPositionsSplit:
         assert data["positions"][0]["ts"] == 1_000_000
         assert data["positions"][-1]["ts"] == 1_000_000 + 4999
 
+    def test_chart_smallest_target_is_the_two_ends(self, client, db_conn):
+        fid = self._seed(db_conn, 50)
+        got = client.get(f"/api/flights/{fid}/positions/chart?target=2").json()["positions"]
+        assert [p["ts"] for p in got] == [1_000_000, 1_000_049]
+
+    @pytest.mark.parametrize("column, value, peak", [
+        ("alt_baro", 30_000, 30_500),       # no altitude in the first rows
+        ("alt_geom", 30_000, 30_500),       # no altitude at all: speed decides
+    ])
+    def test_chart_picks_by_one_signal(self, client, db_conn, monkeypatch, column, value, peak):
+        """Altitude (ft) and speed (kt) must not mix in the series that decides
+        which rows to keep: the jump between them would look like a peak."""
+        cur = db_conn.execute("INSERT INTO flights (icao_hex, first_seen, last_seen) "
+                              "VALUES ('aabbcc', 1000000, 1000299)")
+        db_conn.executemany(
+            f"INSERT INTO positions (flight_id, ts, {column}, gs) VALUES (?,?,?,?)",
+            [(cur.lastrowid, 1_000_000 + i,
+              None if i < 40 and column == "alt_baro" else peak if i == 200 else value,
+              4000) for i in range(300)])
+        db_conn.commit()
+        seen = []
+        real = downsample.lttb_indices
+        monkeypatch.setattr(downsample, "lttb_indices",
+                            lambda points, target: seen.extend(points) or real(points, target))
+        r = client.get(f"/api/flights/{cur.lastrowid}/positions/chart?target=20")
+        assert r.status_code == 200
+        expected = {30_000.0, 30_500.0} if column == "alt_baro" else {400.0}
+        assert {y for _, y in seen} == expected
+
+    def test_chart_signal_with_few_altitudes(self, client, db_conn, monkeypatch):
+        """Ten altitudes among 300 rows say little about the flight; speed does.
+        A few altitudes and no speed at all are still better than nothing."""
+        seen = []
+        real = downsample.lttb_indices
+        monkeypatch.setattr(downsample, "lttb_indices",
+                            lambda points, target: seen.extend(points) or real(points, target))
+        for gs, expected in ((4000, {400.0}), (None, {30_000.0})):
+            seen.clear()
+            cur = db_conn.execute("INSERT INTO flights (icao_hex, first_seen, last_seen) "
+                                  "VALUES ('aabbcc', 1000000, 1000299)")
+            db_conn.executemany(
+                "INSERT INTO positions (flight_id, ts, alt_baro, gs) VALUES (?,?,?,?)",
+                [(cur.lastrowid, 1_000_000 + i, 30_000 if i < 10 else None, gs)
+                 for i in range(300)])
+            db_conn.commit()
+            client.get(f"/api/flights/{cur.lastrowid}/positions/chart?target=20")
+            assert {y for _, y in seen} == expected
+
     def test_chart_endpoint_returns_all_when_below_target(self, client, db_conn):
         fid = self._seed(db_conn, 50)
         r = client.get(f"/api/flights/{fid}/positions/chart?target=500")
@@ -868,7 +916,7 @@ class TestApiMetricsHealth:
 class TestApiMetricsQueryValidation:
     """`from`/`to` must be validated by FastAPI as integers — earlier
     implementation read from request.query_params and called int() manually,
-    raising ValueError → HTTP 500 on garbage input.  See improvements.md #115."""
+    raising ValueError → HTTP 500 on garbage input."""
 
     def test_invalid_from_returns_4xx_not_500(self, client):
         r = client.get("/api/metrics?from=foo&metrics=signal")
@@ -922,16 +970,6 @@ class TestApiMetricsQueryValidation:
         r = client.get(f"/api/metrics?from=1000000&to=1000100&metrics={many}")
         assert r.status_code == 200
         assert r.json()["metrics"] == ["signal"]
-
-    def test_too_many_distinct_metrics_rejected(self, client):
-        # More distinct names than columns exist → reject before the projection.
-        # 50 distinct names > len(_METRICS_COLS) (43). Unknown names also give
-        # 400, so assert the exact error to prove the count cap fired (it is
-        # checked before the unknown-name validation).
-        many = ",".join(f"col{i}" for i in range(50))
-        r = client.get(f"/api/metrics?from=1000000&to=1000100&metrics={many}")
-        assert r.status_code == 400
-        assert r.json() == {"error": "too many metrics"}
 
     def test_overlong_metrics_query_rejected(self, client):
         # The char cap bounds the parse work regardless of dedupe.
@@ -1124,7 +1162,7 @@ class TestCache:
     # 1h TTL registered so _get_cache honors it instead of the 30s default.
 
     def test_airspace_ttl_registered(self, clear_web_cache):
-        assert cache._ttl_for("airspace") == cache._AIRSPACE_TTL
+        assert cache._ttl_for("airspace") == 3600
 
     def test_airspace_endpoint_uses_cache_helper(self, clear_web_cache, monkeypatch):
         data = airspace_mod.api_airspace()
@@ -1490,7 +1528,7 @@ class TestAllowedHosts:
 
     def test_every_route_is_covered(self, client, monkeypatch):
         monkeypatch.setattr(config, "ALLOWED_HOSTS", frozenset())
-        for path in ("/", "/static/airspace.geojson", "/api/flights/export.csv", "/v2/history"):
+        for path in ("/", "/map", "/api/flights/export.csv", "/v2/history"):
             assert self._get(client, "evil.example", path).status_code == 400, path
 
     def test_missing_or_repeated_host_is_refused(self, monkeypatch):
@@ -1655,7 +1693,7 @@ class TestApiSettings:
         # Build a stub namespace where every registered config_attr is set
         # to a value matching the registered default (after parsing).
         stub = SimpleNamespace()
-        for payload_key, reg in config._META_REGISTRY.items():
+        for reg in config._META_REGISTRY.values():
             default = reg["default"]
             attr = reg["config_attr"]
             # Mirror what the parsers do at startup.
@@ -1684,7 +1722,7 @@ class TestApiSettings:
         from readsbstats import config
         # Same defaulted stub as above, but flip one int value.
         stub = SimpleNamespace()
-        for payload_key, reg in config._META_REGISTRY.items():
+        for reg in config._META_REGISTRY.values():
             default = reg["default"]
             attr = reg["config_attr"]
             if isinstance(default, bool):
@@ -2533,7 +2571,7 @@ class TestFeederDetailParsers:
         assert not feeders._is_safe_status_path(None)  # type: ignore[arg-type]
 
     def test_is_safe_status_path_honours_env_override(self, tmp_path, monkeypatch):
-        # improvements.md #136: tests should be able to set the root via
+        # Tests should be able to set the root via
         # config.FEEDER_STATUS_ROOT (backed by RSBS_FEEDER_STATUS_ROOT)
         # rather than depending on the production /run path.
         sub = tmp_path / "readsb"
@@ -3914,7 +3952,7 @@ class TestAirspaceEndpoint:
         assert r1.json() == r2.json()
 
     def test_non_regular_file_returns_empty_collection(self, client, monkeypatch, caplog):
-        # improvements.md #73: a path that resolves but isn't a regular file
+        # A path that resolves but isn't a regular file
         # (device, FIFO, directory) must be rejected with an empty result.
         # /dev/null is portable and definitely not a regular file.
         monkeypatch.setattr(config, "AIRSPACE_GEOJSON", "/dev/null")
@@ -3987,6 +4025,13 @@ class TestApiWatchlist:
                         json={"match_type": "icao", "value": "aabbcc", "label": "My plane"})
         assert r.status_code == 201
         assert r.json()["label"] == "My plane"
+
+    def test_a_blank_label_is_no_label(self, client):
+        r = client.post("/api/watchlist",
+                        json={"match_type": "icao", "value": "aabbcc", "label": "  "})
+        assert r.status_code == 201
+        assert r.json()["label"] is None
+        assert client.get("/api/watchlist").json()["entries"][0]["label"] is None
 
     def test_add_duplicate_returns_409(self, client):
         client.post("/api/watchlist", json={"match_type": "icao", "value": "aabbcc"})
@@ -5088,7 +5133,7 @@ class TestMapSnapshot:
         body = r.json()
         assert body["is_live"] is True
         trail = body["aircraft"][0]["trail"]
-        for lat, lon, ts in trail:
+        for _lat, _lon, ts in trail:
             assert ts > at - 1800, (
                 f"trail point ts={ts} is older than at-window={at - 1800}; "
                 f"window bound missing for live view"

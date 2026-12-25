@@ -62,9 +62,7 @@ describe('useVdl2Enabled', () => {
 
   it('is false when the flag is off and false while loading', async () => {
     let resolve!: (v: unknown) => void;
-    apiJsonMock.mockImplementation(
-      () => new Promise((r) => (resolve = r)),
-    );
+    apiJsonMock.mockImplementation(() => new Promise((r) => (resolve = r)));
     const { result } = renderHook(() => useVdl2Enabled(), {
       wrapper: makeWrapper(),
     });
@@ -141,10 +139,9 @@ describe('useVdl2Health', () => {
 describe('useVdl2FlightWindow', () => {
   it('widens the flight window by 1800 s on each side', async () => {
     respondWith({ health: { vdl2: { available: true } } });
-    const { result } = renderHook(
-      () => useVdl2FlightWindow(10_000, 20_000),
-      { wrapper: makeWrapper() },
-    );
+    const { result } = renderHook(() => useVdl2FlightWindow(10_000, 20_000), {
+      wrapper: makeWrapper(),
+    });
     expect(result.current.since).toBe(10_000 - 1800);
     expect(result.current.until).toBe(20_000 + 1800);
     await waitFor(() => expect(result.current.available).toBe(true));
@@ -154,16 +151,13 @@ describe('useVdl2FlightWindow', () => {
 describe('useVdl2FlightMessages', () => {
   it('never fires the vdl2 query while health says unavailable', async () => {
     respondWith({ health: { vdl2: { available: false } } });
-    const { result } = renderHook(
-      () => useVdl2FlightMessages('48e95d', 10_000, 20_000),
-      { wrapper: makeWrapper() },
-    );
+    const { result } = renderHook(() => useVdl2FlightMessages('48e95d', 10_000, 20_000), {
+      wrapper: makeWrapper(),
+    });
     await waitFor(() => expect(apiJsonMock).toHaveBeenCalled());
     expect(result.current.available).toBe(false);
     expect(result.current.messages).toEqual([]);
-    const vdl2Calls = apiJsonMock.mock.calls.filter(([p]) =>
-      String(p).startsWith('vdl2/'),
-    );
+    const vdl2Calls = apiJsonMock.mock.calls.filter(([p]) => String(p).startsWith('vdl2/'));
     expect(vdl2Calls).toEqual([]);
   });
 
@@ -173,9 +167,7 @@ describe('useVdl2FlightMessages', () => {
       wrapper: makeWrapper(),
     });
     await waitFor(() => expect(apiJsonMock).toHaveBeenCalled());
-    const vdl2Calls = apiJsonMock.mock.calls.filter(([p]) =>
-      String(p).startsWith('vdl2/'),
-    );
+    const vdl2Calls = apiJsonMock.mock.calls.filter(([p]) => String(p).startsWith('vdl2/'));
     expect(vdl2Calls).toEqual([]);
   });
 
@@ -187,10 +179,9 @@ describe('useVdl2FlightMessages', () => {
         next_before_id: 7,
       },
     });
-    const { result } = renderHook(
-      () => useVdl2FlightMessages('48e95d', 10_000, 20_000),
-      { wrapper: makeWrapper() },
-    );
+    const { result } = renderHook(() => useVdl2FlightMessages('48e95d', 10_000, 20_000), {
+      wrapper: makeWrapper(),
+    });
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     expect(result.current.messages).toHaveLength(1);
     expect(result.current.hasMore).toBe(true);
@@ -204,10 +195,9 @@ describe('useVdl2FlightMessages', () => {
         next_before_id: null,
       },
     });
-    const { result } = renderHook(
-      () => useVdl2FlightMessages('48e95d', 10_000, 20_000),
-      { wrapper: makeWrapper() },
-    );
+    const { result } = renderHook(() => useVdl2FlightMessages('48e95d', 10_000, 20_000), {
+      wrapper: makeWrapper(),
+    });
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     expect(result.current.hasMore).toBe(false);
   });

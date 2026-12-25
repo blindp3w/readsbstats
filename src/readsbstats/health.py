@@ -240,7 +240,7 @@ def _baseline_avg(
     local DOW+hour as `now`, sampled across the past `lookback_weeks` weeks
     (excluding the current hour).  None if no samples found.
 
-    improvements.md A13-057: builds an OR-of-narrow-BETWEEN clause from
+    Builds an OR-of-narrow-BETWEEN clause from
     per-week target windows computed in Python.  Each week's window is
     one local hour wide (the hour containing the target wall-clock time),
     so the planner can use the implicit rowid index on ``ts`` (its PRIMARY KEY)

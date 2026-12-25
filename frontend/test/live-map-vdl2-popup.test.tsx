@@ -32,13 +32,7 @@ vi.mock('react-map-gl/maplibre', async () => {
       layerIds.push(id);
       return null;
     },
-    Marker: ({
-      children,
-      onClick,
-    }: {
-      children?: ReactNode;
-      onClick?: (e: unknown) => void;
-    }) => (
+    Marker: ({ children, onClick }: { children?: ReactNode; onClick?: (e: unknown) => void }) => (
       <button
         data-testid={onClick ? 'aircraft-marker' : 'receiver-marker'}
         onClick={() => onClick?.({ originalEvent: { stopPropagation: () => {} } })}
@@ -60,7 +54,15 @@ vi.mock('react-map-gl/maplibre', async () => {
 const { default: LiveMap } = await import('@/components/LiveMap');
 
 const pts: Vdl2Position[] = [
-  { lat: 52, lon: 21, icao_hex: '4ca123', ts: 1_700_000_000, label: '16', precise: true, source: 'label' },
+  {
+    lat: 52,
+    lon: 21,
+    icao_hex: '4ca123',
+    ts: 1_700_000_000,
+    label: '16',
+    precise: true,
+    source: 'label',
+  },
   {
     lat: 53,
     lon: 22,

@@ -179,14 +179,7 @@ export interface Vdl2Position {
 }
 
 export type Vdl2PositionSource =
-  | 'label'
-  | 'm1bpos'
-  | '59g'
-  | 'adsc'
-  | 'xid'
-  | 'h1-abs'
-  | 'h1-cf'
-  | 'h1-pos';
+  'label' | 'm1bpos' | '59g' | 'adsc' | 'xid' | 'h1-abs' | 'h1-cf' | 'h1-pos';
 
 export interface Vdl2PositionsResponse {
   points: Vdl2Position[];

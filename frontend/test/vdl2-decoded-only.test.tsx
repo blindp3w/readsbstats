@@ -10,7 +10,9 @@ import type { Vdl2Message } from '@/lib/types';
 
 // Stable module-level decode fn (like the real hook): decodes bodies starting "dec".
 const decodeFn = (m: Vdl2Message) =>
-  m.body?.startsWith('dec') ? { description: 'Decoded thing', items: [{ label: 'K', value: 'V' }] } : null;
+  m.body?.startsWith('dec')
+    ? { description: 'Decoded thing', items: [{ label: 'K', value: 'V' }] }
+    : null;
 vi.mock('@/hooks/useAcarsDecoder', () => ({
   useAcarsDecoder: () => decodeFn,
   useAcarsDecoderStatus: () => 'ready',
@@ -24,16 +26,22 @@ function stub(messages: Vdl2Message[]) {
     const url = typeof input === 'string' ? input : String(input);
     let body: unknown = {};
     if (url.includes('/api/settings')) body = { vdl2_enabled: true };
-    else if (url.includes('/api/health')) body = { status: 'ok', vdl2: { enabled: true, available: true } };
+    else if (url.includes('/api/health'))
+      body = { status: 'ok', vdl2: { enabled: true, available: true } };
     else if (url.includes('/api/vdl2/stats')) body = { total: 1, last_hour: 1, aircraft: 1 };
     else if (url.includes('/api/vdl2/messages')) body = { messages, next_before_id: null };
-    return new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    return new Response(JSON.stringify(body), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    });
   }) as unknown as typeof fetch;
 }
 
 function renderPage(url = '/vdl2') {
   return render(
-    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } })}>
+    <QueryClientProvider
+      client={new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } })}
+    >
       <MemoryRouter initialEntries={[url]}>
         <TooltipProvider delayDuration={0}>
           <Vdl2Page />
@@ -50,7 +58,9 @@ describe('Vdl2 page decoded-only + decode rate', () => {
     stub([row(4, 'dec a'), row(3, 'plain b'), row(2, 'plain c'), row(1, 'dec d')]);
     renderPage();
     await waitFor(() => expect(screen.getAllByTestId('vdl2-message-row')).toHaveLength(4));
-    expect(screen.getByTestId('vdl2-decode-rate').textContent).toMatch(/Decoded 2 of 4 loaded \(\s*50%\)/);
+    expect(screen.getByTestId('vdl2-decode-rate').textContent).toMatch(
+      /Decoded 2 of 4 loaded \(\s*50%\)/,
+    );
 
     fireEvent.click(screen.getByTestId('vdl2-decoded-only'));
     await waitFor(() => expect(screen.getAllByTestId('vdl2-message-row')).toHaveLength(2));

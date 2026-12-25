@@ -213,9 +213,9 @@ describe('Flight detail compact header (M3.1)', () => {
   it('Max speed cell shows track-at-max sublabel', async () => {
     const { container } = renderPage();
     await waitFor(() => {
-      const text = container.querySelector('[data-testid="flight-metric-speed"]')?.textContent ?? '';
-      if (!text.includes('track 285°'))
-        throw new Error('speed cell + track sublabel not ready');
+      const text =
+        container.querySelector('[data-testid="flight-metric-speed"]')?.textContent ?? '';
+      if (!text.includes('track 285°')) throw new Error('speed cell + track sublabel not ready');
     });
   });
 
@@ -224,8 +224,7 @@ describe('Flight detail compact header (M3.1)', () => {
     // Receiver (52, 21) → farthest position (53, 25) is roughly NE.
     await waitFor(() => {
       const text = container.querySelector('[data-testid="flight-metric-dist"]')?.textContent ?? '';
-      if (!/bearing \d+°/.test(text))
-        throw new Error('dist cell + bearing sublabel not ready');
+      if (!/bearing \d+°/.test(text)) throw new Error('dist cell + bearing sublabel not ready');
     });
   });
 });
@@ -241,12 +240,16 @@ describe('Flight header ACARS badge (2026-06-06)', () => {
       let body: unknown = { ok: true };
       if (path.endsWith('/api/settings')) body = { vdl2_enabled: true };
       else if (path.endsWith('/api/health')) body = { vdl2: { available: true } };
-      else if (path.includes('/api/vdl2/messages/'))
-        body = { messages, next_before_id: null };
+      else if (path.includes('/api/vdl2/messages/')) body = { messages, next_before_id: null };
       else if (path.endsWith('/api/flights/12345/positions/chart'))
         body = { total: CHART_POSITIONS.length, target: 2000, positions: CHART_POSITIONS };
       else if (path.endsWith('/api/flights/12345/positions'))
-        body = { total: CHART_POSITIONS.length, limit: 2000, offset: 0, positions: CHART_POSITIONS };
+        body = {
+          total: CHART_POSITIONS.length,
+          limit: 2000,
+          offset: 0,
+          positions: CHART_POSITIONS,
+        };
       else if (path.endsWith('/api/flights/12345/photo')) body = null;
       else if (path.endsWith('/api/flights/12345')) body = FLIGHT_PAYLOAD;
       return new Response(JSON.stringify(body), {
@@ -258,8 +261,14 @@ describe('Flight header ACARS badge (2026-06-06)', () => {
 
   it('shows the ACARS badge when the flight has ACARS messages', async () => {
     stubWithVdl2([
-      { id: 1, ts: 1_700_001_000, icao_hex: 'aabbcc', label: 'H1',
-        body: 'gate report', decoder: 'vdlm2dec' },
+      {
+        id: 1,
+        ts: 1_700_001_000,
+        icao_hex: 'aabbcc',
+        label: 'H1',
+        body: 'gate report',
+        decoder: 'vdlm2dec',
+      },
     ]);
     const { container } = renderPage();
     await waitFor(() => {

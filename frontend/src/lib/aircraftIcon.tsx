@@ -53,8 +53,10 @@ const CATEGORY_MAP: Record<string, IconType> = {
   B4: 'light',
 };
 
-const HELI_REGEX = /^(EC[0-9]|AS[0-9]|R[0-9][0-9]|B[0-9][0-9][0-9]B|A[0-9][0-9][0-9]N|S[0-9][0-9]|H[0-9][0-9][0-9]|AW[0-9]|AB[0-9])/i;
-const LIGHT_REGEX = /^(C1[0-9][0-9]|C17[0-9]|P28|BE3[0-9]|SR2[0-9]|DA4[0-9]|TB2[0-9]|PA[0-9]|AA[0-9]|DR[0-9]|RV[0-9])/i;
+const HELI_REGEX =
+  /^(EC[0-9]|AS[0-9]|R[0-9][0-9]|B[0-9][0-9][0-9]B|A[0-9][0-9][0-9]N|S[0-9][0-9]|H[0-9][0-9][0-9]|AW[0-9]|AB[0-9])/i;
+const LIGHT_REGEX =
+  /^(C1[0-9][0-9]|C17[0-9]|P28|BE3[0-9]|SR2[0-9]|DA4[0-9]|TB2[0-9]|PA[0-9]|AA[0-9]|DR[0-9]|RV[0-9])/i;
 
 export function getIconType(
   category: string | null | undefined,

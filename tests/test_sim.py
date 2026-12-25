@@ -164,11 +164,10 @@ class TestStates:
 class TestMain:
     def test_writes_valid_json_and_exits_on_keyboard_interrupt(self, tmp_path, monkeypatch):
         out = str(tmp_path / "aircraft.json")
-        monkeypatch.setattr(sim, "OUTPUT_PATH", out)
         monkeypatch.setattr(time, "sleep", lambda s: (_ for _ in ()).throw(KeyboardInterrupt()))
 
         with pytest.raises(KeyboardInterrupt):
-            sim.main()
+            sim.main(out)
 
         assert (tmp_path / "aircraft.json").exists()
         data = json.loads((tmp_path / "aircraft.json").read_text())
@@ -179,11 +178,10 @@ class TestMain:
 
     def test_aircraft_count_in_output(self, tmp_path, monkeypatch):
         out = str(tmp_path / "aircraft.json")
-        monkeypatch.setattr(sim, "OUTPUT_PATH", out)
         monkeypatch.setattr(time, "sleep", lambda s: (_ for _ in ()).throw(KeyboardInterrupt()))
 
         with pytest.raises(KeyboardInterrupt):
-            sim.main()
+            sim.main(out)
 
         data = json.loads((tmp_path / "aircraft.json").read_text())
         assert len(data["aircraft"]) == 8  # len(AIRCRAFT_DEFS)

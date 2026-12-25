@@ -482,7 +482,7 @@ def _parse_feeders(raw: str) -> list[dict]:
 
 FEEDERS = _parse_feeders(os.getenv("RSBS_FEEDERS", ""))
 
-# improvements.md #136: filesystem root the feeder status-path guard accepts.
+# Filesystem root the feeder status-path guard accepts.
 # Always `/run` in production; tests override via monkeypatch.setattr so they
 # don't need a writable /run.
 FEEDER_STATUS_ROOT = os.getenv("RSBS_FEEDER_STATUS_ROOT", "/run").rstrip("/") or "/"
@@ -553,6 +553,9 @@ if cleaners.valid_lon(RECEIVER_LON) is None:
 
 # MCP server limits — zero would block every call or disable the guard
 MCP_PORT           = _min_or_default_int("RSBS_MCP_PORT",           MCP_PORT,           1, 8765)
+if MCP_PORT > 65535:
+    print(f"ERROR: RSBS_MCP_PORT={MCP_PORT} is above 65535, using default 8765", file=sys.stderr)
+    MCP_PORT = 8765
 MCP_READ_PER_MIN   = _min_or_default_int("RSBS_MCP_READ_PER_MIN",   MCP_READ_PER_MIN,   1, 30)
 MCP_WRITE_PER_HOUR = _min_or_default_int("RSBS_MCP_WRITE_PER_HOUR", MCP_WRITE_PER_HOUR, 1, 10)
 MCP_PHOTO_PER_HOUR = _min_or_default_int("RSBS_MCP_PHOTO_PER_HOUR", MCP_PHOTO_PER_HOUR, 1, 20)

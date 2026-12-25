@@ -162,7 +162,7 @@ sudo systemctl restart readsbstats-collector
 
 ### Receiver health dashboard
 
-Thresholds for the nine receiver-health checks. All effective values are also rendered on the `/settings` page. Each int/float clamps to a stated minimum and falls back to the documented default below it.
+Thresholds for the nine receiver-health checks. All effective values are also rendered on the `/settings` page. Where a minimum is stated, a lower value falls back to the default.
 
 | Variable | Default | Description |
 |---|---|---|
@@ -194,7 +194,7 @@ Thresholds for the nine receiver-health checks. All effective values are also re
 
 | Variable | Default | Description |
 |---|---|---|
-| `RSBS_ROOT_PATH` | `/stats` | URL prefix for the nginx reverse proxy (trailing slash stripped) |
+| `RSBS_ROOT_PATH` | `/stats` | URL prefix the app is served under (trailing slash stripped). Leave it at the default: the frontend is built for `/stats/` (`base` in `frontend/vite.config.ts`) and `nginx-readsbstats.conf` uses the same path, so changing this variable alone gives a blank page |
 | `RSBS_ALLOWED_HOSTS` | _(empty)_ | Comma-separated host names the web app answers to, for example `your-pi.local`; empty = any name. IP addresses and `localhost` always work and need no entry. Bare names only: no scheme, port or wildcard. An invalid entry is ignored with an error in the log. Any other name gets HTTP 400. Protects against DNS rebinding, see [Operations → Deployment security](operations.md#deployment-security) |
 
 ### Database updaters
@@ -242,7 +242,7 @@ Off by default. These variables live in `/etc/readsbstats/mcp.env` (template: `s
 | Variable | Default | Description |
 |---|---|---|
 | `RSBS_MCP_HOST` | `127.0.0.1` | Listen address. Keep it on loopback unless clients connect from another host; then firewall the port. |
-| `RSBS_MCP_PORT` | `8765` | Listen port (min `1`). |
+| `RSBS_MCP_PORT` | `8765` | Listen port (`1` to `65535`). |
 | `RSBS_MCP_ALLOWED_HOSTS` | _(empty)_ | Extra accepted `Host` header values (`host:port`), comma-separated, for non-loopback binds. Loopback names are always accepted. |
 | `RSBS_MCP_TOKENS_FILE` | `/etc/readsbstats/mcp-tokens` | Per-client token file: `<name> <scopes> <sha256>` lines, hashes only. Must not be group- or world-writable. Set by the unit to the credential copy (`%d/mcp-tokens`, loaded from `/etc/readsbstats/mcp-tokens`); do not set it in `mcp.env`. |
 | `RSBS_MCP_API_URL` | `http://127.0.0.1:8080` | Local web API the server calls. Must be `http://` on a loopback host, with no path. |
@@ -336,4 +336,9 @@ Two systemd timers run periodic integrity checks (configured via `systemd/readsb
 - Weekly `PRAGMA quick_check` — Sunday 03:30 local
 - Monthly `PRAGMA integrity_check` — 1st Sunday 04:00 local
 
-Both fire `OnFailure=notify-telegram@%n.service` on corruption. For manual checks: `python /opt/readsbstats/scripts/check_db.py --mode {quick,full}`.
+Both fire `OnFailure=notify-telegram@%n.service` on corruption. For a manual check, with your own data directory:
+
+```bash
+sudo -u readsbstats env RSBS_DATA_DIR=/var/lib/readsbstats \
+  /opt/readsbstats/venv/bin/python /opt/readsbstats/scripts/check_db.py --mode quick   # or full
+```

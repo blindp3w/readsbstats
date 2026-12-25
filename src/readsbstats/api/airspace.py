@@ -25,9 +25,8 @@ def api_airspace() -> dict:
         return cached
 
     path = config.AIRSPACE_GEOJSON or str(_BASE_DIR / "static" / "airspace" / "poland.geojson")
-    # improvements.md #73: env-set paths must resolve to a regular file so a
-    # misconfiguration can't make us read /dev/random or follow a symlink to
-    # an unintended target.  A13-041 size cap stays in place below.
+    # An env-set path must lead to a regular file (symlinks are followed), so a
+    # misconfiguration can't make us read a device or FIFO. The size is capped too.
     _AIRSPACE_MAX_BYTES = 10 * 1024 * 1024
     data = {"type": "FeatureCollection", "features": []}
     try:

@@ -7,8 +7,6 @@ import { cn } from '@/lib/cn';
 
 export const Popover = Pop.Root;
 export const PopoverTrigger = Pop.Trigger;
-export const PopoverAnchor = Pop.Anchor;
-export const PopoverClose = Pop.Close;
 
 type ContentProps = React.ComponentPropsWithoutRef<typeof Pop.Content>;
 

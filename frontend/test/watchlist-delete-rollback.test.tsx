@@ -25,7 +25,9 @@ function renderPage() {
   return render(
     <QueryClientProvider client={qc}>
       <TooltipProvider delayDuration={0}>
-        <MemoryRouter><WatchlistPage /></MemoryRouter>
+        <MemoryRouter>
+          <WatchlistPage />
+        </MemoryRouter>
       </TooltipProvider>
     </QueryClientProvider>,
   );
@@ -47,9 +49,18 @@ describe('Watchlist delete failure', () => {
         if (getCount === 1) {
           // Initial list load — the entry exists.
           return new Response(
-            JSON.stringify({ entries: [
-              { id: 1, match_type: 'icao', value: 'abc123', label: 'Test', created_at: 0, airborne: false },
-            ] }),
+            JSON.stringify({
+              entries: [
+                {
+                  id: 1,
+                  match_type: 'icao',
+                  value: 'abc123',
+                  label: 'Test',
+                  created_at: 0,
+                  airborne: false,
+                },
+              ],
+            }),
             { status: 200, headers: { 'Content-Type': 'application/json' } },
           );
         }
@@ -64,7 +75,7 @@ describe('Watchlist delete failure', () => {
     renderPage();
     await screen.findByTestId('watchlist-row-1');
 
-    fireEvent.click(screen.getByTestId('watchlist-delete-1'));            // open confirm dialog
+    fireEvent.click(screen.getByTestId('watchlist-delete-1')); // open confirm dialog
     fireEvent.click(await screen.findByTestId('watchlist-delete-confirm')); // confirm → DELETE (500)
 
     // Wait for both the failed DELETE and the failed onSettled refetch to land.

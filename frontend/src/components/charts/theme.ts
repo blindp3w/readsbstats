@@ -71,6 +71,12 @@ export function timeAxis() {
   };
 }
 
+// Tooltip text for one value. ECharts calls the formatter for a missing value
+// too, which would otherwise read as 0.
+export function tooltipValue(fmt: (v: number) => string) {
+  return (v: unknown): string => (typeof v === 'number' && Number.isFinite(v) ? fmt(v) : '—');
+}
+
 export function valueAxis(opts?: { formatter?: (v: number) => string }) {
   return {
     type: 'value' as const,

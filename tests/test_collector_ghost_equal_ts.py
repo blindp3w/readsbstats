@@ -1,15 +1,13 @@
 """Lock for the ghost-filter equal-pos_ts behaviour (Audit 2026-06-01 S).
 
 When two consecutive polls report the same `pos_ts` for the same aircraft,
-the strict `<` check at the entry of the per-aircraft loop lets the second
-sample through, but the ghost filter further down (`if dt <= 0: continue`)
+the strict `<` check at the start of `_ingest_aircraft` lets the second
+sample through, but the ghost filter further down (`if dt <= 0: return out`)
 drops it. That is the correct readsb-semantics behaviour: equal pos_ts
 means readsb has no new fix, so we should not double-insert.
 
-The old comment said "equal timestamps are new observations" — misleading.
-The reconciled comment makes the actual contract explicit. This test locks
-that contract so a future "fix" doesn't reintroduce duplicate position rows
-for the same pos_ts.
+This test locks that, so a future "fix" doesn't reintroduce duplicate position
+rows for the same pos_ts.
 """
 from __future__ import annotations
 

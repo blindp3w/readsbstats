@@ -10,12 +10,20 @@ import { TopChartMultiples } from '@/components/stats/TopChartMultiples';
 
 describe('TopChartMultiples', () => {
   it('renders the skeleton grid while loading', () => {
-    render(<MemoryRouter><TopChartMultiples loading={true} /></MemoryRouter>);
+    render(
+      <MemoryRouter>
+        <TopChartMultiples loading={true} />
+      </MemoryRouter>,
+    );
     expect(screen.getByTestId('stats-top-multiples')).toBeInTheDocument();
   });
 
   it('renders six ranking cells (empty-stated) when not loading with no data', () => {
-    render(<MemoryRouter><TopChartMultiples loading={false} /></MemoryRouter>);
+    render(
+      <MemoryRouter>
+        <TopChartMultiples loading={false} />
+      </MemoryRouter>,
+    );
     expect(screen.getByTestId('stats-top-multiple-aircraft')).toBeInTheDocument();
     expect(screen.getByTestId('stats-top-multiple-routes')).toBeInTheDocument();
     // Six VIEWS, each with no rows → "No data.".

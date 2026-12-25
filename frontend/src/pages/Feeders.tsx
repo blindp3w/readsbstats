@@ -41,11 +41,7 @@ function systemdBadge(s: FeederStatus['systemd']) {
 }
 
 // readsb reports its max range as a bare number of nautical miles.
-function detailValue(
-  key: string,
-  v: string | number,
-  fmtDist: (nm: number) => string,
-): string {
+function detailValue(key: string, v: string | number, fmtDist: (nm: number) => string): string {
   return key === 'Max range' && Number.isFinite(Number(v)) ? fmtDist(Number(v)) : String(v);
 }
 

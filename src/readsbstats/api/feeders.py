@@ -337,8 +337,7 @@ async def _check_all_feeders() -> list[dict]:
 
 @router.get("/api/feeders")
 async def api_feeders() -> dict:
-    """Same shape as the Jinja /feeders template uses — list of feeder
-    status dicts plus a has_feeders flag for the empty-state notice.
+    """List of feeder status dicts plus a has_feeders flag for the empty-state notice.
 
     Results are cached for a short TTL (``cache._CACHE_TTLS["feeders"]``) and
     the batch is guarded by an asyncio.Lock so concurrent requests coalesce

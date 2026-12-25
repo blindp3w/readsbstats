@@ -5,6 +5,50 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 2.35.27 — 2026-12-25
+
+Cleanup after the 2026-12-25 audit: small fixes, less dead code, corrected
+documentation. Nothing to do when upgrading.
+
+### Added
+
+- **[Troubleshooting guide](docs/troubleshooting.md)**: what to check when there
+  is no data, the collector is stuck, or the page or the map stays blank.
+- The release steps are described in
+  [docs/development.md](docs/development.md#making-a-release).
+
+### Fixed
+
+- **A gap in a chart says "—"** in the tooltip. It said "0", as if the receiver
+  had measured zero.
+- **A watchlist entry with a blank label** is stored without a label.
+- **The altitude chart of a flight** no longer picks its points by a mix of feet
+  and knots when some altitudes are missing.
+- A blank registration, type, squawk or category from the feed is stored as
+  missing, not as empty text.
+- **Metrics page**: when the receiver health checks cannot be loaded, the message
+  asks you to reload. It promised an automatic retry that does not exist.
+- `RSBS_MCP_PORT` above 65535 falls back to the default. The MCP server could not
+  start with it. Its calls to the web API now have a limit on the total time, not
+  only on each step.
+- **`scripts/dev.sh` works again**: it showed a blank page. Open
+  `http://127.0.0.1:8080/stats/`.
+- **Documentation**: the commands for the purge scripts, the RRD import and
+  manual snapshots now run as the `readsbstats` user with the right data
+  directory. `RSBS_ROOT_PATH` is described as it is: the frontend is built for
+  `/stats`. Corrected ADRs: 0001, 0003, 0004, 0005, 0007, 0010, 0012, 0014, 0017.
+
+### Internal
+
+- Unused code removed, and the purge scripts share their common steps. The web
+  server no longer serves `/stats/static/`, which nothing used.
+- The chart endpoint returns the two end points for `target=2` (before: every
+  point), and the airline import logs how many airlines it stored.
+- CI checks Python with Ruff (rules `F` and `B`) and the frontend's formatting
+  with Prettier. TypeScript runs in `strict` mode.
+- The frontend was formatted once. To skip that commit in `git blame`:
+  `git config blame.ignoreRevsFile .git-blame-ignore-revs`.
+
 ## 2.35.26 — 2026-12-25
 
 Accessibility fixes, and tests for the gaps that the 2026-12-25 audit found.

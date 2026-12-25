@@ -3,7 +3,7 @@
 # every PR — see CONTRIBUTING.md for the review checklist.
 version: 2
 updates:
-  # First-party actions pinned to SHAs in .github/workflows/test.yml.
+  # First-party actions pinned to SHAs in .github/workflows/*.yml.
   # Dependabot tracks those pins and proposes bumps with the matching
   # tag comment refreshed.
   - package-ecosystem: github-actions
@@ -14,7 +14,7 @@ updates:
       actions:
         patterns: ["*"]
 
-  # Python: FastAPI / uvicorn / httpx / jinja2 / aiofiles + dev
+  # Python: FastAPI, uvicorn, httpx, the MCP SDK, build and dev
   # tooling. Bundled weekly so CVE fixes for the whole stack land in one
   # PR; we still bump major versions case-by-case.
   # `playwright==` (ui-tests extra) needs no manual follow-up: the CI `ui`

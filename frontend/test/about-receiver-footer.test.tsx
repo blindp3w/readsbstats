@@ -21,7 +21,8 @@ describe('AboutReceiverFooter', () => {
         sourceBreakdown={{ adsb: 60, mlat: 30, other: 10 }}
       />,
     );
-    expect(screen.getByTestId('stats-about-rows'))
-      .toHaveTextContent('60% ADS-B · 30% MLAT · 10% other');
+    expect(screen.getByTestId('stats-about-rows')).toHaveTextContent(
+      '60% ADS-B · 30% MLAT · 10% other',
+    );
   });
 });

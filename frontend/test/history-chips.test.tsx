@@ -16,11 +16,12 @@ import { TooltipProvider } from '@/components/ui/Tooltip';
 import History from '@/pages/History';
 
 function setupFetchStub() {
-  globalThis.fetch = vi.fn(async () =>
-    new Response(JSON.stringify({ total: 0, limit: 100, offset: 0, flights: [] }), {
-      status: 200,
-      headers: { 'Content-Type': 'application/json' },
-    }),
+  globalThis.fetch = vi.fn(
+    async () =>
+      new Response(JSON.stringify({ total: 0, limit: 100, offset: 0, flights: [] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
   ) as unknown as typeof fetch;
 }
 
@@ -74,9 +75,7 @@ describe('History filter chips — M8.3', () => {
   });
 
   it('renders a single Date chip spanning date_from + date_to', () => {
-    const { getByTestId } = renderHistory(
-      '/history?date_from=2026-04-25&date_to=2026-05-25',
-    );
+    const { getByTestId } = renderHistory('/history?date_from=2026-04-25&date_to=2026-05-25');
     const chip = getByTestId('history-chip-date');
     expect(chip.textContent?.toLowerCase()).toContain('date');
     // Both endpoints should appear in the chip value.
@@ -111,9 +110,7 @@ describe('History filter chips — M8.3', () => {
   });
 
   it('clicking × on the Date chip clears both date_from AND date_to atomically', async () => {
-    const { getByTestId } = renderHistory(
-      '/history?date_from=2026-04-25&date_to=2026-05-25',
-    );
+    const { getByTestId } = renderHistory('/history?date_from=2026-04-25&date_to=2026-05-25');
     const removeBtn = getByTestId('history-chip-date-remove');
     fireEvent.click(removeBtn);
     await waitFor(() => {
@@ -148,9 +145,7 @@ describe('History filter chips — M8.3', () => {
       ).toBeNull();
     });
     // Other unused fields still show.
-    expect(
-      document.querySelector('[data-testid="history-add-filter-field-icao"]'),
-    ).toBeTruthy();
+    expect(document.querySelector('[data-testid="history-add-filter-field-icao"]')).toBeTruthy();
   });
 
   it('selecting a field in step 1 swaps the popover to a value input (step 2)', async () => {
@@ -162,13 +157,9 @@ describe('History filter chips — M8.3', () => {
         document.querySelector('[data-testid="history-add-filter-field-callsign"]'),
       ).toBeTruthy();
     });
-    fireEvent.click(
-      document.querySelector('[data-testid="history-add-filter-field-callsign"]')!,
-    );
+    fireEvent.click(document.querySelector('[data-testid="history-add-filter-field-callsign"]')!);
     await waitFor(() => {
-      expect(
-        document.querySelector('[data-testid="history-add-filter-value-input"]'),
-      ).toBeTruthy();
+      expect(document.querySelector('[data-testid="history-add-filter-value-input"]')).toBeTruthy();
     });
   });
 
@@ -202,9 +193,7 @@ describe('History filter chips — M8.3', () => {
     await waitFor(() => {
       expect(document.querySelector('[data-testid="history-filter-icao"]')).toBeTruthy();
     });
-    const input = document.querySelector(
-      '[data-testid="history-filter-icao"]',
-    ) as HTMLInputElement;
+    const input = document.querySelector('[data-testid="history-filter-icao"]') as HTMLInputElement;
     input.focus();
     const trigger = getByTestId('history-add-filter-trigger');
     const clickSpy = vi.spyOn(trigger, 'click');

@@ -18,7 +18,12 @@ Usage:
 Options:
     --db PATH               SQLite DB path (default: config.DB_PATH)
     --accel-limit N         Max acceleration in kts/s (default: 8.0)
+    --outlier-factor N      Null MLAT gs above N × p75 of the flight (default:
+                            RSBS_MLAT_OUTLIER_FACTOR)
+    --min-gs-count N        MLAT gs readings needed for that check (default:
+                            RSBS_MLAT_OUTLIER_MIN, at least 2)
     --apply                 Commit changes (default: dry-run)
+    --i-have-a-backup       With --apply: skip the automatic snapshot
 """
 
 import argparse
@@ -28,11 +33,9 @@ import statistics
 
 from readsbstats import config, database, posenc
 
-# Audit-12 #199 — `_new_max_gs` was duplicated here and in purge_bad_gs.py.
-# Aliased to the shared helper. _BATCH_SIZE (A13-084) is the single source of
-# truth for the batch-commit cadence shared by the three purge scripts.
 from _purge_helpers import (
-    new_max_gs as _new_max_gs, BATCH_SIZE as _BATCH_SIZE, require_existing_db,
+    BATCH_SIZE, add_apply_args, flight_label, fmt, new_max_gs, null_bad_gs,
+    ready_to_apply, require_existing_db,
 )
 
 
@@ -60,7 +63,7 @@ def scan_mlat_spikes(
     Scan all flights for MLAT GS spikes.
     Returns {flight_id: [position_ids with spike gs]}.
 
-    improvements.md #126: streams one ordered query through
+    Streams one ordered query through
     ``itertools.groupby`` instead of one SELECT per flight.
 
     Note: the WHERE filter keeps every position with a non-null GS (not
@@ -131,7 +134,7 @@ def scan_statistical_outliers(
     # statistics.quantiles(n=4) raises for <2 values; floor here (not only in the
     # CLI) so a non-CLI caller passing min_readings<2 can't crash. (Audit 2026-06-20)
     min_readings = max(2, min_readings)
-    # improvements.md #126: stream one ordered query through
+    # Stream one ordered query through
     # ``itertools.groupby`` instead of one SELECT per flight.
     cursor = conn.execute(
         "SELECT flight_id, id, gs / 10.0 AS gs FROM positions "
@@ -195,27 +198,7 @@ def apply_purge(
     NOT atomic across the whole run — see ``purge_ghosts.apply_purge``'s
     docstring for the full rationale (audit-12 Phase 3 trade-off). The
     script is idempotent: re-run finishes any interrupted purge."""
-    # Audit-12 P8 — `pending` is reset between the two loops so the
-    # orphan-loop's batch boundaries align with "every N orphans"
-    # rather than "every N total writes carrying over from the bad-
-    # flights loop". The counter has identical semantics in both
-    # loops now.
-    pending = 0
-    for fid, bad_ids in bad.items():
-        placeholders = ",".join("?" * len(bad_ids))
-        conn.execute(
-            f"UPDATE positions SET gs = NULL WHERE id IN ({placeholders})", bad_ids
-        )
-        new_max = _new_max_gs(conn, fid, bad_ids)
-        conn.execute(
-            "UPDATE flights SET max_gs = ? WHERE id = ?", (new_max, fid)
-        )
-        pending += 1
-        if pending >= _BATCH_SIZE:
-            conn.commit()
-            pending = 0
-    if pending:
-        conn.commit()
+    null_bad_gs(conn, bad)
     pending = 0
     for fid, correct_max in orphans.items():
         if fid not in bad:  # already handled above
@@ -223,7 +206,7 @@ def apply_purge(
                 "UPDATE flights SET max_gs = ? WHERE id = ?", (correct_max, fid)
             )
             pending += 1
-            if pending >= _BATCH_SIZE:
+            if pending >= BATCH_SIZE:
                 conn.commit()
                 pending = 0
     if pending:
@@ -248,11 +231,7 @@ def main() -> None:
     parser.add_argument("--min-gs-count",   default=config.MLAT_OUTLIER_MIN_READINGS,
                         type=lambda v: max(2, int(v)),
                         help="Min MLAT GS readings required for outlier scan (default: %(default)s, floor: 2)")
-    parser.add_argument("--apply",          action="store_true",
-                        help="Commit changes (default: dry-run)")
-    parser.add_argument("--i-have-a-backup", action="store_true",
-                        help="Skip the automatic VACUUM INTO snapshot taken "
-                             "before --apply (you've made one yourself)")
+    add_apply_args(parser)
     args = parser.parse_args()
     require_existing_db(args.db)
 
@@ -299,17 +278,14 @@ def main() -> None:
             ).fetchone()
             if not flight:
                 continue
-            label = " ".join(filter(None, [flight["callsign"], flight["registration"]])) or flight["icao_hex"]
+            label = flight_label(flight)
             sources = []
             if fid in accel_bad:
                 sources.append("accel")
             if fid in stat_bad:
                 sources.append("outlier")
-            old_max = flight["max_gs"]
-            new_max = _new_max_gs(conn, fid, bad_ids)
-            old_str = f"{old_max:.1f}" if old_max is not None else "NULL"
-            new_str = f"{new_max:.1f}" if new_max is not None else "NULL"
-            print(f"  [{fid:>5}] {label:25s}  {len(bad_ids):>3} spikes [{','.join(sources)}]  max_gs {old_str} → {new_str} kts")
+            print(f"  [{fid:>5}] {label:25s}  {len(bad_ids):>3} spikes [{','.join(sources)}]  "
+                  f"max_gs {fmt(flight['max_gs'])} → {fmt(new_max_gs(conn, fid, bad_ids))} kts")
 
     if orphan_only:
         print(f"\n{len(orphan_only)} flight(s) with orphan max_gs:\n")
@@ -320,19 +296,13 @@ def main() -> None:
             ).fetchone()
             if not flight:
                 continue
-            label = " ".join(filter(None, [flight["callsign"], flight["registration"]])) or flight["icao_hex"]
-            old_str = f"{flight['max_gs']:.1f}" if flight['max_gs'] is not None else "NULL"
-            new_str = f"{correct_max:.1f}" if correct_max is not None else "NULL"
-            print(f"  [{fid:>5}] {label:25s}  max_gs {old_str} → {new_str} kts")
+            label = flight_label(flight)
+            print(f"  [{fid:>5}] {label:25s}  "
+                  f"max_gs {fmt(flight['max_gs'])} → {fmt(correct_max)} kts")
 
-    if not args.apply:
-        print("\nDry-run — pass --apply to commit changes.")
+    if not ready_to_apply(args):
         conn.close()
         return
-
-    if not args.i_have_a_backup:
-        snapshot = database.snapshot_db(args.db)
-        print(f"\nSnapshot: {snapshot}")
 
     apply_purge(conn, bad, orphans)
     print(f"\nDone — nulled {total_pos} gs spike(s) across {len(bad)} flight(s).")
