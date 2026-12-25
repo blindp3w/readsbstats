@@ -14,6 +14,7 @@ import {
   CHART_COLORS,
   baseOption,
   timeAxis,
+  tooltipValue,
   valueAxis,
   type AxisPointerLabelFormatterParam,
 } from '@/components/charts/theme';
@@ -92,7 +93,7 @@ export function buildPanelOption(
       },
     },
     yAxis: valueAxis({ formatter: valueFmt }),
-    tooltip: { ...base.tooltip, valueFormatter: (v: number) => valueFmt(v) },
+    tooltip: { ...base.tooltip, valueFormatter: tooltipValue(valueFmt) },
     dataZoom: [{ type: 'inside', xAxisIndex: 0, throttle: 50 }],
     series,
   };

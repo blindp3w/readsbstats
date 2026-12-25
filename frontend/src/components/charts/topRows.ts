@@ -2,7 +2,7 @@
 // Extracted from TopChart.tsx so both the single-card switcher (md/<sm)
 // and the xl small-multiples grid render from the same option builder.
 
-import type { DefaultLabelFormatterCallbackParams, EChartsOption } from 'echarts';
+import type { EChartsOption } from 'echarts';
 import type { StatsResponse } from '@/pages/statsCharts';
 import { CHART_COLORS, baseOption } from './theme';
 
@@ -107,11 +107,10 @@ export function buildTopChartOption(rows: Row[], clickable: boolean): EChartsOpt
       backgroundColor: CHART_COLORS.surface,
       borderColor: CHART_COLORS.grid,
       textStyle: { color: CHART_COLORS.text, fontSize: 12 },
-      // ECharts types `data` on the callback as `OptionDataValue |
-      // OptionDataValue[]` — our `series.data` is the `Row[]` set below,
-      // so we narrow at the boundary.
-      formatter: (p: DefaultLabelFormatterCallbackParams) => {
-        const row = p.data as Row;
+      // With trigger 'item' this is one item, and its `data` is a `Row` of
+      // `series.data` below. ECharts types it for all triggers, so narrow here.
+      formatter: (p) => {
+        const row = (Array.isArray(p) ? p[0] : p).data as Row;
         return `${row.fullLabel} — ${row.value}`;
       },
     },

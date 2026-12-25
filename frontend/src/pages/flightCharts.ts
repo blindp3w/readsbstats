@@ -11,6 +11,7 @@ import {
   CHART_COLORS,
   baseOption,
   timeAxis,
+  tooltipValue,
   valueAxis,
   type AxisPointerLabelFormatterParam,
 } from '@/components/charts/theme';
@@ -71,7 +72,7 @@ export function buildFlightProfileOption(
     series: [
       {
         name: 'alt',
-        tooltip: { valueFormatter: (v: number) => `${Math.round(v)} (${altLabel})` },
+        tooltip: { valueFormatter: tooltipValue((v) => `${Math.round(v)} (${altLabel})`) },
         type: 'line',
         yAxisIndex: 0,
         color: CHART_COLORS.orange,
@@ -83,7 +84,7 @@ export function buildFlightProfileOption(
       },
       {
         name: 'gs',
-        tooltip: { valueFormatter: (v: number) => `${Math.round(v)} (${spdLabel})` },
+        tooltip: { valueFormatter: tooltipValue((v) => `${Math.round(v)} (${spdLabel})`) },
         type: 'line',
         yAxisIndex: 1,
         color: CHART_COLORS.accent,

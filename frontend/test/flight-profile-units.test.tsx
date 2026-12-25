@@ -74,7 +74,8 @@ async function plotted(units: 'metric' | 'imperial' | 'aeronautical') {
   return {
     alt: lastOption.series[0].data[0][1] as number,
     gs: lastOption.series[1].data[0][1] as number,
-    tipAlt: lastOption.series[0].tooltip.valueFormatter as (v: number) => string,
+    tipAlt: lastOption.series[0].tooltip.valueFormatter as (v: unknown) => string,
+    tipGs: lastOption.series[1].tooltip.valueFormatter as (v: unknown) => string,
   };
 }
 
@@ -97,5 +98,14 @@ describe('Flight profile chart plots values in the user units', () => {
   it('tooltip valueFormatter rounds the value', async () => {
     const p = await plotted('aeronautical');
     expect(p.tipAlt(10668.0000001)).toBe('10668 (Alt (ft))');
+  });
+  it('a missing value shows as a dash, not as 0', async () => {
+    // ECharts calls the formatter for these too.
+    const p = await plotted('aeronautical');
+    for (const missing of [null, undefined, NaN]) {
+      expect(p.tipAlt(missing)).toBe('—');
+      expect(p.tipGs(missing)).toBe('—');
+    }
+    expect(p.tipAlt(0)).toBe('0 (Alt (ft))');
   });
 });

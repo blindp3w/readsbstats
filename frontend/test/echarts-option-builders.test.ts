@@ -70,6 +70,7 @@ describe('buildPanelOption (Metrics)', () => {
     expect(yAxis.axisLabel.formatter(42)).toBe('42!');
     const tt = opt.tooltip as any;
     expect(tt.valueFormatter(7)).toBe('7!');
+    expect(tt.valueFormatter(null)).toBe('—');
   });
 
   it('uses HH:MM tick formatter when data span is < 36h', () => {

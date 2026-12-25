@@ -20,7 +20,7 @@ export function useSearchParam(key: string, defaultValue: string): [string, (nex
 export function useSearchParam(
   key: string,
   defaultValue: string | number,
-): [string | number, (next: string | number) => void] {
+): [string | number, (next: never) => void] {
   const [params, setParams] = useSearchParams();
   const raw = params.get(key);
 
