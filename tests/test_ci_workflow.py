@@ -92,3 +92,20 @@ def test_version_job_runs_the_script_and_exports_it():
 def test_workflow_never_installs_browsers():
     # No `playwright install` (with or without --with-deps): the image has them.
     assert "playwright install" not in WORKFLOW.read_text()
+
+
+# ---- coverage gate -----------------------------------------------------------
+
+def test_coverage_measures_every_script_and_branches():
+    """The gate used to measure src/ only: a script that changes the database
+    could lose all its tests without CI noticing."""
+    section = PYPROJECT.read_text().split("[tool.coverage.run]", 1)[1].split("\n[", 1)[0]
+    assert re.search(r'^source = \["src/readsbstats", "scripts"\]$', section, re.M)
+    assert re.search(r"^branch = true$", section, re.M)
+
+
+def test_ci_uses_the_configured_coverage_scope():
+    runs = [ln.strip() for ln in WORKFLOW.read_text().splitlines()
+            if "--cov-fail-under" in ln]
+    # A bare --cov takes the scope from pyproject.toml; --cov=NAME replaces it.
+    assert runs == ["run: pytest --cov --cov-report=term-missing --cov-fail-under=95"]

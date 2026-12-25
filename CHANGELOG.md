@@ -5,6 +5,35 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 2.35.26 — 2026-12-25
+
+Accessibility fixes, and tests for the gaps that the 2026-12-25 audit found.
+Nothing to do when upgrading.
+
+### Changed
+
+- **White text on blue buttons is easier to read.** The background is a darker
+  blue: the contrast went from 2.8 to 5.0, and WCAG AA asks for 4.5.
+
+### Fixed
+
+- **Screen readers and voice control**: the live counter and the flag links on
+  Stats are announced with the number and text that they show, the aircraft link
+  on a flight page with the registration. The cells of the activity grid, the
+  markers on the route map and the rows on Settings now have a proper role.
+
+### Internal
+
+- Every page is checked with axe-core (WCAG 2.x A and AA) in CI, at phone and
+  desktop width.
+- The coverage gate now includes `scripts/` and branches, at 95% (measured 98%).
+  Before, it covered `src/` statements only, at 93%.
+- A test compares the frontend's API types with the backend schemas, and the VDL2
+  page has browser tests.
+- New tests for the purge scripts, the v6 migration, the pruning of the fine
+  heatmap grid, metrics buckets, the CSV row limit, the feeder checks, and
+  aircraft-database updates while the collector writes.
+
 ## 2.35.25 — 2026-12-25
 
 Security and deploy safety, from the 2026-12-25 audit. Nothing to do when

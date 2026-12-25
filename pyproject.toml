@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "readsbstats"
-version = "2.35.25"
+version = "2.35.26"
 requires-python = ">=3.10"
 dependencies = [
     "fastapi==0.162.5",
@@ -40,7 +40,8 @@ markers = [
 ]
 
 [tool.coverage.run]
-source = ["readsbstats", "purge_ghosts", "purge_bad_gs", "purge_mlat_gs_spikes"]
+source = ["src/readsbstats", "scripts"]
+branch = true
 
 [tool.coverage.report]
 # The `sys.exit(main())` entry guards (collector, vdl2_collector, scripts) are
