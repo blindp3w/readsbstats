@@ -1,12 +1,13 @@
 """scripts/notify-telegram-failure.sh — the OnFailure= alert must reach Telegram.
 
-Run against stub `systemctl` / `hostname` / `curl` on PATH. The curl stub
+Run against stub `systemctl` / `hostname` / `curl` / `sleep` on PATH. The curl stub
 records its argv (NUL-separated: the text has newlines) and the --config file
 the script writes the bot URL into.
 """
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -41,11 +42,26 @@ for a in "$@"; do
   fi
   prev="$a"
 done
-if [[ "${CURL_RC:-0}" != 0 ]]; then
-  echo '{"ok":false,"error_code":400,"description":"Bad Request: can'"'"'t parse entities"}'
-fi
-exit "${CURL_RC:-0}"
+echo x >> "$STUB_DIR/calls"
+# CURL_PLAN: one HTTP status per call, the last one repeats. 000 = no network.
+read -ra plan <<< "${CURL_PLAN:-200}"
+n=$(wc -l < "$STUB_DIR/calls")
+code="${plan[$((n <= ${#plan[@]} ? n - 1 : ${#plan[@]} - 1))]}"
+rc=0
+case "$code" in
+  000) echo "curl: (6) Could not resolve host: api.telegram.org" >&2; rc=6 ;;
+  200) echo '{"ok":true}' ;;
+  *) echo '{"ok":false,"error_code":'"$code"',"description":"Bad Request: can'"'"'t parse entities"}'; rc=22 ;;
+esac
+prev=""
+for a in "$@"; do
+  if [[ "$prev" == "-w" ]]; then printf "${a//%\{http_code\}/$code}"; fi
+  prev="$a"
+done
+exit "$rc"
 """
+
+_SLEEP = '#!/usr/bin/env bash\necho "$1" >> "$STUB_DIR/sleeps"\n'
 
 
 @pytest.fixture(autouse=True)
@@ -57,13 +73,13 @@ _DEFAULT_UNIT = "readsbstats-collector.service"
 _REAL_MKTEMP = shutil.which("mktemp")
 
 
-def _run(tmp_path, *, curl_rc=0, token=TOKEN, pad=0, chat_id="42", unit=_DEFAULT_UNIT):
+def _run(tmp_path, *, plan="200", token=TOKEN, pad=0, chat_id="42", unit=_DEFAULT_UNIT):
     """Run the script against the stubs. Returns (proc, curl_argv, config_text);
     the proc also carries `.stub` (stub dir) and `.tmpdir` (the TMPDIR the
     script's mktemp used) for the temp-file assertions."""
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
-    for name, body in (("systemctl", _SYSTEMCTL), ("curl", _CURL),
+    for name, body in (("systemctl", _SYSTEMCTL), ("curl", _CURL), ("sleep", _SLEEP),
                        ("hostname", "#!/usr/bin/env bash\necho 'pi&<host>'\n"),
                        # macOS's `mktemp` (no template) ignores $TMPDIR; GNU's honours it.
                        # Force $TMPDIR on both so the leftover check is portable.
@@ -75,7 +91,7 @@ def _run(tmp_path, *, curl_rc=0, token=TOKEN, pad=0, chat_id="42", unit=_DEFAULT
     tmpdir = tmp_path / "tmpdir"
     tmpdir.mkdir()
     env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "STUB_DIR": str(stub),
-           "CURL_RC": str(curl_rc), "LC_ALL": "C.UTF-8", "PAD": str(pad),
+           "CURL_PLAN": plan, "LC_ALL": "C.UTF-8", "PAD": str(pad),
            "TMPDIR": str(tmpdir)}
     for key, val in (("RSBS_TELEGRAM_TOKEN", token), ("RSBS_TELEGRAM_CHAT_ID", chat_id)):
         if val is not None:
@@ -118,7 +134,6 @@ def test_message_is_escaped_without_a_cut_entity(tmp_path, pad):
     assert "a&amp;b" in body
     # No raw `&` that is not the start of a complete entity (a clamp that cuts
     # `&amp;` to `&am` makes Telegram reject the HTML).
-    import re
     assert not re.search(r"&(?!(amp|lt|gt);)", body)
     header = text.split("<pre>", 1)[0]
     assert "pi&amp;&lt;host&gt;" in header
@@ -134,7 +149,7 @@ def test_token_only_in_the_config_file_and_curl_has_a_timeout(tmp_path):
 def test_curl_failure_is_logged_but_exits_zero(tmp_path):
     """A failed send must leave a trace in the journal; the unit itself should
     not turn failed because of it."""
-    r, argv, _ = _run(tmp_path, curl_rc=22)
+    r, argv, _ = _run(tmp_path, plan="400")
     assert r.returncode == 0
     assert b"telegram" in r.stderr.lower()
     assert b"can't parse entities" in r.stderr      # Telegram's reason, not just "failed"
@@ -186,6 +201,49 @@ def test_config_file_is_mode_600_and_removed_on_exit(tmp_path):
 
 
 def test_config_file_removed_even_when_curl_fails(tmp_path):
-    r, _, _ = _run(tmp_path, curl_rc=22)
+    r, _, _ = _run(tmp_path, plan="400")
     assert r.returncode == 0
     assert list(r.tmpdir.iterdir()) == []
+
+
+def _calls(r) -> int:
+    return len((r.stub / "calls").read_text().split())
+
+
+def _sleeps(r) -> list[int]:
+    f = r.stub / "sleeps"
+    return [int(x) for x in f.read_text().split()] if f.exists() else []
+
+
+@pytest.mark.parametrize("code", ["000", "429", "500", "502", "408"])
+def test_alert_is_sent_again_until_it_arrives(tmp_path, code):
+    """After a power cut the unit can fail before the router is up, and a unit
+    that stays stopped fails only once: this alert is the only one."""
+    r, _, _ = _run(tmp_path, plan=f"{code} {code} 200")
+    assert r.returncode == 0
+    assert _calls(r) == 3
+    assert len(_sleeps(r)) == 2
+    assert TOKEN.encode() not in r.stderr
+
+
+def test_success_and_a_rejected_message_are_not_repeated(tmp_path):
+    (tmp_path / "a").mkdir()
+    (tmp_path / "b").mkdir()
+    ok, _, _ = _run(tmp_path / "a")
+    assert (_calls(ok), _sleeps(ok)) == (1, [])
+    rejected, _, _ = _run(tmp_path / "b", plan="400")
+    assert (_calls(rejected), _sleeps(rejected)) == (1, [])
+
+
+def test_retries_cover_a_slow_router_and_fit_the_unit_timeout(tmp_path):
+    r, _, _ = _run(tmp_path, plan="000")
+    assert r.returncode == 0
+    assert b"Could not resolve host" in r.stderr
+    sleeps = _sleeps(r)
+    assert _calls(r) == len(sleeps) + 1
+    assert sum(sleeps) >= 900
+    assert sleeps[0] <= 15
+    unit = (ROOT / "systemd" / "notify-telegram@.service").read_text()
+    limit = int(re.search(r"^TimeoutStartSec=(\d+)$", unit, re.M)[1])
+    curl_max = int(re.search(r"curl .*-m (\d+)", SCRIPT.read_text())[1])
+    assert sum(sleeps) + _calls(r) * curl_max < limit

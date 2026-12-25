@@ -22,6 +22,9 @@ WorkingDirectory=/opt/readsbstats
 ExecStart=/opt/readsbstats/venv/bin/python -m readsbstats.collector
 Restart=on-failure
 RestartSec=10
+# 2 = the startup integrity check failed. A new attempt gives the same answer,
+# so stay stopped (ADR-0007).
+RestartPreventExitStatus=2
 
 # Single settings file shared by all readsbstats units (RSBS_* overrides,
 # Telegram token, ...). Optional (`-`): absent => built-in defaults. Read by

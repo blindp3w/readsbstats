@@ -101,3 +101,19 @@ during the check, so a stop ended in SIGKILL after 90 s.
   removes it.
 - Unit limits are raised: collector `CPUQuota=50%`, `MemoryMax=1G`; VDL2 ingest
   `CPUQuota=50%`, `MemoryMax=768M`.
+
+## Amendment (v2.35.29): a failed check is not repeated
+
+`Restart=on-failure` started the service again after a failed check. The start
+limit (5 starts in 120 s) was meant to end that, but on a large database one
+check takes minutes, so the limit was never reached: the full read of a
+possibly dying disk and the alert repeated until someone stopped the unit.
+
+- Both units have `RestartPreventExitStatus=2`, and the VDL2 ingest now exits
+  with 2 for a failed check, like the collector (before: 1, its code for a UDP
+  port that cannot be bound, which is worth another try).
+- The unit now fails once, so there is one chance to say so. The failure alert
+  (`scripts/notify-telegram-failure.sh`) is therefore sent again for about
+  20 minutes while Telegram cannot be reached, as after a power cut when the
+  router starts more slowly than the Pi.
+- A check that cannot run at all is treated the same: a person has to look.

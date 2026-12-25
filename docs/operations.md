@@ -52,7 +52,9 @@ With Telegram configured, the collector also reports on itself:
 | ⚠️ Low disk space | The data disk has less than `RSBS_DISK_FREE_ALERT_GB` (default 3) free. Repeated once a day while it lasts |
 | 🛑 readsbstats collector halted | The integrity check at startup failed, see [Database integrity & startup recovery](#database-integrity--startup-recovery) |
 
-A message that Telegram does not accept because of a network failure, a rate limit or a server error is sent again for about 4 hours, with growing waits. A late aircraft alert starts with the time it was due. The retries are kept in memory: restarting the collector during an outage loses them, except for the daily summary, which goes out after a restart on the same day.
+The generic failure message from systemd (`OnFailure=notify-telegram@…`) is sent again for about 20 minutes if Telegram cannot be reached, for example while the router is still starting after a power cut.
+
+A message from the collector that Telegram does not accept because of a network failure, a rate limit or a server error is sent again for about 4 hours, with growing waits. A late aircraft alert starts with the time it was due. The retries are kept in memory: restarting the collector during an outage loses them, except for the daily summary, which goes out after a restart on the same day.
 
 If readsb stops or `aircraft.json` freezes, the journal says so once, then every 10 minutes, and again when it is over. Open flights still end after `RSBS_FLIGHT_GAP`.
 
@@ -468,9 +470,9 @@ The check runs in a worker thread while systemd waits for the service to start. 
 
 **The web UI waits for the check.** `readsbstats-web` is ordered after the collector, so after an unclean boot `/stats/` and `/api/health` come up only once the collector's check has passed (minutes on a large database on a slow disk). That is deliberate: the UI never reads a database that has not been checked.
 
-**Fail-closed behaviour** is unchanged. If the check finds corruption, or if `quick_check` cannot run at all, the service notifies systemd and exits without writing: the collector sends a Telegram alert and exits with code `2`; VDL2 ingest exits with code `1`, and its unit's `OnFailure=` sends the generic failure alert. The sentinel is left in place, so the check repeats on every restart until an operator intervenes.
+**Fail-closed behaviour.** If the check finds corruption, or if `quick_check` cannot run at all, the service exits with code `2` without writing, and systemd does not restart it (`RestartPreventExitStatus=2`, since v2.35.29): a new check would give the same answer. The collector sends a Telegram alert, and `OnFailure=` sends the generic one for either service. The sentinel is left in place, so the next start, by hand or at boot, repeats the check until the database is recovered.
 
-**Start limits.** `Restart=on-failure` with `StartLimitBurst=5` / `StartLimitIntervalSec=120` bounds fast failures: after about 5 restarts systemd leaves the unit in `failed` state. `OnFailure=notify-telegram@…` fires on every failed run, so a fast crash loop sends about five messages and then stops. If the check needs more than about 15 s before it finds corruption (exit 2), as on a large database, the limit is never reached: the check and the messages repeat until you stop the unit. Before v2.32.0 the start timeout killed a slow check and the unit looped on it indefinitely.
+**Start limits.** `Restart=on-failure` with `StartLimitBurst=5` / `StartLimitIntervalSec=120` bounds fast failures: after about 5 restarts systemd leaves the unit in `failed` state. `OnFailure=notify-telegram@…` fires on every failed run, so a fast crash loop sends about five messages and then stops. A failed integrity check (exit 2) is not restarted at all. From v2.32.0 to v2.35.28 it was: on a large database the check outlasted the limit, so the checks and the messages went on until someone stopped the unit. Before v2.32.0 the start timeout killed a slow check and the unit looped on it indefinitely.
 
 ### Telling the cases apart
 

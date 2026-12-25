@@ -614,7 +614,7 @@ def test_main_dirty_sentinel_failed_check_refuses_to_write(monkeypatch, tmp_path
     sentinel.touch()
     with caplog.at_level("CRITICAL", logger="vdl2"):
         rc = vdl2_collector.main()
-    assert rc == 1
+    assert rc == 2                             # RestartPreventExitStatus in the unit
     assert schema_calls == []                  # refused to write anything
     assert sentinel.exists()                   # retained so the check repeats
     assert any("failed quick_check" in r.getMessage() for r in caplog.records)

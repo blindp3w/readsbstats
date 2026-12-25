@@ -38,8 +38,7 @@ journalctl -u readsbstats-collector -n 50 --no-pager
 ## The collector does not start, or hangs
 
 - **`activating` for minutes after a crash or power cut** is normal. The collector checks the database first, and the web page stays down until it is done. `systemctl status readsbstats-collector` shows the progress, for example `quick_check running, 95 s`. See [Database integrity & startup recovery](operations.md#database-integrity--startup-recovery).
-- **`activating` again and again**, with `DB CORRUPTION DETECTED` in the journal: the check fails and systemd starts it anew. On a large database this does not end by itself. Stop the unit (`sudo systemctl stop readsbstats-collector`) and follow the recovery steps in the same section.
-- **`failed`**: read the reason with `journalctl -u readsbstats-collector -n 100`. Exit code 2 means that the database check failed: follow the same recovery steps. Do not delete the sentinel file to get past it.
+- **`failed`**: read the reason with `journalctl -u readsbstats-collector -n 100`. Exit code 2 (`status=2/INVALIDARGUMENT`) means that the database check failed, and the collector stays stopped: follow the recovery steps in the same section. Do not delete the sentinel file to get past it.
 - **`active`, but nothing is recorded and the journal is silent**: check the disk (`df -h`, `sudo dmesg | tail`), then `sudo systemctl restart readsbstats-collector`. Flights in view continue after the restart.
 
 ## Blank page or empty map

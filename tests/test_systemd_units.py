@@ -386,3 +386,12 @@ def test_every_service_reports_its_failure(unit):
     text = (SYSTEMD / unit).read_text()
     unit_section = text.split("[Service]", 1)[0]
     assert "\nOnFailure=notify-telegram@%n.service\n" in unit_section
+
+
+@pytest.mark.parametrize("name", ["collector", "vdl2"])
+def test_a_damaged_database_is_not_checked_again_and_again(name):
+    """Exit 2 = the startup integrity check failed. On a large database the check
+    outlasts StartLimitIntervalSec, so only this stops the restarts."""
+    service = _unit(name).read_text().split("[Service]", 1)[1]
+    assert "\nRestart=on-failure\n" in service
+    assert "\nRestartPreventExitStatus=2\n" in service

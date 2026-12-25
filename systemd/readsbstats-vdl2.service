@@ -29,6 +29,9 @@ WorkingDirectory=/opt/readsbstats
 ExecStart=/opt/readsbstats/venv/bin/python -m readsbstats.vdl2_collector
 Restart=on-failure
 RestartSec=10
+# 2 = the startup integrity check failed. A new attempt gives the same answer,
+# so stay stopped (ADR-0007).
+RestartPreventExitStatus=2
 TimeoutStartSec=120
 
 # Single source of truth for the VDL2 flag + tunables, shared with

@@ -5,6 +5,18 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 2.35.29 — 2026-12-25
+
+### Fixed
+
+- **A damaged database no longer causes endless restarts.** When the check at
+  startup finds damage, the collector and the VDL2 ingest now stay stopped until
+  you start them again. On a large database systemd repeated the check and the
+  Telegram message every few minutes.
+- **The failure alert survives a network outage.** "❌ … failed" is sent again for
+  about 20 minutes when Telegram cannot be reached, for example because the router
+  is still starting after a power cut. Before, it was tried once.
+
 ## 2.35.28 — 2026-12-25
 
 Dependabot updates. No application code, schema or config changes. The shipped
