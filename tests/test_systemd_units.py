@@ -8,6 +8,7 @@ be able to start.
 from __future__ import annotations
 
 import re
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -274,7 +275,27 @@ def test_dbcheck_timeouts_fit_a_cold_large_db():
 def test_updater_restarts_collector_without_blocking():
     post = [ln for ln in _lines(SYSTEMD / "readsbstats-updater.service")
             if ln.startswith("ExecStopPost=")]
-    assert post == ["ExecStopPost=+/bin/systemctl --no-block start readsbstats-collector.service"]
+    assert len(post) == 1
+    assert "systemctl --no-block start readsbstats-collector.service" in post[0]
+
+
+@pytest.mark.parametrize("status, started", [("2", False), ("0", True), ("1", True), ("", True)])
+def test_updater_leaves_a_halted_collector_stopped(tmp_path, status, started):
+    """Run the unit's real shell line against a stub systemctl."""
+    line = next(ln for ln in _lines(SYSTEMD / "readsbstats-updater.service")
+                if ln.startswith("ExecStopPost="))
+    m = re.fullmatch(r"ExecStopPost=\+/bin/sh -c '([^']+)'", line)
+    assert m and "$" not in m[1] and "%" not in m[1]     # systemd would expand these
+    (tmp_path / "systemctl").write_text(
+        '#!/bin/sh\ncase "$*" in\n'
+        f'  "show -p ExecMainStatus readsbstats-collector.service") echo "ExecMainStatus={status}" ;;\n'
+        f'  *) echo "$*" >> "{tmp_path}/calls" ;;\nesac\n')
+    (tmp_path / "systemctl").chmod(0o755)
+    subprocess.run(["/bin/sh", "-c", m[1]], check=True,
+                   env={"PATH": f"{tmp_path}:/usr/bin:/bin"})
+    calls = tmp_path / "calls"
+    assert (calls.read_text() if calls.exists() else "") == (
+        "--no-block start readsbstats-collector.service\n" if started else "")
 
 
 _TIMER_UNIT_DEPS = re.compile(r"^(Requires|Requisite|BindsTo)\s*=")
@@ -386,3 +407,12 @@ def test_every_service_reports_its_failure(unit):
     text = (SYSTEMD / unit).read_text()
     unit_section = text.split("[Service]", 1)[0]
     assert "\nOnFailure=notify-telegram@%n.service\n" in unit_section
+
+
+@pytest.mark.parametrize("name", ["collector", "vdl2"])
+def test_a_damaged_database_is_not_checked_again_and_again(name):
+    """Exit 2 = the startup integrity check failed. On a large database the check
+    outlasts StartLimitIntervalSec, so only this stops the restarts."""
+    service = _unit(name).read_text().split("[Service]", 1)[1]
+    assert "\nRestart=on-failure\n" in service
+    assert "\nRestartPreventExitStatus=2\n" in service

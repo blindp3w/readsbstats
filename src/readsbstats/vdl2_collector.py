@@ -274,7 +274,7 @@ def main() -> int:
             log.critical("vdl2.db failed quick_check — refusing to write; investigate or restore")
             _sd_notify("STATUS=vdl2.db integrity check failed")
             conn.close()
-            return 1
+            return 2    # the unit does not restart on this code
         try:
             conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
         except sqlite3.Error:

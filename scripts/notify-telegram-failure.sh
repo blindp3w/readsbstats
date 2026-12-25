@@ -44,14 +44,25 @@ chmod 600 "$CFG"
 trap 'rm -f "$CFG"' EXIT
 printf 'url = "https://api.telegram.org/bot%s/sendMessage"\n' "$RSBS_TELEGRAM_TOKEN" > "$CFG"
 
-# Bounded (the unit's TimeoutStartSec=30). A failed send is logged to the
-# journal with Telegram's reason (its error body, or curl's message; neither
-# contains the token); the script still exits 0 so this unit does not turn
-# failed too.
-if ! RESP=$(curl -sS -m 20 --connect-timeout 10 --fail-with-body -X POST --config "$CFG" \
-    -d "chat_id=${RSBS_TELEGRAM_CHAT_ID}" \
-    --data-urlencode "text=${TEXT}" \
-    -d "parse_mode=HTML" 2>&1); then
+# This may be the only alert: a unit that stays stopped fails once, perhaps
+# before the router is up again after a power cut. So send again for about
+# 20 min (within the unit's TimeoutStartSec), unless Telegram rejects the
+# message itself. Failures go to the journal with Telegram's reason (its error
+# body, or curl's message; neither contains the token). The script exits 0
+# either way, so this unit does not turn failed too.
+for DELAY in 10 30 60 120 300 600 ""; do
+  if RESP=$(curl -sS -m 20 --connect-timeout 10 --fail-with-body -X POST --config "$CFG" \
+      -w '\nhttp_status=%{http_code}\n' \
+      -d "chat_id=${RSBS_TELEGRAM_CHAT_ID}" \
+      --data-urlencode "text=${TEXT}" \
+      -d "parse_mode=HTML" 2>&1); then
+    exit 0
+  fi
   echo "notify-telegram-failure: Telegram sendMessage failed for ${UNIT}: ${RESP:0:500}" >&2
-fi
+  if [[ "$RESP" =~ http_status=4 && ! "$RESP" =~ http_status=(408|429) ]]; then
+    exit 0
+  fi
+  [[ -n "$DELAY" ]] && sleep "$DELAY"
+done
+echo "notify-telegram-failure: giving up on the alert for ${UNIT}" >&2
 exit 0

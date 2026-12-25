@@ -17,11 +17,12 @@ import csv
 import gzip
 import io
 import logging
+import pathlib
 import sqlite3
 import sys
 import time
 
-from . import adsbx_enricher, config, database, enrichment, http_safe
+from . import adsbx_enricher, config, database, enrichment, http_safe, startup_check
 
 logging.basicConfig(
     level=logging.INFO,
@@ -413,6 +414,15 @@ def backfill_flights(conn: sqlite3.Connection) -> int:
 # ---------------------------------------------------------------------------
 
 def main() -> None:
+    # The unit stops the collector first, and a clean stop removes the marker.
+    # If it is still there, the database may be damaged: write nothing (ADR-0007).
+    marker = pathlib.Path(config.DB_PATH).parent / startup_check.SENTINEL_NAME
+    if marker.exists():
+        log.error("The database was not shut down cleanly, or the collector is "
+                  "running (%s exists): not updating. The collector checks the "
+                  "database when it starts.", marker)
+        sys.exit(1)
+
     database.init_db()
     conn = database.connect()
 

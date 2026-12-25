@@ -65,7 +65,7 @@ def _coerce_int(v) -> int | None:
 
 # Sentinel written at startup, removed only on clean shutdown.
 # Presence on next startup → previous run ended uncleanly → run quick_check.
-_SENTINEL: pathlib.Path = pathlib.Path(config.DB_PATH).parent / ".dirty_shutdown"
+_SENTINEL: pathlib.Path = pathlib.Path(config.DB_PATH).parent / startup_check.SENTINEL_NAME
 
 logging.basicConfig(
     level=logging.INFO,
@@ -2190,15 +2190,18 @@ def main() -> None:
         except StartupIntegrityError as exc:
             # Fail closed: do NOT load active flights, start background
             # threads, or enter the poll loop — writing to a corrupt DB would
-            # compound the damage. Alert the operator and exit non-zero; the
-            # sentinel is retained so the check repeats until recovery.
+            # compound the damage. Alert the operator and exit with 2, on which
+            # the unit does not restart (RestartPreventExitStatus); the sentinel
+            # is retained, so a later start repeats the check.
             alert = (
                 "🛑 <b>readsbstats collector halted</b>\n"
                 "DB integrity check failed after an unclean shutdown — refusing "
-                "to start to avoid writing to a corrupt database.\n"
+                "to start to avoid writing to a corrupt database. "
+                "It stays stopped until you start it again.\n"
                 f"<code>{notifier._h(str(exc))}</code>\n"
                 "Recovery: restore from backup or run <code>sqlite3 .recover</code>, "
-                "then delete the .dirty_shutdown sentinel (see docs/operations.md)."
+                "delete the .dirty_shutdown sentinel and start the service "
+                "(see docs/operations.md)."
             )
             try:
                 notifier._send(alert)
