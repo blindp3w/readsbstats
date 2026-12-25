@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/Button';
 import { Skeleton } from '@/components/ui/Skeleton';
 import { Alert } from '@/components/ui/Alert';
 import { Badge } from '@/components/ui/Badge';
+import { useFormat } from '@/hooks/useFormat';
 import { SM_QUERY, useMatchMedia } from '@/hooks/useIsMobile';
 
 interface FeederStatus {
@@ -40,14 +41,19 @@ function systemdBadge(s: FeederStatus['systemd']) {
 }
 
 // readsb reports its max range as a bare number of nautical miles.
-function detailValue(key: string, v: string | number): string {
-  return key === 'Max range' ? `${v} nm` : String(v);
+function detailValue(
+  key: string,
+  v: string | number,
+  fmtDist: (nm: number) => string,
+): string {
+  return key === 'Max range' && Number.isFinite(Number(v)) ? fmtDist(Number(v)) : String(v);
 }
 
 // Native <details> (same pattern as stats/AboutReceiverFooter): open from `sm`
 // up, collapsed on mobile where the table is already cramped.
 function FeederDetails({ details }: { details: [string, string | number][] }) {
   const wide = useMatchMedia(SM_QUERY);
+  const { fmtDist } = useFormat();
   return (
     <details open={wide}>
       <summary className="cursor-pointer select-none text-xs text-[var(--color-text-dim)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)]">
@@ -57,7 +63,7 @@ function FeederDetails({ details }: { details: [string, string | number][] }) {
         {details.map(([k, v]) => (
           <Fragment key={k}>
             <dt className="text-[var(--color-text-dim)]">{k}</dt>
-            <dd className="tabnum">{detailValue(k, v)}</dd>
+            <dd className="tabnum">{detailValue(k, v, fmtDist)}</dd>
           </Fragment>
         ))}
       </dl>

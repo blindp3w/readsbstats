@@ -32,7 +32,9 @@ export default function Vdl2Page() {
     staleTime: 60_000,
   });
   const enabled = settingsQ.data?.vdl2_enabled === true;
-  const { available, isLoading: healthLoading, isError: healthError } = useVdl2Health();
+  const { available, isLoading: healthLoading, isError: healthError } = useVdl2Health({
+    recheckMs: 30_000,
+  });
   // Only hit /api/vdl2/* once the DB is known to be reachable: while health is
   // loading (or says unavailable / failed) `available` is false, so the feed and
   // stats don't poll endpoints that would just error every 15 s.
@@ -145,7 +147,8 @@ export default function Vdl2Page() {
     return (
       <div className="mx-auto max-w-5xl px-4 py-6" data-testid="page-vdl2">
         <Alert variant="warn" data-testid="vdl2-status-error">
-          Couldn’t load the VDL2 status (health check failed). Reload to retry.
+          Couldn’t load the VDL2 status (health check failed). Trying again
+          every 30 seconds.
         </Alert>
       </div>
     );

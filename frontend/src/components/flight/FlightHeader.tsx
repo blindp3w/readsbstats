@@ -78,7 +78,7 @@ export function FlightHeader({
   receiverLat: number | null;
   receiverLon: number | null;
 }) {
-  const { fmtAlt, fmtSpd, fmtDist, fmtTs } = useFormat();
+  const { fmtAlt, fmtSpd, fmtDist, fmtVertRate, fmtTs } = useFormat();
   const f = detail.flight;
   // ACARS badge: same deduped query the AcarsPanel below uses, so the badge and
   // the block always agree. Shows only when VDL2 is available and this flight
@@ -209,7 +209,7 @@ export function FlightHeader({
                 value={fmtAlt(f.max_alt_baro)}
                 sublabel={
                   atMax.altRate != null
-                    ? `vert ${atMax.altRate > 0 ? '+' : ''}${Math.round(atMax.altRate)} ft/min`
+                    ? `vert ${fmtVertRate(atMax.altRate)}`
                     : undefined
                 }
                 testid="flight-metric-alt"

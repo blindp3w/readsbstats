@@ -3,6 +3,7 @@ import {
   fmtAlt,
   fmtSpd,
   fmtDist,
+  fmtVertRate,
   fmtDur,
   fmtBytes,
   fmtAgo,
@@ -181,5 +182,23 @@ describe('fmtAxisDate', () => {
     expect(s).toMatch(/^\d{2}\D\d{2}$/);
     expect(s).toContain('11');
     expect(s).not.toContain(':');
+  });
+});
+
+describe('fmtVertRate', () => {
+  it('shows m/s for metric and ft/min otherwise, always with a sign', () => {
+    expect(fmtVertRate(-2400, 'metric')).toBe('-12.2 m/s');
+    expect(fmtVertRate(640, 'metric')).toBe('+3.3 m/s');
+    expect(fmtVertRate(-2400, 'aeronautical')).toBe('-2400 ft/min');
+    expect(fmtVertRate(640.4, 'imperial')).toBe('+640 ft/min');
+  });
+  it('gives level flight no sign', () => {
+    expect(fmtVertRate(0, 'metric')).toBe('0.0 m/s');
+    expect(fmtVertRate(-5, 'metric')).toBe('0.0 m/s');
+    expect(fmtVertRate(0, 'aeronautical')).toBe('0 ft/min');
+    expect(fmtVertRate(-0.3, 'aeronautical')).toBe('0 ft/min');
+  });
+  it('shows a dash without a value', () => {
+    expect(fmtVertRate(null, 'metric')).toBe('—');
   });
 });

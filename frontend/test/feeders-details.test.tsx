@@ -9,6 +9,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import FeedersPage from '@/pages/Feeders';
 import { SM_QUERY } from '@/hooks/useIsMobile';
+import { useUnitsStore } from '@/store/units';
 
 const realMatchMedia = window.matchMedia;
 
@@ -97,12 +98,29 @@ describe('Feeders page details (A2612-10)', () => {
     expect(within(f).getByText('17')).toBeTruthy();
   });
 
-  it('labels the bare Max range value with its unit', async () => {
+  it.each([
+    ['aeronautical', '215.3 nm'],
+    ['metric', '398.7 km'],
+    ['imperial', '247.8 mi'],
+  ] as const)('shows Max range in %s units', async (units, text) => {
     stubMatchMedia(true);
     stubFeeders([READSB]);
+    useUnitsStore.setState({ units });
+    try {
+      renderPage();
+      const r = await screen.findByTestId('feeders-details-readsb');
+      expect(within(r).getByText(text)).toBeTruthy();
+    } finally {
+      useUnitsStore.setState({ units: 'metric' });
+    }
+  });
+
+  it('shows a Max range that is not a number as it came', async () => {
+    stubMatchMedia(true);
+    stubFeeders([{ ...READSB, details: [['Max range', 'n/a']] }]);
     renderPage();
     const r = await screen.findByTestId('feeders-details-readsb');
-    expect(within(r).getByText('215.3 nm')).toBeTruthy();
+    expect(within(r).getByText('n/a')).toBeTruthy();
   });
 
   it('details row spans the whole table and sits under its feeder row', async () => {

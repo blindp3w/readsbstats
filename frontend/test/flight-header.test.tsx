@@ -200,12 +200,12 @@ describe('Flight detail compact header (M3.1)', () => {
     const { container } = renderPage();
     // The numeric MAX value renders unit-aware (41,000 ft OR 12,497 m
     // depending on the units store default in this test runner). Assert the
-    // label + the unit-agnostic vert-rate sublabel. The sublabel is derived
+    // label + the vert-rate sublabel, both in the default metric units. The sublabel is derived
     // from the chart query, which resolves after the cell mounts — fold the
     // text into the predicate so waitFor retries until it lands.
     await waitFor(() => {
       const text = container.querySelector('[data-testid="flight-metric-alt"]')?.textContent ?? '';
-      if (!text.includes('Max alt') || !text.includes('vert -2400 ft/min'))
+      if (!text.includes('Max alt') || !text.includes('vert -12.2 m/s'))
         throw new Error('alt cell + vert-rate sublabel not ready');
     });
   });
