@@ -439,7 +439,7 @@ class TestStatsTools:
         assert out["period"]["from"] and out["period"]["to"]
         assert out["total_flights"] == 5 and out["unique_aircraft"] == 4
         assert out["military_flights"] == 1
-        assert out["top_airlines"][0]["airline"] == "LOT"
+        assert out["top_airlines"][0]["airline"] == "DLH"     # tied with LOT: by code
         assert "top_routes" in out and "top_airports" in out and "top_aircraft_types" in out
         assert "hourly_distribution" not in out
 
