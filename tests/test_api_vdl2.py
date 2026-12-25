@@ -1439,6 +1439,29 @@ class TestConnRegistry:
         with pytest.raises(sqlite3.ProgrammingError):
             c.execute("SELECT 1")  # closed
 
+    def test_connections_of_ended_threads_are_closed(self, tmp_path, monkeypatch):
+        """A2612-59: the web server ends idle worker threads and starts new ones;
+        the registry kept every old connection open until shutdown."""
+        path = str(tmp_path / "vdl2.db")
+        monkeypatch.setattr(config, "VDL2_DB_PATH", path)
+        monkeypatch.setattr(vdl2_db, "_conn", None)
+        monkeypatch.setattr(vdl2_db, "_thread_local", threading.local())
+        monkeypatch.setattr(vdl2_db, "_web_conns", [])
+        vdl2_db.connect(path).close()
+
+        mine = vdl2_db.web_conn()
+        ended = []
+        for _ in range(3):
+            t = threading.Thread(target=lambda: ended.append(vdl2_db.web_conn()))
+            t.start()
+            t.join()
+        assert len(vdl2_db._web_conns) == 2          # this thread + the last one
+        for c in ended[:-1]:
+            with pytest.raises(sqlite3.ProgrammingError):
+                c.execute("SELECT 1")
+        mine.execute("SELECT 1")                     # a live thread keeps its own
+        vdl2_db.close_all_web_conns()
+
 
 class TestHealth:
     def test_disabled(self, monkeypatch):

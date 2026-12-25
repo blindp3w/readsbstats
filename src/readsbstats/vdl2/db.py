@@ -355,8 +355,10 @@ _conn: sqlite3.Connection | None = None   # test override; None in production
 _thread_local = threading.local()
 # Registry of per-thread web connections so the web lifespan can close them all
 # on shutdown (a thread can't reach another thread's thread-local). Guarded by a
-# lock since connections are created on uvicorn threadpool threads.
-_web_conns: list[sqlite3.Connection] = []
+# lock since connections are created on uvicorn threadpool threads. The owner
+# thread is kept too: the pool ends idle threads, and only this list would hold
+# their connections open.
+_web_conns: list[tuple[threading.Thread, sqlite3.Connection]] = []
 _web_conns_lock = threading.Lock()
 
 
@@ -369,8 +371,19 @@ def web_conn() -> sqlite3.Connection:
         ensure_schema(c, build_fts=False)   # never run a slow FTS rebuild on a web thread
         _thread_local.conn = c
         with _web_conns_lock:
-            _web_conns.append(c)
+            dead = [e for e in _web_conns if not e[0].is_alive()]
+            _web_conns[:] = [e for e in _web_conns if e not in dead]
+            _web_conns.append((threading.current_thread(), c))
+        _close_quietly([old for _, old in dead])
     return c
+
+
+def _close_quietly(conns: list[sqlite3.Connection]) -> None:
+    for c in conns:
+        try:
+            c.close()
+        except sqlite3.Error:
+            pass
 
 
 def close_all_web_conns() -> None:
@@ -378,9 +391,5 @@ def close_all_web_conns() -> None:
     so connections are released cleanly and attach state can't persist stale
     across a runtime DB change. Best-effort; ignores already-closed conns."""
     with _web_conns_lock:
-        conns, _web_conns[:] = list(_web_conns), []
-    for c in conns:
-        try:
-            c.close()
-        except sqlite3.Error:
-            pass
+        conns, _web_conns[:] = [c for _, c in _web_conns], []
+    _close_quietly(conns)
