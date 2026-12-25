@@ -5,6 +5,45 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 2.35.22 — 2026-12-25
+
+Fixes for wrong or missing data, lost alerts and unsafe deploy backups, from
+the 2026-12-25 audit. No schema change. After the update the collector repairs
+old flights once in the background.
+
+### Added
+
+- **Alert when recording stops.** After 5 minutes of failed updates the
+  collector sends a Telegram message, and another one when it records again.
+- **Low disk space alert**, new setting `RSBS_DISK_FREE_ALERT_GB` (default 3,
+  `0` = off).
+
+### Fixed
+
+- **Flights without origin and destination.** A flight got its route only if
+  its callsign was not in the 30-day route cache yet, so most flights on
+  regular routes had none. The cached route is now copied when a flight ends,
+  and existing flights are filled in once. A route that changes later no longer
+  overwrites flights that already have one.
+- **Missed watchlist alerts.** An entry was compared only with the first
+  position of a flight, which often has no callsign yet. It is now checked
+  until the flight has alerted. An entry added while the aircraft is in view
+  alerts at once.
+- **Lost Telegram messages.** A message that fails because of the network, a
+  rate limit or a Telegram error is sent again for about 4 hours. The daily
+  summary counts as sent only once it was delivered.
+- **Flights stayed open while readsb was down**, and the journal got a line
+  every 5 seconds. Flights now end as usual, and an outage is logged once,
+  then every 10 minutes. A frozen `aircraft.json` is reported too.
+- **A failed write could block later ones.** Photo cache, watchlist and
+  metrics writes that hit a locked database left their connection inside a
+  transaction.
+- **Deploy backups.** `update.sh` stops when the disk cannot hold the backup,
+  and an interrupted backup no longer looks like a complete one, which could
+  make the clean-up delete a good backup.
+- **Docs:** the bundled airspace data is *not* for navigation use; ADR-0012
+  amended.
+
 ## 2.35.21 — 2026-12-24
 
 Dependabot updates. No application code, schema or config changes. The
