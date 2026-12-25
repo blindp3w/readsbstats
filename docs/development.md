@@ -114,7 +114,7 @@ RSBS_AIRCRAFT_JSON=/tmp/rsbs_sim.json RSBS_DB_PATH=./db/history.db \
 ## Running tests
 
 ```bash
-.venv/bin/pytest                                              # 4582 Python tests
+.venv/bin/pytest                                              # 4587 Python tests
 ( cd frontend && npm test )                                   # 979 Vitest tests
 
 # Coverage (CI gates src/ and scripts/ at 95% with branches; frontend report is informational)
@@ -226,7 +226,7 @@ Every merge to `main` is a release (the maintainer does this part):
 
 1. In the pull request, set `version` in `pyproject.toml` and add a `CHANGELOG.md` entry with the same version. Describe what the user notices first, and say whether an upgrade needs a manual step.
 2. Update the test counts in `README.md` and in this file if they changed.
-3. Wait for green CI, then merge with a merge commit (no squash: `.git-blame-ignore-revs` names commits by their hash).
+3. `main` is protected: changes arrive only by pull request, with the Python tests, the UI tests and both CodeQL scans green, for the owner too. These checks are required by name, so if you rename a CI job or change the Python versions, update the list under Settings → Branches as well. Wait for green CI, then merge with a merge commit (no squash: `.git-blame-ignore-revs` names commits by their hash).
 4. When the `Tests` run on `main` is green, put an annotated tag on the merge commit and publish the release with the changelog entry as its text:
 
    ```bash

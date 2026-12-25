@@ -21,6 +21,10 @@ import logging
 import threading
 import time
 
+# The collector's marker next to history.db: created at start, removed only by a
+# clean stop. While it exists, the database is in use or not known to be intact.
+SENTINEL_NAME = ".dirty_shutdown"
+
 _EXTEND_USEC = 60_000_000   # each heartbeat pushes the start deadline 60 s out
 
 

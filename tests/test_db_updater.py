@@ -10,7 +10,7 @@ import time
 
 import pytest
 
-from readsbstats import config, database, db_updater
+from readsbstats import collector, config, database, db_updater
 
 
 # ---------------------------------------------------------------------------
@@ -934,6 +934,23 @@ class TestMain:
         with pytest.raises(SystemExit) as exc_info:
             db_updater.main()
         assert exc_info.value.code == 1
+
+    def test_main_does_not_write_to_an_unchecked_database(self, monkeypatch, tmp_path, caplog):
+        """The collector refused a damaged database and stays stopped. The weekly
+        update must not write to it either."""
+        db_path = tmp_path / "history.db"
+        database.init_db(str(db_path))
+        before = db_path.read_bytes()
+        (tmp_path / collector._SENTINEL.name).touch()
+        monkeypatch.setattr(config, "DB_PATH", str(db_path))
+        touched = []
+        for name in ("init_db", "connect"):
+            monkeypatch.setattr(database, name, lambda *a, n=name: touched.append(n))
+        with caplog.at_level("ERROR"), pytest.raises(SystemExit) as exc_info:
+            db_updater.main()
+        assert exc_info.value.code == 1
+        assert touched == [] and db_path.read_bytes() == before
+        assert "not shut down cleanly" in caplog.text
 
 # ---------------------------------------------------------------------------
 # Audit-13 Phase 6: direct tests for _parse_aircraft_csv_row

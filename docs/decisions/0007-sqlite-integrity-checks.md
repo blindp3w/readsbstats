@@ -116,4 +116,7 @@ possibly dying disk and the alert repeated until someone stopped the unit.
   (`scripts/notify-telegram-failure.sh`) is therefore sent again for about
   20 minutes while Telegram cannot be reached, as after a power cut when the
   router starts more slowly than the Pi.
+- The weekly database updater used to skip its run while the collector was
+  looping. It now looks at the sentinel itself and writes nothing while it
+  exists, and it does not start a collector that exited with 2.
 - A check that cannot run at all is treated the same: a person has to look.

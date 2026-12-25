@@ -65,7 +65,7 @@ def _coerce_int(v) -> int | None:
 
 # Sentinel written at startup, removed only on clean shutdown.
 # Presence on next startup → previous run ended uncleanly → run quick_check.
-_SENTINEL: pathlib.Path = pathlib.Path(config.DB_PATH).parent / ".dirty_shutdown"
+_SENTINEL: pathlib.Path = pathlib.Path(config.DB_PATH).parent / startup_check.SENTINEL_NAME
 
 logging.basicConfig(
     level=logging.INFO,

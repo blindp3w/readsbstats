@@ -12,7 +12,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A damaged database no longer causes endless restarts.** When the check at
   startup finds damage, the collector and the VDL2 ingest now stay stopped until
   you start them again. On a large database systemd repeated the check and the
-  Telegram message every few minutes.
+  Telegram message every few minutes. The weekly aircraft database update does
+  not write to such a database, and leaves the collector stopped.
 - **The failure alert survives a network outage.** "❌ … failed" is sent again for
   about 20 minutes when Telegram cannot be reached, for example because the router
   is still starting after a power cut. Before, it was tried once.

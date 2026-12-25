@@ -34,7 +34,9 @@ ExecStartPre=+/bin/systemctl stop readsbstats-collector.service
 ExecStart=/opt/readsbstats/venv/bin/python -m readsbstats.db_updater
 # --no-block: ExecStopPost also runs after an ExecCondition skip, when the
 # collector's own start job may take minutes; just enqueue the start.
-ExecStopPost=+/bin/systemctl --no-block start readsbstats-collector.service
+# Not after exit status 2: the collector found the database damaged and stays
+# stopped until someone has recovered it.
+ExecStopPost=+/bin/sh -c 'systemctl show -p ExecMainStatus readsbstats-collector.service | grep -qx ExecMainStatus=2 || systemctl --no-block start readsbstats-collector.service'
 WorkingDirectory=/opt/readsbstats
 # Security hardening
 NoNewPrivileges=yes

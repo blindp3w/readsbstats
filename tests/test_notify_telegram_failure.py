@@ -51,7 +51,9 @@ rc=0
 case "$code" in
   000) echo "curl: (6) Could not resolve host: api.telegram.org" >&2; rc=6 ;;
   200) echo '{"ok":true}' ;;
-  *) echo '{"ok":false,"error_code":'"$code"',"description":"Bad Request: can'"'"'t parse entities"}'; rc=22 ;;
+  *) echo '{"ok":false,"error_code":'"$code"',"description":"Bad Request: can'"'"'t parse entities"}'
+     # Like curl: without this flag an HTTP error is a success.
+     for a in "$@"; do [[ "$a" == "--fail-with-body" ]] && rc=22; done ;;
 esac
 prev=""
 for a in "$@"; do

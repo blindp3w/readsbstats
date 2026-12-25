@@ -119,6 +119,8 @@ The updater also backfills existing flights that have missing registration or ty
 
 The timer runs Mondays at 03:00 (`Persistent=true` catches up a run missed while the Pi was off). Starting or enabling the timer (boot, `systemctl enable --now`) does not start the updater itself: the timer deliberately has no `Requires=` on the service, because the run stops the collector for about 3 minutes.
 
+The updater writes nothing while the collector's `.dirty_shutdown` file exists, because the database may be damaged then. If the collector has stopped for that reason, the weekly run fails with an alert and leaves it stopped, see [Database integrity & startup recovery](#database-integrity--startup-recovery).
+
 ## Useful commands
 
 ```bash
