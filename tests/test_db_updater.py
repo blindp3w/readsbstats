@@ -856,7 +856,6 @@ class TestFetch:
         # Bypass resolve+validate (`_resolve_and_validate`) and replace the
         # opener factory with one that returns our FakeResp.
         import urllib.parse as _up
-        monkeypatch.setattr(http_safe, "validate_url", lambda url: None)
         monkeypatch.setattr(
             http_safe, "_resolve_and_validate",
             lambda url: (_up.urlparse(url), [

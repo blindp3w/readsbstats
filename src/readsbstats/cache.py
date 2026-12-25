@@ -97,7 +97,7 @@ _CACHE_TTLS: dict[str, int] = {
     "polar":        300,   # seconds — max range rarely shifts
     "records":      300,   # seconds — all-time bests, very stable
     "health":        60,   # seconds — matches metrics_collector poll cycle
-    "airspace":    3600,   # 1 h — airspace GeoJSON rarely changes (== _AIRSPACE_TTL)
+    "airspace":    3600,   # 1 h — airspace GeoJSON rarely changes
     "dates":        600,   # seconds — calendar of flight days; only ticks daily
     "heatmap:24h":   300,   # 5 min — recent data changes frequently
     "heatmap:7d":   1800,   # 30 min
@@ -111,7 +111,6 @@ _CACHE_TTLS: dict[str, int] = {
     "flagged":       60,   # Audit 17 — flagged gallery; heavy uncached scan before
 }
 _DEFAULT_TTL  = 30    # seconds
-_AIRSPACE_TTL = 3600  # seconds — airspace data rarely changes
 
 
 def _ttl_for(key: str) -> int:

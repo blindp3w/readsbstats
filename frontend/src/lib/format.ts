@@ -6,10 +6,6 @@
 // via the `useFormat()` hook (hooks/useFormat.ts), which subscribes to the
 // units store so re-renders trigger automatically when the user toggles
 // units in the nav.
-//
-// Module-level helpers that call `getUnits()` (the non-reactive snapshot
-// accessor) live in `store/units.ts` for use OUTSIDE React (e.g. CSV download
-// URLs); do NOT call those from render code.
 
 import type { UnitSystem } from '@/store/units';
 import { getClockFormat, type ClockFormat } from '@/store/clockFormat';

@@ -1,29 +1,13 @@
 /**
  * Render-coverage for the trivial presentational wrappers that had no test:
- * CardDescription, DialogHeader/DialogFooter, SheetHeader. They each render a
+ * DialogHeader/DialogFooter, SheetHeader. They each render a
  * plain element, forward arbitrary props (so data-testid lands on the node),
  * and merge a custom className over their base classes.
  */
 import { describe, it, expect } from 'vitest';
 import { render, screen } from '@testing-library/react';
-import { CardDescription } from '@/components/ui/Card';
 import { DialogHeader, DialogFooter } from '@/components/ui/Dialog';
 import { SheetHeader } from '@/components/ui/Sheet';
-
-describe('CardDescription', () => {
-  it('renders a <p>, merges className, forwards props', () => {
-    render(
-      <CardDescription className="custom-x" data-testid="cd">
-        hello
-      </CardDescription>,
-    );
-    const el = screen.getByTestId('cd');
-    expect(el.tagName).toBe('P');
-    expect(el.textContent).toContain('hello');
-    expect(el.className).toContain('custom-x');
-    expect(el.className).toContain('text-sm');
-  });
-});
 
 describe('DialogHeader / DialogFooter', () => {
   it('DialogHeader renders a <div>, merges className, forwards props', () => {

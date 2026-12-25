@@ -371,8 +371,8 @@ def main() -> None:
         snapshot = database.snapshot_db(args.db)
         print(f"\nSnapshot: {snapshot}")
 
-    skipped = apply_purge(conn, ghosts, rlat, rlon)
-    done = {fid: ids for fid, ids in ghosts.items() if fid not in set(skipped)}
+    skipped = set(apply_purge(conn, ghosts, rlat, rlon))
+    done = {fid: ids for fid, ids in ghosts.items() if fid not in skipped}
     print(f"\nDone — removed {sum(len(v) for v in done.values())} ghost position(s), "
           f"updated {len(done)} flight(s)"
           + (f", skipped {len(skipped)} active flight(s)." if skipped else "."))

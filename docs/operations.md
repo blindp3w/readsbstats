@@ -333,9 +333,9 @@ the ingest service builds the two extra indexes in the background (see above).
 
 ## Polar range plot tuning
 
-The plot auto-scales ring spacing to your actual max detection range. To adjust angular bucket size, edit `BUCKET_DEG` in `src/readsbstats/api/stats.py` → `api_stats_polar`:
+The plot auto-scales ring spacing to your actual max detection range. To adjust angular bucket size, edit `_BUCKET_DEG` in `src/readsbstats/api/_deps.py`; the coverage outline on the map uses the same value:
 
-| `BUCKET_DEG` | Buckets | Use when |
+| `_BUCKET_DEG` | Buckets | Use when |
 |---|---|---|
 | `5` | 72 | Dense data, fine directional detail |
 | `10` | 36 | Default |

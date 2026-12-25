@@ -13,7 +13,6 @@ length-capped; times become local ISO strings; flag bits become names.
 
 import json
 import math
-import re
 from typing import Any
 
 from .. import cleaners, config, geo

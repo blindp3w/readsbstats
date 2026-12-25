@@ -382,7 +382,7 @@ class TestOpenCloseFlight:
         from readsbstats.collector import _open_flight
         fid = _open_flight(
             self.conn, "aabbcc", 1000, "LOT123", "SP-ABC", "B738",
-            None, None, 52.0, 21.0, 35000, 450.0, "adsb_icao", 150.0, 45.0,
+            None, None, 52.0, 21.0, 35000, 450.0, 150.0, 45.0,
         )
         row = self.conn.execute("SELECT * FROM flights WHERE id = ?", (fid,)).fetchone()
         assert row is not None
@@ -394,7 +394,7 @@ class TestOpenCloseFlight:
         from readsbstats.collector import _open_flight, _active
         _open_flight(
             self.conn, "aabbcc", 1000, None, None, None,
-            None, None, 52.0, 21.0, None, None, None, None, None,
+            None, None, 52.0, 21.0, None, None, None, None,
         )
         assert "aabbcc" in _active
 
@@ -402,7 +402,7 @@ class TestOpenCloseFlight:
         from readsbstats.collector import _open_flight
         fid = _open_flight(
             self.conn, "aabbcc", 1000, None, None, None,
-            None, None, 52.0, 21.0, None, None, None, None, None,
+            None, None, 52.0, 21.0, None, None, None, None,
         )
         row = self.conn.execute(
             "SELECT * FROM active_flights WHERE icao_hex = ?", ("aabbcc",)
@@ -415,7 +415,7 @@ class TestOpenCloseFlight:
         from readsbstats.collector import _open_flight, _close_flight
         fid = _open_flight(
             self.conn, "aabbcc", 1000, None, None, None,
-            None, None, 52.0, 21.0, None, None, None, None, None,
+            None, None, 52.0, 21.0, None, None, None, None,
         )
         # total_positions stays 0, which is < MIN_POSITIONS_KEEP (default 2)
         with self.conn:
@@ -427,7 +427,7 @@ class TestOpenCloseFlight:
         from readsbstats.collector import _open_flight, _close_flight
         fid = _open_flight(
             self.conn, "aabbcc", 1000, None, None, None,
-            None, None, 52.0, 21.0, None, None, None, None, None,
+            None, None, 52.0, 21.0, None, None, None, None,
         )
         # Manually set position counts as if 9 ADS-B + 1 other = total 10
         self.conn.execute(
@@ -444,7 +444,7 @@ class TestOpenCloseFlight:
         from readsbstats.collector import _open_flight, _close_flight
         fid = _open_flight(
             self.conn, "aabbcc", 1000, None, None, None,
-            None, None, 52.0, 21.0, None, None, None, None, None,
+            None, None, 52.0, 21.0, None, None, None, None,
         )
         self.conn.execute(
             "UPDATE flights SET total_positions=10, adsb_positions=0, mlat_positions=9 WHERE id=?",
@@ -460,7 +460,7 @@ class TestOpenCloseFlight:
         from readsbstats.collector import _open_flight, _close_flight, _active
         _open_flight(
             self.conn, "aabbcc", 1000, None, None, None,
-            None, None, 52.0, 21.0, None, None, None, None, None,
+            None, None, 52.0, 21.0, None, None, None, None,
         )
         self.conn.execute(
             "UPDATE flights SET total_positions=5 WHERE icao_hex='aabbcc'"
@@ -481,7 +481,7 @@ class TestOpenCloseFlight:
         from readsbstats.collector import _open_flight, _close_flight
         fid = _open_flight(
             self.conn, "aabbcc", 1000, None, None, None,
-            None, None, 52.0, 21.0, None, None, None, None, None,
+            None, None, 52.0, 21.0, None, None, None, None,
         )
         # 1 position — normally deleted, but aircraft is flagged military
         self.conn.execute(
@@ -503,7 +503,7 @@ class TestOpenCloseFlight:
         from readsbstats.collector import _open_flight, _close_flight
         fid = _open_flight(
             self.conn, "aabbcc", 1000, None, None, None,
-            None, None, 52.0, 21.0, None, None, None, None, None,
+            None, None, 52.0, 21.0, None, None, None, None,
         )
         self.conn.execute(
             "UPDATE flights SET total_positions=1 WHERE id=?", (fid,)
@@ -525,7 +525,7 @@ class TestOpenCloseFlight:
         from readsbstats.collector import _open_flight, _close_flight
         fid = _open_flight(
             self.conn, "aabbcc", 1000, None, None, None,
-            None, None, 52.0, 21.0, None, None, None, None, None,
+            None, None, 52.0, 21.0, None, None, None, None,
         )
         # 0 positions, no flags — should be deleted
         with self.conn:
@@ -541,7 +541,7 @@ class TestOpenCloseFlight:
         # dd85cb falls outside every state-allocated block — see test_icao_ranges.
         fid = _open_flight(
             self.conn, "dd85cb", 1000, None, None, None,
-            None, None, 52.0, 21.0, None, None, None, None, None,
+            None, None, 52.0, 21.0, None, None, None, None,
         )
         self.conn.execute("UPDATE flights SET total_positions=1 WHERE id=?", (fid,))
         self.conn.commit()
@@ -567,7 +567,7 @@ class TestOpenCloseFlight:
         from readsbstats.collector import _open_flight, _close_flight
         fid = _open_flight(
             self.conn, "aabbcc", 1000, None, None, None,
-            None, None, 52.0, 21.0, None, None, None, None, None,
+            None, None, 52.0, 21.0, None, None, None, None,
         )
         # Insert 1 spike + 11 normal MLAT positions (≥ MLAT_OUTLIER_MIN_READINGS)
         spike_pid = insert_position(self.conn, fid, 1001, lat=52.0, lon=21.0,
@@ -596,7 +596,7 @@ class TestOpenCloseFlight:
         from readsbstats.collector import _open_flight, _close_flight
         fid = _open_flight(
             self.conn, "aabbcc", 1000, None, None, None,
-            None, None, 52.0, 21.0, None, None, None, None, None,
+            None, None, 52.0, 21.0, None, None, None, None,
         )
         for i in range(12):
             insert_position(self.conn, fid, 1000 + i * 5, lat=52.0, lon=21.0,
@@ -2565,7 +2565,7 @@ class TestUpdateFlightAgg:
         # Open a flight with all aggregate fields NULL / zero
         self.fid = _open_flight(
             self.conn, "aabbcc", 1000, None, None, None,
-            None, None, 52.0, 21.0, None, None, None, None, None,
+            None, None, 52.0, 21.0, None, None, None, None,
         )
         self.conn.commit()
         yield
@@ -3552,7 +3552,7 @@ class TestPollEdgeCases:
         }))
         _poll(self.conn)
         # Second flight for already-notified ICAO → no new thread, join existing (already done)
-        if collector._notifications_thread and collector._notifications_thread.is_alive():
+        if collector._consumer_thread and collector._consumer_thread.is_alive():
             collector._drain_notifications(timeout=2.0)
         assert len(mil_calls) == 1  # still only one notification
 
@@ -5157,7 +5157,7 @@ class TestWatchlistAlerts:
         from readsbstats import collector
         from readsbstats.collector import _poll
         _poll(self.conn)
-        if collector._notifications_thread:
+        if collector._consumer_thread:
             collector._drain_notifications(timeout=2.0)
 
     def test_icao_match_fires_alert(self):
@@ -5541,7 +5541,6 @@ class TestConsumerSqliteReuse:
             collector._notification_queue.put(None)  # sentinel → exits
             collector._consumer_thread.join(timeout=1.0)
             collector._consumer_thread = None
-            collector._notifications_thread = None
 
         db_path = str(tmp_path / "consumer.db")
         database.init_db(db_path)
@@ -5558,7 +5557,6 @@ class TestConsumerSqliteReuse:
             collector._notification_queue.put(None)
             collector._consumer_thread.join(timeout=1.0)
             collector._consumer_thread = None
-            collector._notifications_thread = None
 
     def test_consumer_opens_one_connection_for_its_lifetime(self, monkeypatch):
         """Spawning the consumer should call database.connect() exactly once;

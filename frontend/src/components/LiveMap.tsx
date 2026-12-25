@@ -14,6 +14,7 @@ import type { HeatmapLayerSpecification } from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import '@/lib/maplibreWorker';
 import { useBasemapStyle } from '@/hooks/useBasemapStyle';
+import type { Aircraft } from '@/hooks/useMapDataQueries';
 import { aircraftIconSvg, getIconType } from '@/lib/aircraftIcon';
 import { dedupeFreshestByIcao } from '@/lib/mapData';
 import { Vdl2PointPopup } from '@/components/map/Vdl2PointPopup';
@@ -33,28 +34,6 @@ import type { Vdl2Position } from '@/lib/types';
 //   - Receiver as two circle layers, plus a CSS-animated ring in a <Marker>
 //   - Aircraft markers via Marker.rotation + Marker.rotationAlignment="map"
 //     (eliminates the audit-12 #176 string-template surface entirely)
-
-export interface Aircraft {
-  flight_id: number;
-  icao_hex: string;
-  callsign: string | null;
-  registration: string | null;
-  aircraft_type: string | null;
-  category: string | null;
-  primary_source: string | null;
-  flags: number;
-  origin_icao: string | null;
-  dest_icao: string | null;
-  lat: number | null;
-  lon: number | null;
-  ts: number;
-  alt_baro: number | null;
-  gs: number | null;
-  track: number | null;
-  source_type: string | null;
-  seconds_ago: number;
-  trail: [number, number, number][];
-}
 
 interface Props {
   aircraft: Aircraft[];

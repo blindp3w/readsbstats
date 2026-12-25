@@ -719,17 +719,12 @@ def api_stats_polar() -> dict:
     if cached is not None:
         return cached
 
-    # BUCKET_DEG controls angular resolution of the polar plot.
-    # 10° (36 buckets) is a good default.
-    BUCKET_DEG = 10
-    n_buckets = 360 // BUCKET_DEG
-
     # Use precomputed max_distance_bearing from flights table (much faster
     # than scanning millions of position rows with trig math).
     sql_rows = _deps.db().execute(
         f"""
         SELECT
-            CAST(max_distance_bearing / {BUCKET_DEG} AS INT) AS bucket,
+            CAST(max_distance_bearing / {_deps._BUCKET_DEG} AS INT) AS bucket,
             MAX(max_distance_nm) AS max_dist_nm
         FROM flights
         WHERE max_distance_nm IS NOT NULL AND max_distance_bearing IS NOT NULL
@@ -737,15 +732,15 @@ def api_stats_polar() -> dict:
         """
     ).fetchall()
 
-    buckets: list[float] = [0.0] * n_buckets
+    buckets: list[float] = [0.0] * _deps._NUM_BUCKETS
     for r in sql_rows:
         if r["bucket"] is not None:
-            buckets[int(r["bucket"]) % n_buckets] = r["max_dist_nm"] or 0.0
+            buckets[int(r["bucket"]) % _deps._NUM_BUCKETS] = r["max_dist_nm"] or 0.0
 
     result = {
         "buckets": [
-            {"bearing": i * BUCKET_DEG, "max_dist_nm": round(buckets[i], 1)}
-            for i in range(n_buckets)
+            {"bearing": i * _deps._BUCKET_DEG, "max_dist_nm": round(buckets[i], 1)}
+            for i in range(_deps._NUM_BUCKETS)
         ]
     }
     cache._set_cache("polar", result)

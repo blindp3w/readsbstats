@@ -6,7 +6,6 @@ import pytest
 from mcp.server.mcpserver.exceptions import ToolError
 
 from readsbstats import config
-from readsbstats.mcp_server import limits
 from readsbstats.mcp_server.limits import (
     Limiter, TokenBucket, check_watchlist_add, limiter_from_config,
 )

@@ -69,7 +69,6 @@ SearchSort = Literal[SEARCH_SORTS]
 FlaggedSort = Literal[FLAGGED_SORTS]
 MatchType = Literal[MATCH_TYPES]
 
-Period = Annotated[str, Field(max_length=40)]
 Limit50 = Annotated[int, Field(ge=1, le=50, description="Rows to return (1-50).")]
 Offset = Annotated[int, Field(ge=0, le=10000, description="Rows to skip, for paging.")]
 IcaoHex = Annotated[str, Field(pattern=r"^~?[0-9A-Fa-f]{6}$",

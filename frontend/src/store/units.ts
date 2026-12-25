@@ -41,8 +41,3 @@ export const useUnitsStore = create<UnitsStore>((set) => ({
     set({ units: u });
   },
 }));
-
-// Convenience accessor for code outside React (e.g. CSV download formatting).
-export function getUnits(): UnitSystem {
-  return useUnitsStore.getState().units;
-}

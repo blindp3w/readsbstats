@@ -29,7 +29,7 @@ def _seed_flight_with_mlat_gs(conn, gs_values: list[float]) -> int:
     """Open a flight, insert MLAT positions with the given gs values, return flight_id."""
     fid = collector._open_flight(
         conn, "aabbcc", 1000, None, None, None,
-        None, None, 52.0, 21.0, None, None, "mlat", None, None,
+        None, None, 52.0, 21.0, None, None, None, None,
     )
     # Insert each MLAT position with the supplied gs.
     for i, gs in enumerate(gs_values):

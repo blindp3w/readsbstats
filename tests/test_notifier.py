@@ -48,17 +48,6 @@ def insert_flight(conn, *, icao="aabbcc", callsign=None, registration=None,
     return conn.execute("SELECT last_insert_rowid()").fetchone()[0]
 
 
-def _mock_urlopen(response_bytes=b'{"ok":true}', content_type="image/jpeg"):
-    """Legacy context-manager-style mock — used by the photo-download path
-    (still routed through `urllib.request.urlopen` patches at the photo_sources
-    layer, before #124's notifier-side refactor)."""
-    mock_resp = MagicMock()
-    mock_resp.__enter__.return_value = mock_resp
-    mock_resp.read.return_value = response_bytes
-    mock_resp.headers = {"Content-Type": content_type}
-    return mock_resp
-
-
 def _make_safe_urlopen(response_bytes=b'{"ok":true}',
                        content_type="application/json",
                        calls=None):

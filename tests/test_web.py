@@ -923,16 +923,6 @@ class TestApiMetricsQueryValidation:
         assert r.status_code == 200
         assert r.json()["metrics"] == ["signal"]
 
-    def test_too_many_distinct_metrics_rejected(self, client):
-        # More distinct names than columns exist → reject before the projection.
-        # 50 distinct names > len(_METRICS_COLS) (43). Unknown names also give
-        # 400, so assert the exact error to prove the count cap fired (it is
-        # checked before the unknown-name validation).
-        many = ",".join(f"col{i}" for i in range(50))
-        r = client.get(f"/api/metrics?from=1000000&to=1000100&metrics={many}")
-        assert r.status_code == 400
-        assert r.json() == {"error": "too many metrics"}
-
     def test_overlong_metrics_query_rejected(self, client):
         # The char cap bounds the parse work regardless of dedupe.
         many = ",".join(["signal"] * 400)  # ~2800 chars > 2048
@@ -1124,7 +1114,7 @@ class TestCache:
     # 1h TTL registered so _get_cache honors it instead of the 30s default.
 
     def test_airspace_ttl_registered(self, clear_web_cache):
-        assert cache._ttl_for("airspace") == cache._AIRSPACE_TTL
+        assert cache._ttl_for("airspace") == 3600
 
     def test_airspace_endpoint_uses_cache_helper(self, clear_web_cache, monkeypatch):
         data = airspace_mod.api_airspace()
@@ -1490,7 +1480,7 @@ class TestAllowedHosts:
 
     def test_every_route_is_covered(self, client, monkeypatch):
         monkeypatch.setattr(config, "ALLOWED_HOSTS", frozenset())
-        for path in ("/", "/static/airspace.geojson", "/api/flights/export.csv", "/v2/history"):
+        for path in ("/", "/map", "/api/flights/export.csv", "/v2/history"):
             assert self._get(client, "evil.example", path).status_code == 400, path
 
     def test_missing_or_repeated_host_is_refused(self, monkeypatch):

@@ -431,7 +431,8 @@ _HEATMAP_PRECISION: dict[str, int] = {
     "all": 1,
 }
 
-# Coverage polygon bearing buckets
+# Bearing buckets of the coverage polygon and the polar range plot. 10° (36
+# buckets) is a good default.
 _BUCKET_DEG = 10
 _NUM_BUCKETS = 360 // _BUCKET_DEG
 

@@ -34,7 +34,6 @@ PAIRS = [
     ("FlightMeta", "components/FlightsTable.tsx", "Flight"),
     ("FlightDetailResponse", "components/flight/types.ts", "FlightDetail"),
     ("PhotoResponse", "components/flight/types.ts", "PhotoResp"),
-    ("PhotoResponse", "pages/Aircraft.tsx", "PhotoResp"),
     ("WatchlistItem", "lib/types.ts", "WatchlistEntry"),
     ("WatchlistListResponse", "lib/types.ts", "WatchlistResponse"),
     ("MapSnapshotAircraft", "hooks/useMapDataQueries.ts", "Aircraft"),

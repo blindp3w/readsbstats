@@ -220,9 +220,6 @@ app = FastAPI(docs_url=None, redoc_url=None, lifespan=_lifespan)
 app.add_middleware(_RootPathMiddleware)
 app.add_middleware(GZipMiddleware, minimum_size=1000)
 app.add_middleware(_AllowedHostsMiddleware)     # added last = runs first
-# `/static` still serves /api/airspace's bundled GeoJSON and the favicon
-# fallback. The old Jinja JS/CSS subtrees were removed at v2.0.0 cutover.
-app.mount("/static", StaticFiles(directory=BASE_DIR / "static"), name="static")
 
 # ---------------------------------------------------------------------------
 # React SPA mount.  Serves the Vite build from frontend/dist/ at the root of

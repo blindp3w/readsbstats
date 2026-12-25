@@ -8,7 +8,6 @@ avoid a ``cache → api.map → cache`` import cycle.
 from __future__ import annotations
 
 import asyncio
-import logging
 import time
 
 from fastapi import APIRouter, HTTPException, Query, Response
@@ -17,7 +16,6 @@ from .. import cache, config, geo, posenc, rollups, schemas
 from . import _deps
 
 
-log = logging.getLogger("web")
 router = APIRouter()
 
 # Clock-skew tolerance (s) for `/api/map/snapshot?at=` on both ends of the window.

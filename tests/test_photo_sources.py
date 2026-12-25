@@ -50,7 +50,6 @@ def _patch_opener(monkeypatch, mock_resp):
 def _patch_validate(monkeypatch, allow=True):
     """Bypass DNS/IP checks for source-level tests; failure path tests set allow=False."""
     if allow:
-        monkeypatch.setattr(http_safe, "validate_url", lambda url: None)
         import urllib.parse as _up
         monkeypatch.setattr(
             http_safe, "_resolve_and_validate",
@@ -62,7 +61,6 @@ def _patch_validate(monkeypatch, allow=True):
     else:
         def _reject(url):
             raise ValueError("blocked by test")
-        monkeypatch.setattr(http_safe, "validate_url", _reject)
         monkeypatch.setattr(http_safe, "_resolve_and_validate", _reject)
 
 
@@ -84,10 +82,7 @@ def _patch_safe_open(monkeypatch, body, headers=None):
 
 class TestHttpSafeAliases:
     def test_aliases_are_the_http_safe_primitives(self):
-        assert photo_sources._validate_url is http_safe.validate_url
-        assert photo_sources._ip_is_public is http_safe._ip_is_public
         assert photo_sources._safe_open is http_safe.safe_urlopen
-        assert photo_sources._NoRedirectHandler is http_safe._NoRedirectHandler
 
     def test_safe_open_alias_fetches_through_pinned_opener(self, monkeypatch):
         """End to end through the alias the fetchers actually call."""

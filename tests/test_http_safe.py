@@ -40,11 +40,9 @@ def _mock_urllib_resp(body: bytes, headers: dict | None = None, url: str | None 
 
 def _patch_validate(monkeypatch, allow=True, ip="1.1.1.1"):
     """Bypass the resolve+validate step so urllib/httpx-path tests can focus
-    on the post-validation behaviour. Patches both ``validate_url`` (for
-    callers that still use the old API) and ``_resolve_and_validate`` (the
-    new internal helper that returns the parsed URL + addrinfo)."""
+    on the post-validation behaviour. Both paths go through
+    ``_resolve_and_validate``, which returns the parsed URL + addrinfo."""
     if allow:
-        monkeypatch.setattr(http_safe, "validate_url", lambda url: None)
         monkeypatch.setattr(
             http_safe, "_resolve_and_validate",
             lambda url: (
@@ -55,7 +53,6 @@ def _patch_validate(monkeypatch, allow=True, ip="1.1.1.1"):
     else:
         def _reject(url):
             raise ValueError("blocked by test")
-        monkeypatch.setattr(http_safe, "validate_url", _reject)
         monkeypatch.setattr(http_safe, "_resolve_and_validate", _reject)
 
 
@@ -823,7 +820,7 @@ class TestSafeHttpxGet:
                                       "https://example.com/", max_bytes=1024)
 
     def test_non_https_rejected_before_get(self, monkeypatch):
-        # leave validate_url un-patched so it really runs
+        # _resolve_and_validate is not patched, so the real check runs
         called = []
         # If get were called we'd notice
         class TripClient:

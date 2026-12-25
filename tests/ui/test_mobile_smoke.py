@@ -13,7 +13,6 @@ Coverage:
   - CSRF regression: POST /api/watchlist without X-Requested-With → 403
 """
 import json
-import time
 import urllib.parse
 import urllib.request
 

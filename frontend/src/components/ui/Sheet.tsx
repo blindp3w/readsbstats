@@ -8,7 +8,6 @@ import { cn } from '@/lib/cn';
 // but anchored to the screen edge with a slide animation.
 
 export const Sheet = Dlg.Root;
-export const SheetTrigger = Dlg.Trigger;
 export const SheetClose = Dlg.Close;
 
 type Side = 'right' | 'left' | 'top' | 'bottom';

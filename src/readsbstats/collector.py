@@ -131,9 +131,6 @@ _notification_queue: "queue.Queue[tuple | None]" = queue.Queue(
     maxsize=_NOTIFICATION_QUEUE_MAXSIZE
 )
 _consumer_thread: threading.Thread | None = None
-# Back-compat alias for tests that want to assert the dispatch thread is
-# daemon / non-main.
-_notifications_thread: threading.Thread | None = None
 
 
 # True while sd_notify sends fail, so a persistent failure warns once, not on
@@ -396,14 +393,10 @@ def _open_flight(
     lon: float,
     alt: int | None,
     gs,
-    source_type,
     distance_nm: float | None,
     distance_bearing: float | None,
 ) -> int:
     """Insert a new flight row and register it as active. Returns flight_id."""
-    # `source_type` is accepted for call-site symmetry but unused here — the
-    # opening flights row stores no per-fix source; the first _insert_position
-    # records it. Kept rather than churn ~16 callers. (Audit 2026-06-20)
     cur = conn.execute(
         """
         INSERT INTO flights
@@ -830,14 +823,13 @@ def _notification_consumer() -> None:
 
 def start_notification_consumer() -> threading.Thread:
     """Idempotently start the consumer thread.  Returns the thread."""
-    global _consumer_thread, _notifications_thread
+    global _consumer_thread
     if _consumer_thread is not None and _consumer_thread.is_alive():
         return _consumer_thread
     t = threading.Thread(
         target=_notification_consumer, daemon=True, name="tg-dispatch",
     )
     _consumer_thread = t
-    _notifications_thread = t
     t.start()
     return t
 
@@ -1294,7 +1286,7 @@ def _ingest_aircraft(
     if state is None:
         flight_id = _open_flight(
             conn, icao, pos_ts, callsign, registration, aircraft_type,
-            squawk, category, lat, lon, alt_baro, gs, source_type,
+            squawk, category, lat, lon, alt_baro, gs,
             distance_nm, distance_bearing,
         )
         is_new_flight = True
@@ -1304,7 +1296,7 @@ def _ingest_aircraft(
             out.extend(_close_flight(conn, icao))
             flight_id = _open_flight(
                 conn, icao, pos_ts, callsign, registration, aircraft_type,
-                squawk, category, lat, lon, alt_baro, gs, source_type,
+                squawk, category, lat, lon, alt_baro, gs,
                 distance_nm, distance_bearing,
             )
             is_new_flight = True
