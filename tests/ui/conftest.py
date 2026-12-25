@@ -98,7 +98,8 @@ def _wait_for_server(proc: subprocess.Popen, base_url: str, timeout: float) -> N
 # ---------------------------------------------------------------------------
 
 # Set in the test servers, and must never appear in a page or an API answer.
-SECRET_TELEGRAM_TOKEN = "987654321:AAHsentinelTelegramTokenForUiTests"
+# Not shaped like a real token on purpose: secret scanners report those.
+SECRET_TELEGRAM_TOKEN = "fake-bot-id:fake-bot-secret-for-ui-tests"
 SECRET_CHAT_ID = "-100555000111"
 
 
