@@ -12,16 +12,19 @@ locks), and cache state lives in ``cache`` (shared mutable runtime).
 
 from __future__ import annotations
 
+import contextlib
 import os
 import re
 import sqlite3
 import threading
+import time
 import urllib.parse
+from collections.abc import Iterator
 from datetime import datetime, timedelta, timezone
 
 from fastapi import Header, HTTPException
 
-from .. import cleaners, config, database, icao_ranges
+from .. import cache, cleaners, config, database, icao_ranges
 
 
 # ---------------------------------------------------------------------------
@@ -130,6 +133,45 @@ def _csrf_check(x_requested_with: str | None = Header(None)) -> None:
     # weakening it.
     if not x_requested_with or x_requested_with.strip().lower() != "xmlhttprequest":
         raise HTTPException(403, "X-Requested-With: XMLHttpRequest header is required")
+
+
+# ---------------------------------------------------------------------------
+# Heavy cold computes (Stats, Gallery)
+# ---------------------------------------------------------------------------
+
+# Waiting plus computing. Must stay below nginx's proxy_read_timeout (60 s).
+HEAVY_REQUEST_SEC = 50
+
+
+@contextlib.contextmanager
+def heavy_request(gate: cache.ComputeGate) -> Iterator[None]:
+    """Run a heavy compute for a web request: queue at ``gate``, stop the SQL
+    after ``HEAVY_REQUEST_SEC`` and answer 503 + Retry-After in both cases.
+    The next try is faster: SQLite and the OS have read part of the data."""
+    deadline = time.monotonic() + HEAVY_REQUEST_SEC
+    busy = HTTPException(503, "Still computing, try again shortly",
+                         headers={"Retry-After": "5"})
+    try:
+        with gate.request():
+            conn = db()
+            stopped = False
+
+            def out_of_time() -> bool:
+                nonlocal stopped
+                stopped = time.monotonic() > deadline
+                return stopped
+
+            conn.set_progress_handler(out_of_time, 100_000)
+            try:
+                yield
+            except sqlite3.OperationalError:
+                if stopped:
+                    raise busy from None
+                raise
+            finally:
+                conn.set_progress_handler(None, 0)
+    except cache.ComputeBusy:
+        raise busy from None
 
 
 # ---------------------------------------------------------------------------

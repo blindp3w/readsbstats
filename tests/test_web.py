@@ -5342,7 +5342,7 @@ class TestStatsPrewarm:
         # (the sentinel isn't a full StatsResponse).
         assert stats_mod.api_stats(from_ts=None, to_ts=None) is sentinel
 
-    def test_concurrent_all_time_requests_compute_once(self, clear_web_cache, monkeypatch):
+    def test_concurrent_all_time_requests_compute_once(self, client, clear_web_cache, monkeypatch):
         # The all-time path holds _stats_compute_lock so a burst of concurrent
         # "All time" requests runs the ~15-query scan once, not N×.
         import threading

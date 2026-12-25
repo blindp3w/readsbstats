@@ -163,7 +163,7 @@ def api_aircraft_flagged(
     cached = cache._get_cache(cache_key)
     if cached is not None:
         return cached
-    with cache._flagged_compute_lock:
+    with _deps.heavy_request(cache._flagged_compute_lock):
         cached = cache._get_cache(cache_key)
         if cached is not None:
             return cached

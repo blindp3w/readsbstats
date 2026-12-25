@@ -22,10 +22,12 @@ them lazily inside `_prewarm_one` to break what would otherwise be a
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import threading
 import time
 from collections import OrderedDict as _OrderedDict
+from collections.abc import Iterator
 
 log = logging.getLogger("web")
 
@@ -35,16 +37,54 @@ log = logging.getLogger("web")
 # ---------------------------------------------------------------------------
 _cache: "_OrderedDict[str, tuple[float, object]]" = _OrderedDict()
 _CACHE_LOCK = threading.RLock()
-# Serializes computation of the expensive all-time /api/stats payload so a
-# cold-cache thundering herd ("All time" clicked by several users at once) and
-# the hourly prewarmer don't all run the ~15-query scan in parallel. Cold
-# computes of filtered stats:{from}:{to} keys take the same lock (see
-# api/stats.py); warm-cache hits never reach it.
-_stats_compute_lock = threading.Lock()
-# Same single-flight idea for the flagged-gallery scan (api/aircraft.py): the
-# ``flagged:*`` keys are heavy (flag bitmask over two LEFT JOINs), so a burst of
-# identical cold requests computes once.
-_flagged_compute_lock = threading.Lock()
+
+
+class ComputeBusy(Exception):
+    """A request could not get its turn at a heavy compute."""
+
+
+class ComputeGate:
+    """One heavy compute at a time (single-flight; callers re-check the cache).
+
+    ``with gate:`` waits as long as it takes (prewarmer). ``with gate.request():``
+    is for web requests: only a few may wait, and not for long, because every
+    waiting request occupies a worker thread of the pool the whole API shares
+    (A2612-58). The others get ``ComputeBusy`` at once.
+    """
+
+    MAX_WAITING = 4
+    WAIT_SEC = 20
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._places = threading.BoundedSemaphore(self.MAX_WAITING)
+
+    def __enter__(self) -> None:
+        self._lock.acquire()
+
+    def __exit__(self, *_exc) -> None:
+        self._lock.release()
+
+    @contextlib.contextmanager
+    def request(self) -> Iterator[None]:
+        if not self._lock.acquire(blocking=False):
+            if not self._places.acquire(blocking=False):
+                raise ComputeBusy
+            try:
+                if not self._lock.acquire(timeout=self.WAIT_SEC):
+                    raise ComputeBusy
+            finally:
+                self._places.release()
+        try:
+            yield
+        finally:
+            self._lock.release()
+
+
+# /api/stats: all cold computes, filtered and all-time, plus the hourly prewarm.
+_stats_compute_lock = ComputeGate()
+# Flagged gallery (``flagged:*`` keys, api/aircraft.py).
+_flagged_compute_lock = ComputeGate()
 _CACHE_MAX_ENTRIES = 256
 _CACHE_TTLS: dict[str, int] = {
     "stats":        7200,  # 2 h — all-time payload is prewarmed & very stable. Filtered

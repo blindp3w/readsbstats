@@ -1,9 +1,11 @@
 import { useMemo } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, type UseQueryResult } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { apiJson } from '@/lib/api';
 import { errMsg } from '@/lib/errMsg';
+import { heavyQueryRetry } from '@/lib/heavyQuery';
 import { fmtDur } from '@/lib/format';
+import { HeavyQueryNotice } from '@/components/HeavyQueryNotice';
 import { RangePicker, type RangeValue } from '@/components/RangePicker';
 import { useRange } from '@/components/useRange';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/Card';
@@ -66,6 +68,7 @@ export default function StatsPage() {
     queryFn: () => apiJson<StatsResponse>(`stats${qsStr ? '?' + qsStr : ''}`),
     staleTime: 120_000,
     placeholderData: (prev) => prev,
+    ...heavyQueryRetry,
   });
   const polarQ = useQuery<PolarResponse>({
     queryKey: ['stats-polar'],
@@ -82,6 +85,8 @@ export default function StatsPage() {
 
   const stats = statsQ.data;
   const isRefetching = statsQ.isFetching && !statsQ.isLoading;
+  // Nothing to show: hide the numbers instead of rendering zeros (A2612-63).
+  const failed = statsQ.isError && !stats;
 
   // Sparkline series — derived per-KPI from already-fetched data. See plan §
   // "Data flow" for the window→source mapping.
@@ -95,9 +100,12 @@ export default function StatsPage() {
   // queryable), not just the config flag — otherwise an enabled-but-unavailable
   // store renders an empty section whose card would 503 on /api/vdl2/stats.
   const vdl2Available = useVdl2Available();
-  const sections = vdl2Available
-    ? [...STATS_SECTIONS, { id: 'vdl2', label: 'VDL2' }]
+  const shownSections = failed
+    ? STATS_SECTIONS.filter((s) => s.id === 'rankings' || s.id === 'coverage')
     : STATS_SECTIONS;
+  const sections = vdl2Available
+    ? [...shownSections, { id: 'vdl2', label: 'VDL2' }]
+    : shownSections;
 
   return (
     <div
@@ -121,121 +129,127 @@ export default function StatsPage() {
 
       <SectionAnchors sections={sections} />
 
-      {statsQ.isError && (
-        <Alert variant="error">Failed to load stats: {errMsg(statsQ.error)}</Alert>
-      )}
+      <HeavyQueryNotice q={statsQ} />
 
-      <section id="overview" className="space-y-3" aria-labelledby="overview-heading">
-        <h2 id="overview-heading" className="sr-only">
-          Overview
-        </h2>
-        {statsQ.isLoading ? (
-          <KpiSkeletons />
-        ) : (
-          <div className="grid grid-cols-1 gap-3 xs:grid-cols-2 md:grid-cols-4">
-            <KpiCard
-              label="Flights"
-              value={stats?.total_flights ?? 0}
-              prev={stats?.previous_window?.total_flights ?? flightsDelta?.prev ?? null}
-              series={flightsSeries}
-              testid="kpi-flights"
-            />
-            <KpiCard
-              label="Unique aircraft"
-              value={stats?.unique_aircraft ?? 0}
-              prev={stats?.previous_window?.unique_aircraft ?? null}
-              series={uniqueSeries}
-              sublabel={`${(stats?.unique_airlines ?? 0).toLocaleString()} unique airlines`}
-              testid="kpi-unique-aircraft"
-            />
-            <KpiCard
-              label="Position fixes"
-              value={stats?.total_positions ?? 0}
-              prev={stats?.previous_window?.total_positions ?? null}
-              series={positionsSeries}
-              sublabel={
-                stats
-                  ? `${stats.source_breakdown.adsb}% ADS-B · ${stats.source_breakdown.mlat}% MLAT`
-                  : undefined
-              }
-              testid="kpi-positions"
-            />
-            <MaxRangeCard furthest={stats?.furthest_aircraft ?? null} />
-          </div>
-        )}
-
-        {statsQ.isLoading ? (
-          <div className="flex flex-wrap items-center gap-2">
-            {Array.from({ length: 6 }).map((_, i) => (
-              <Skeleton key={i} className="h-9 w-28 rounded-full" />
-            ))}
-          </div>
-        ) : stats ? (
-          <FlagBadgeStrip
-            counts={{
-              military: stats.military_flights,
-              interesting: stats.interesting_flights,
-              anonymous: stats.anonymous_flights,
-              squawks: stats.squawk_counts ?? {},
-            }}
-            window={{ from: range.from, to: range.to }}
-          />
-        ) : null}
-      </section>
-
-      <section id="activity" className="space-y-4" aria-labelledby="activity-heading">
-        <h2 id="activity-heading" className="sr-only">
-          Activity
-        </h2>
-        <div className="grid gap-4 lg:grid-cols-2">
-          <Card data-testid="stats-hourly-card">
-            <CardHeader>
-              <CardTitle>Activity by hour</CardTitle>
-            </CardHeader>
-            <CardContent>
-              {statsQ.isLoading ? (
-                <Skeleton className="h-56 w-full" />
-              ) : (stats?.hourly_distribution?.length ?? 0) === 0 ? (
-                <EmptyChartNote />
-              ) : (
-                <BarChartBlock data={stats?.hourly_distribution ?? []} xKey="hour" yKey="count" />
-              )}
-            </CardContent>
-          </Card>
-
-          <Card data-testid="stats-daily-card">
-            <CardHeader>
-              <CardTitle>Daily unique aircraft</CardTitle>
-            </CardHeader>
-            <CardContent>
-              {statsQ.isLoading ? (
-                <Skeleton className="h-56 w-full" />
-              ) : (stats?.daily_unique_aircraft?.length ?? 0) === 0 ? (
-                <EmptyChartNote />
-              ) : (
-                <BarChartBlock
-                  data={stats?.daily_unique_aircraft ?? []}
-                  xKey="day"
-                  yKey="unique_aircraft"
-                />
-              )}
-            </CardContent>
-          </Card>
-        </div>
-
-        <Card data-testid="stats-heatmap-card">
-          <CardHeader>
-            <CardTitle>Activity heatmap (DOW × hour)</CardTitle>
-          </CardHeader>
-          <CardContent>
+      {!failed && (
+        <>
+          <section id="overview" className="space-y-3" aria-labelledby="overview-heading">
+            <h2 id="overview-heading" className="sr-only">
+              Overview
+            </h2>
             {statsQ.isLoading ? (
-              <Skeleton className="h-40 w-full" />
+              <KpiSkeletons />
             ) : (
-              <ActivityHeatmap rows={stats?.heatmap ?? []} />
+              <div className="grid grid-cols-1 gap-3 xs:grid-cols-2 md:grid-cols-4">
+                <KpiCard
+                  label="Flights"
+                  value={stats?.total_flights ?? 0}
+                  prev={stats?.previous_window?.total_flights ?? flightsDelta?.prev ?? null}
+                  series={flightsSeries}
+                  testid="kpi-flights"
+                />
+                <KpiCard
+                  label="Unique aircraft"
+                  value={stats?.unique_aircraft ?? 0}
+                  prev={stats?.previous_window?.unique_aircraft ?? null}
+                  series={uniqueSeries}
+                  sublabel={`${(stats?.unique_airlines ?? 0).toLocaleString()} unique airlines`}
+                  testid="kpi-unique-aircraft"
+                />
+                <KpiCard
+                  label="Position fixes"
+                  value={stats?.total_positions ?? 0}
+                  prev={stats?.previous_window?.total_positions ?? null}
+                  series={positionsSeries}
+                  sublabel={
+                    stats
+                      ? `${stats.source_breakdown.adsb}% ADS-B · ${stats.source_breakdown.mlat}% MLAT`
+                      : undefined
+                  }
+                  testid="kpi-positions"
+                />
+                <MaxRangeCard furthest={stats?.furthest_aircraft ?? null} />
+              </div>
             )}
-          </CardContent>
-        </Card>
-      </section>
+
+            {statsQ.isLoading ? (
+              <div className="flex flex-wrap items-center gap-2">
+                {Array.from({ length: 6 }).map((_, i) => (
+                  <Skeleton key={i} className="h-9 w-28 rounded-full" />
+                ))}
+              </div>
+            ) : stats ? (
+              <FlagBadgeStrip
+                counts={{
+                  military: stats.military_flights,
+                  interesting: stats.interesting_flights,
+                  anonymous: stats.anonymous_flights,
+                  squawks: stats.squawk_counts ?? {},
+                }}
+                window={{ from: range.from, to: range.to }}
+              />
+            ) : null}
+          </section>
+
+          <section id="activity" className="space-y-4" aria-labelledby="activity-heading">
+            <h2 id="activity-heading" className="sr-only">
+              Activity
+            </h2>
+            <div className="grid gap-4 lg:grid-cols-2">
+              <Card data-testid="stats-hourly-card">
+                <CardHeader>
+                  <CardTitle>Activity by hour</CardTitle>
+                </CardHeader>
+                <CardContent>
+                  {statsQ.isLoading ? (
+                    <Skeleton className="h-56 w-full" />
+                  ) : (stats?.hourly_distribution?.length ?? 0) === 0 ? (
+                    <EmptyChartNote />
+                  ) : (
+                    <BarChartBlock
+                      data={stats?.hourly_distribution ?? []}
+                      xKey="hour"
+                      yKey="count"
+                    />
+                  )}
+                </CardContent>
+              </Card>
+
+              <Card data-testid="stats-daily-card">
+                <CardHeader>
+                  <CardTitle>Daily unique aircraft</CardTitle>
+                </CardHeader>
+                <CardContent>
+                  {statsQ.isLoading ? (
+                    <Skeleton className="h-56 w-full" />
+                  ) : (stats?.daily_unique_aircraft?.length ?? 0) === 0 ? (
+                    <EmptyChartNote />
+                  ) : (
+                    <BarChartBlock
+                      data={stats?.daily_unique_aircraft ?? []}
+                      xKey="day"
+                      yKey="unique_aircraft"
+                    />
+                  )}
+                </CardContent>
+              </Card>
+            </div>
+
+            <Card data-testid="stats-heatmap-card">
+              <CardHeader>
+                <CardTitle>Activity heatmap (DOW × hour)</CardTitle>
+              </CardHeader>
+              <CardContent>
+                {statsQ.isLoading ? (
+                  <Skeleton className="h-40 w-full" />
+                ) : (
+                  <ActivityHeatmap rows={stats?.heatmap ?? []} />
+                )}
+              </CardContent>
+            </Card>
+          </section>
+        </>
+      )}
 
       <section id="rankings" className="space-y-4" aria-labelledby="rankings-heading">
         <h2 id="rankings-heading" className="sr-only">
@@ -243,7 +257,7 @@ export default function StatsPage() {
         </h2>
         {/* Mount ONE layout, not both CSS-hidden: 7 charts at every width
             was wasted work (A2612-23). XL_QUERY mirrors Tailwind's `xl:`. */}
-        {isXl ? (
+        {failed ? null : isXl ? (
           <TopChartMultiples
             loading={statsQ.isLoading}
             top_aircraft_types={stats?.top_aircraft_types}
@@ -273,7 +287,7 @@ export default function StatsPage() {
           Coverage
         </h2>
         <div className="grid gap-4 lg:grid-cols-2">
-          <NewAircraftList data={stats?.new_aircraft} loading={statsQ.isLoading} />
+          {!failed && <NewAircraftList data={stats?.new_aircraft} loading={statsQ.isLoading} />}
           <Card data-testid="stats-polar-card">
             <CardHeader>
               <CardTitle>Polar range</CardTitle>
@@ -281,6 +295,8 @@ export default function StatsPage() {
             <CardContent>
               {polarQ.isLoading ? (
                 <Skeleton className="h-64 w-full" />
+              ) : polarQ.isError && !polarQ.data ? (
+                <Alert variant="error">Failed to load: {errMsg(polarQ.error)}</Alert>
               ) : (
                 <PolarRange buckets={polarQ.data?.buckets} />
               )}
@@ -298,14 +314,16 @@ export default function StatsPage() {
         </section>
       )}
 
-      <AboutReceiverFooter
-        totalFlights={stats?.lifetime?.total_flights}
-        uniqueAirlines={stats?.lifetime?.unique_airlines}
-        totalPositions={stats?.lifetime?.total_positions}
-        dbSizeBytes={stats?.lifetime?.db_size_bytes}
-        oldestFlight={stats?.lifetime?.oldest_flight}
-        sourceBreakdown={stats?.lifetime?.source_breakdown}
-      />
+      {!failed && (
+        <AboutReceiverFooter
+          totalFlights={stats?.lifetime?.total_flights}
+          uniqueAirlines={stats?.lifetime?.unique_airlines}
+          totalPositions={stats?.lifetime?.total_positions}
+          dbSizeBytes={stats?.lifetime?.db_size_bytes}
+          oldestFlight={stats?.lifetime?.oldest_flight}
+          sourceBreakdown={stats?.lifetime?.source_breakdown}
+        />
+      )}
     </div>
   );
 }
@@ -424,10 +442,9 @@ function BarChartBlock({
 function Records({
   q,
 }: {
-  q: { data: RecordsResponse | undefined; isLoading: boolean; isError: boolean };
+  q: Pick<UseQueryResult<RecordsResponse>, 'data' | 'isLoading' | 'isError' | 'error'>;
 }) {
   const { fmtAlt, fmtSpd, fmtDist, fmtTs } = useFormat();
-  if (q.isError) return null;
   return (
     <Card data-testid="stats-records-card">
       <CardHeader>
@@ -436,7 +453,9 @@ function Records({
       <CardContent>
         {q.isLoading ? (
           <Skeleton className="h-24 w-full" />
-        ) : !q.data ? null : (
+        ) : !q.data ? (
+          q.isError && <Alert variant="error">Failed to load: {errMsg(q.error)}</Alert>
+        ) : (
           <div className="grid gap-3 xs:grid-cols-2 md:grid-cols-4">
             <RecordCell
               label="Furthest"
