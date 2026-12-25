@@ -78,7 +78,7 @@ echo "Directories ready"
 # set (scripts/lock_requirements.sh); the same two steps as update.sh.
 if [[ ! -f "$APP_DIR/venv/bin/activate" ]]; then
   echo "Creating Python virtualenv…"
-  $PYTHON -m venv "$APP_DIR/venv"
+  $PYTHON -I -m venv "$APP_DIR/venv"
 fi
 fetch_wheels "$APP_DIR/venv" "$SRC_DIR" || exit 1
 

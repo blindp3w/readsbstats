@@ -30,8 +30,9 @@ upgrading; setting `RSBS_ALLOWED_HOSTS` is recommended.
 - **The build tools are pinned too.** pip and setuptools come from the hashed
   `requirements-build.lock`; before, each deploy fetched the latest setuptools and
   ran it as root.
-- **Photos are looked up only for aircraft that this receiver has seen**, not for
-  every airframe in the aircraft database.
+- **Photos are looked up only for aircraft that this receiver has seen** or that
+  airplanes.live reported near it, not for every airframe in the aircraft
+  database.
 
 ### Fixed
 

@@ -28,7 +28,7 @@ def _csv_text(value: str | None) -> str:
     from whoever transmits them; a leading ' makes it plain text (OWASP)."""
     if not value:
         return ""
-    return f"'{value}" if value[0] in "=+-@\t\r" else value
+    return f"'{value}" if value[0] in "=+-@\t\r\n" else value
 
 
 def _position_row_dict(row) -> dict:

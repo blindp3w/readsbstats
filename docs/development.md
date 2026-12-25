@@ -114,7 +114,7 @@ RSBS_AIRCRAFT_JSON=/tmp/rsbs_sim.json RSBS_DB_PATH=./db/history.db \
 ## Running tests
 
 ```bash
-.venv/bin/pytest                                              # 4511 Python tests
+.venv/bin/pytest                                              # 4516 Python tests
 ( cd frontend && npm test )                                   # 979 Vitest tests
 
 # Coverage (CI gates the backend at 93%; frontend report is informational)

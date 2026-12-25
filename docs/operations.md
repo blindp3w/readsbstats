@@ -432,7 +432,8 @@ trust model is "bind to loopback, sit behind nginx on a trusted LAN."
   browser on your LAN then lets the page read the API. To stop this, list the
   names you use in `RSBS_ALLOWED_HOSTS` (for example `your-pi.local`) and
   restart `readsbstats-web`. Access by IP address keeps working, because such an
-  attack needs a domain name.
+  attack needs a domain name. The proxy must pass on the browser's `Host` header,
+  as `nginx-readsbstats.conf` does; without that every request looks local.
 - **The optional MCP server** (`readsbstats-mcp`, port 8765) is off by default. When enabled, it is the only way an LLM client should reach the data. It has its own per-client bearer tokens, scopes and limits, and it calls the web API on loopback only. Bind it to loopback or a VPN address, allow the port only from the intended clients, and never expose it to the internet. See [MCP server](mcp.md).
 
 **If you expose the UI beyond a trusted LAN**, put an authenticating layer in

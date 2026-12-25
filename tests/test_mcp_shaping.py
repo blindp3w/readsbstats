@@ -454,6 +454,13 @@ class TestMisc:
         assert out == {"thumbnail_url": "https://t.example/a.jpg", "link_url": "https://l.example/x",
                        "photographer": "Jan K", "is_type_photo": False}
 
+    @pytest.mark.parametrize("hidden", ["\u200b", "\u202e", "\U000e0049"])
+    def test_photo_url_with_hidden_characters_is_dropped(self, hidden):
+        out = shaping.shape_photo({"thumbnail_url": "https://t.example/a.jpg",
+                                   "link_url": f"https://l.example/{hidden}x"})
+        assert out["thumbnail_url"] == "https://t.example/a.jpg"
+        assert "link_url" not in out
+
     def test_photo_none_or_no_urls(self):
         assert shaping.shape_photo(None) == {"photo": None}
         assert shaping.shape_photo({"thumbnail_url": "javascript:alert(1)"}) == {"photo": None}

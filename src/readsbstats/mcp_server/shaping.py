@@ -427,6 +427,8 @@ def _https(value: Any) -> str | None:
         return None
     if not value.startswith("https://") or any(c.isspace() or ord(c) < 0x20 for c in value):
         return None
+    if cleaners.strip_invisible(value) != value:
+        return None
     return value
 
 

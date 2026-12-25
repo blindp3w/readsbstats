@@ -52,7 +52,7 @@ The bot only responds to the configured `RSBS_TELEGRAM_CHAT_ID`.
 
 ### Service failure alert
 
-`notify-telegram@.service` fires automatically via systemd `OnFailure=` when a readsbstats service fails: the collector, the web server, VDL2 ingest, the MCP server, the weekly database update or an integrity check. It fires on every failed run, also when systemd restarts the service, so a crash loop sends about five messages before systemd gives up. The alert includes the last 30 lines of `systemctl status`. Reads `RSBS_TELEGRAM_TOKEN` / `RSBS_TELEGRAM_CHAT_ID` from `/etc/readsbstats/readsbstats.env`; without them the alert is not sent.
+`notify-telegram@.service` fires automatically via systemd `OnFailure=` when a readsbstats service fails: the collector, the web server, VDL2 ingest, the MCP server, the weekly database update or an integrity check. It fires on every failed run, also when systemd restarts the service, so a crash loop sends about five messages before systemd gives up. The alert includes the first 30 lines of `systemctl status`. Reads `RSBS_TELEGRAM_TOKEN` / `RSBS_TELEGRAM_CHAT_ID` from `/etc/readsbstats/readsbstats.env`; without them the alert is not sent.
 
 ### Photo delivery
 

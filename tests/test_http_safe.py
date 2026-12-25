@@ -1215,8 +1215,7 @@ class TestUnsafeURLErrorRedaction:
         with pytest.raises(urllib.error.HTTPError) as ei:
             http_safe._NoRedirectHandler().redirect_request(
                 req, None, 302, "Found", {}, self.LOCATIONS[0][0])
-        assert "https://www.evil.example" in str(ei.value)
-        assert "52.24199" not in str(ei.value) and "s3cret" not in str(ei.value)
+        assert ei.value.msg == "redirect blocked (would go to https://www.evil.example)"
 
     def test_httpx_stream_redirect_message(self, monkeypatch):
         _patch_validate(monkeypatch)

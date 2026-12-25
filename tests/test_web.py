@@ -525,7 +525,7 @@ class TestApiFlightsExport:
         return next(csv.DictReader(r.text.splitlines()))
 
     @pytest.mark.parametrize("text", [
-        "=1+1", "+1", "-1", "@SUM(A1)", "\t=1", "\r=1"])
+        "=1+1", "+1", "-1", "@SUM(A1)", "\t=1", "\r=1", "\n=1"])
     def test_csv_text_cells_cannot_start_a_formula(self, client, db_conn, text):
         """A2612-77: a spreadsheet runs a cell that starts with one of these
         characters. The callsign and type texts come from other people."""

@@ -9,6 +9,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -629,10 +630,23 @@ class TestPythonDeps:
         proc, _, _ = _run(tmp_path, self._both(tmp_path), extra_env=env)
         assert proc.returncode == 0, proc.stderr
         download = self._calls(tmp_path)[0]
-        assert download.startswith("-m pip download ")
+        assert download.startswith("-I -m pip download ")
         for part in ("--require-hashes", "--only-binary=:all:",
                      "-r /src/requirements-build.lock", "-r /src/requirements.lock"):
             assert part in download
+
+    def test_a_module_in_the_current_directory_is_not_run(self, tmp_path):
+        """`python -m pip` alone runs ./pip/ of the directory that root happens
+        to be in, for example one planted in /tmp."""
+        env = self._venv(tmp_path)
+        python = tmp_path / "app" / "venv" / "bin" / "python"
+        python.write_text(f"#!/usr/bin/env bash\nexec '{sys.executable}' \"$@\"\n")
+        for name in ("pip", "ssl"):
+            (tmp_path / f"{name}.py").write_text(f"open('{tmp_path}/planted', 'w')\n")
+        _run(tmp_path, f"cd '{tmp_path}'; {self._both(tmp_path)}", extra_env=env)
+        _run(tmp_path, f"cd '{tmp_path}'; WHEEL_DIR=/none install_python_deps '{tmp_path}/app'",
+             extra_env=env)
+        assert not (tmp_path / "planted").exists()
 
     def test_installs_offline_from_the_downloaded_wheels(self, tmp_path):
         env = self._venv(tmp_path)
@@ -641,7 +655,7 @@ class TestPythonDeps:
         build, deps, package, check = self._calls(tmp_path)[1:]
         wheels = (tmp_path / "dir").read_text().strip()
         for call in (build, deps, package):
-            assert call.startswith("-m pip install ")
+            assert call.startswith("-I -m pip install ")
             assert "--no-index" in call, "an install must never reach the network"
             assert f"--find-links {wheels}" in call
         assert (tmp_path / "seen").read_text().strip() == "x.whl"
@@ -652,7 +666,7 @@ class TestPythonDeps:
         # setuptools that the first step installed.
         assert "--no-build-isolation" in package and "--no-deps" in package
         assert package.endswith(f"-e {tmp_path}/app")
-        assert check == "-m pip check"
+        assert check == "-I -m pip check"
 
     def test_a_failed_download_stops_with_nothing_changed(self, tmp_path):
         env = self._venv(tmp_path)
@@ -688,7 +702,8 @@ class TestPythonDeps:
         bindir = tmp_path / "bin"
         bindir.mkdir()
         (bindir / "sqlite3").write_text(
-            "#!/usr/bin/env bash\nf=\"${*##*INTO \\'}\"; echo part > \"${f%\\'*}\"; exit 1\n")
+            "#!/usr/bin/env bash\n" + _OUT_FROM_SQL
+            + f'echo part > "$out" && touch "{tmp_path}/wrote"; exit 1\n')
         (bindir / "sqlite3").chmod(0o755)
         env = {**env, "PATH": f"{bindir}:{os.environ['PATH']}", "BACKUP_MARGIN_KB": "0"}
         proc, _, _ = _run(
@@ -696,6 +711,7 @@ class TestPythonDeps:
                       f"backup_database '{d}/history.db' || exit 1", extra_env=env)
         assert proc.returncode == 1
         assert "backup failed" in proc.stderr
+        assert (tmp_path / "wrote").exists()        # there was a partial file
         assert [p.name for p in d.iterdir()] == ["history.db"]
         assert list((tmp_path / "wheels").iterdir()) == []
 
@@ -710,7 +726,7 @@ def test_update_downloads_before_it_changes_anything():
 
 def test_install_downloads_before_it_copies_code():
     text = (ROOT / "scripts" / "install.sh").read_text()
-    venv = text.index('-m venv "$APP_DIR/venv"')
+    venv = text.index('$PYTHON -I -m venv "$APP_DIR/venv"')
     fetch = text.index('\nfetch_wheels "$APP_DIR/venv" "$SRC_DIR" || exit 1\n')
     copy = text.index("rsync -a --delete")
     assert venv < fetch < copy < text.index('\ninstall_python_deps "$APP_DIR" || exit 1\n')

@@ -190,13 +190,14 @@ _deploy_cleanup() {
 # private temporary directory, checked against the hashes. Runs BEFORE anything
 # is changed: without network, or with a wrong hash, the deploy stops while the
 # old code still has its old libraries (A2612-70). Wheels only, so no
-# third-party build code runs as root.
+# third-party build code runs as root. python -I: without it, `-m pip` runs a
+# ./pip/ from the current directory, which may be /tmp.
 fetch_wheels() {
   local venv="${1-}" src="${2-}"
   WHEEL_DIR="$(mktemp -d "${TMPDIR:-/tmp}/rsbs-wheels.XXXXXX")" || return 1
   trap _deploy_cleanup EXIT
   echo "==> Downloading Python packages"
-  if ! "$venv/bin/python" -m pip download -q --disable-pip-version-check \
+  if ! "$venv/bin/python" -I -m pip download -q --disable-pip-version-check \
       --require-hashes --only-binary=:all: -d "$WHEEL_DIR" \
       -r "$src/requirements-build.lock" -r "$src/requirements.lock"; then
     echo "ERROR: could not download the Python packages; nothing was changed" >&2
@@ -215,7 +216,7 @@ fetch_wheels() {
 # requires fastapi==<old>" on every bump. `pip check` is the real check.
 install_python_deps() {
   local app="${1-}"
-  local -a pip=("$app/venv/bin/python" -m pip)
+  local -a pip=("$app/venv/bin/python" -I -m pip)
   local -a offline=(install -q --no-index --find-links "$WHEEL_DIR")
   if ! "${pip[@]}" "${offline[@]}" --require-hashes -r "$app/requirements-build.lock" \
       || ! "${pip[@]}" "${offline[@]}" --require-hashes --no-warn-conflicts -r "$app/requirements.lock" \
