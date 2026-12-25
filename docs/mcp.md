@@ -18,6 +18,8 @@ The server speaks MCP over Streamable HTTP (stateless, JSON responses) on port 8
 
 ## Enable it
 
+The service needs systemd 250 or newer (`systemctl --version`). Ubuntu 22.04 has 249, where the service cannot find its tokens file.
+
 **1. Create a token on the client host.** Generate the token where the client runs, store it in the client's secret store, and compute its hash. Only the hash goes to the receiver.
 
 ```bash
