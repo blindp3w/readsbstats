@@ -74,7 +74,10 @@ createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <ErrorBoundary>
       <QueryClientProvider client={queryClient}>
-        <RouterProvider router={router} />
+        {/* Filter boxes hold their text in the URL. As a transition the new URL
+            would reach a box only after React had put the old text back, and the
+            caret would jump to the end. */}
+        <RouterProvider router={router} useTransitions={false} />
         <Toaster theme="dark" richColors position="top-right" />
       </QueryClientProvider>
     </ErrorBoundary>
