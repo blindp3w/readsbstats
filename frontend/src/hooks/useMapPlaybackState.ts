@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { useFormat } from '@/hooks/useFormat';
 import { type Mode } from '@/components/map/MapModeControl';
 import { type PlaybackSpeed } from '@/components/map/MapRewindControls';
@@ -14,6 +15,7 @@ import {
 } from '@/lib/mapTime';
 
 export const PLAYBACK_TICK_MS = 1000; // 1 s real time per tick
+export const MAP_SNAPSHOT_KEY = 'map-snapshot';
 
 // HIST default time-of-day when the user picks a date without touching the
 // time picker. Noon catches the busy mid-day window for most receivers.
@@ -29,6 +31,9 @@ export interface MapPlaybackState {
   histAtRaw: number | null;
   maxRewindSec: number;
   playing: boolean;
+  // Since the last manual jump the position only moved by playback: show the
+  // previous snapshot until the next one arrives.
+  keepPicture: boolean;
   speed: PlaybackSpeed;
   nowSec: number;
   // setters surfaced for the page's command-bar wiring
@@ -56,6 +61,7 @@ export interface MapPlaybackState {
 // query key) — breaking the settings↔playback↔data cycle.
 export function useMapPlaybackState(maxRewindSec: number): MapPlaybackState {
   const { fmtTs } = useFormat();
+  const queryClient = useQueryClient();
 
   // ── core state ─────────────────────────────────────────────────────────
   const [mode, setMode] = useState<Mode>('live');
@@ -63,8 +69,19 @@ export function useMapPlaybackState(maxRewindSec: number): MapPlaybackState {
   const [histAtRaw, setHistAt] = useState<number | null>(null);
 
   // ── playback ──────────────────────────────────────────────────────────
-  const [playing, setPlaying] = useState(false);
+  const [playing, setPlayingRaw] = useState(false);
+  const [keepPicture, setKeepPicture] = useState(false);
   const [speed, setSpeed] = useState<PlaybackSpeed>(1);
+
+  const setPlaying: MapPlaybackState['setPlaying'] = (next) => {
+    setPlayingRaw(next);
+    setKeepPicture(true); // stays on after a pause: that fetch may still run
+  };
+  // Every jump by hand goes through here.
+  const stopForJump = () => {
+    setPlayingRaw(false);
+    setKeepPicture(false);
+  };
 
   // `nowSec` (epoch seconds) drives the scrubber bounds. It must advance over
   // real time so the user can always scrub up to the present, but reading
@@ -91,17 +108,24 @@ export function useMapPlaybackState(maxRewindSec: number): MapPlaybackState {
   useEffect(() => {
     if (!playing) return;
     if (mode === 'live') return;
+    let ticks = 0;
     const id = window.setInterval(() => {
+      // A slow server must not collect requests: wait for the running one, then
+      // move by the whole time that has passed, which keeps the speed.
+      ticks += 1;
+      if (queryClient.isFetching({ queryKey: [MAP_SNAPSHOT_KEY] }) > 0) return;
+      const elapsedSec = ticks * (PLAYBACK_TICK_MS / 1000);
+      ticks = 0;
       if (mode === 'rewind') {
         setRewindOffsetSec((v) => {
           // Viewed time = now - offset, and `now` already advances 1 s/s, so
           // the offset only shrinks by the EXTRA (speed - 1) s per real second:
           // 1x = real time at a constant lag (never catches up by itself),
           // 2x/5x/10x close the gap at 1/4/9 s per second. (A2611-21)
-          const next = Math.max(0, v - (speed - 1) * (PLAYBACK_TICK_MS / 1000));
+          const next = Math.max(0, v - (speed - 1) * elapsedSec);
           if (next === 0) {
             // Reached now — switch back to live and stop the timer.
-            setPlaying(false);
+            setPlayingRaw(false);
             setMode('live');
           }
           return next;
@@ -117,9 +141,9 @@ export function useMapPlaybackState(maxRewindSec: number): MapPlaybackState {
         setHistAt((v) => {
           if (v == null) return v;
           const nowSec = Math.floor(Date.now() / 1000);
-          const next = v + speed * (PLAYBACK_TICK_MS / 1000);
+          const next = v + speed * elapsedSec;
           if (next >= nowSec) {
-            setPlaying(false);
+            setPlayingRaw(false);
             setMode('live');
             return nowSec;
           }
@@ -128,7 +152,7 @@ export function useMapPlaybackState(maxRewindSec: number): MapPlaybackState {
       }
     }, PLAYBACK_TICK_MS);
     return () => window.clearInterval(id);
-  }, [playing, mode, speed, maxRewindSec]);
+  }, [playing, mode, speed, maxRewindSec, queryClient]);
 
   // ── mode-transition side effects ──────────────────────────────────────
   const handleModeChange = (next: Mode) => {
@@ -138,7 +162,7 @@ export function useMapPlaybackState(maxRewindSec: number): MapPlaybackState {
     if (next === 'live') {
       setRewindOffsetSec(0);
       setHistAt(null);
-      setPlaying(false);
+      stopForJump();
       setMode('live');
       return;
     }
@@ -150,7 +174,7 @@ export function useMapPlaybackState(maxRewindSec: number): MapPlaybackState {
         setRewindOffsetSec(Math.min(oldestOffsetSec(maxRewindSec), Math.max(0, nowSec - histAt)));
         setHistAt(null);
       }
-      setPlaying(false);
+      stopForJump();
       setMode('rewind');
       return;
     }
@@ -163,7 +187,7 @@ export function useMapPlaybackState(maxRewindSec: number): MapPlaybackState {
       // Default to 1h ago so the map renders immediately on entry.
       setHistAt(nowSec - 3600);
     }
-    setPlaying(false);
+    stopForJump();
     setMode('hist');
   };
 
@@ -174,12 +198,16 @@ export function useMapPlaybackState(maxRewindSec: number): MapPlaybackState {
   const onHistDateChange = (nextISO: string) => {
     const time = histAt != null ? unixToHHMM(histAt) : `${pad2(HIST_DEFAULT_HOUR)}:00`;
     const composed = composeUnix(nextISO, time);
-    if (composed != null) setHistAt(clampHist(composed, nowSec, maxRewindSec));
+    if (composed == null) return;
+    setHistAt(clampHist(composed, nowSec, maxRewindSec));
+    stopForJump();
   };
   const onHistTimeChange = (nextHHMM: string) => {
     const date = histAt != null ? unixToISO(histAt) : unixToISO(nowSec);
     const composed = composeUnix(date, nextHHMM);
-    if (composed != null) setHistAt(clampHist(composed, nowSec, maxRewindSec));
+    if (composed == null) return;
+    setHistAt(clampHist(composed, nowSec, maxRewindSec));
+    stopForJump();
   };
 
   // ── Scrubber bounds + label per mode ──────────────────────────────────
@@ -193,7 +221,8 @@ export function useMapPlaybackState(maxRewindSec: number): MapPlaybackState {
         scrubMin: min,
         scrubMax: max,
         scrubValue: Math.max(min, Math.min(max, histAt)),
-        rewindLabel: fmtTs(histAt),
+        // The snapshot was loaded for the raw time; histAt drifts while parked.
+        rewindLabel: fmtTs(histAtRaw),
       };
     }
     // rewind (or hist with no date — won't show Row 2 but compute anyway)
@@ -203,7 +232,7 @@ export function useMapPlaybackState(maxRewindSec: number): MapPlaybackState {
       scrubValue: rewindOffsetSec,
       rewindLabel: describeRewind(rewindOffsetSec),
     };
-  }, [mode, histAt, rewindOffsetSec, maxRewindSec, nowSec, fmtTs]);
+  }, [mode, histAt, histAtRaw, rewindOffsetSec, maxRewindSec, nowSec, fmtTs]);
 
   // ── Bar callbacks ─────────────────────────────────────────────────────
   const onScrubChange = (next: number) => {
@@ -212,7 +241,7 @@ export function useMapPlaybackState(maxRewindSec: number): MapPlaybackState {
     } else if (mode === 'hist') {
       setHistAt(clampHist(next, nowSec, maxRewindSec));
     }
-    setPlaying(false);
+    stopForJump();
   };
   const onSeek = (deltaSec: number) => {
     if (mode === 'rewind') {
@@ -225,12 +254,13 @@ export function useMapPlaybackState(maxRewindSec: number): MapPlaybackState {
       // parking at the oldest edge the raw value lags behind it.
       if (histAt != null) setHistAt(clampHist(histAt - deltaSec, nowSec, maxRewindSec));
     }
+    stopForJump();
   };
   const onJumpNow = () => {
     setRewindOffsetSec(0);
     setHistAt(null);
     setMode('live');
-    setPlaying(false);
+    stopForJump();
   };
 
   return {
@@ -240,6 +270,7 @@ export function useMapPlaybackState(maxRewindSec: number): MapPlaybackState {
     histAtRaw,
     maxRewindSec,
     playing,
+    keepPicture,
     speed,
     nowSec,
     setSpeed,

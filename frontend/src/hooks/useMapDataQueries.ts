@@ -4,7 +4,7 @@ import { apiJson } from '@/lib/api';
 import { clampHist } from '@/lib/mapTime';
 import { type MapWindow } from '@/components/map/MapCommandBar';
 import { type Mode } from '@/components/map/MapModeControl';
-import { PLAYBACK_TICK_MS } from '@/hooks/useMapPlaybackState';
+import { MAP_SNAPSHOT_KEY, PLAYBACK_TICK_MS } from '@/hooks/useMapPlaybackState';
 import { useVdl2Available } from '@/hooks/useVdl2Enabled';
 import type { Vdl2ActiveResponse, Vdl2PositionsResponse } from '@/lib/types';
 import { VDL2_MAP_WINDOW_MIN } from '@/lib/vdl2Points';
@@ -63,6 +63,7 @@ export interface MapDataPlayback {
   histAtRaw?: number | null;
   maxRewindSec?: number;
   playing: boolean;
+  keepPicture?: boolean;
   speed: number;
 }
 
@@ -91,7 +92,7 @@ export interface MapDataQueries {
 // verbatim from pages/Map.tsx. Takes `playback` because the snapshot query
 // key + queryFn derive from mode/rewindOffsetSec/histAt.
 export function useMapDataQueries(playback: MapDataPlayback): MapDataQueries {
-  const { mode, rewindOffsetSec, histAt, playing, speed } = playback;
+  const { mode, rewindOffsetSec, histAt, playing, keepPicture, speed } = playback;
   const histAtKey = playback.histAtRaw !== undefined ? playback.histAtRaw : histAt;
   const maxRewindSec = playback.maxRewindSec;
 
@@ -121,7 +122,7 @@ export function useMapDataQueries(playback: MapDataPlayback): MapDataQueries {
     // HIST keys on the raw time: the exposed histAt is re-clamped on every
     // nowSec tick at the oldest edge, which would refetch (and blank the map,
     // no placeholderData outside Live) every 10 s while parked (A2612-09).
-    queryKey: ['map-snapshot', mode, mode === 'rewind' ? rewindOffsetSec : null, histAtKey ?? null],
+    queryKey: [MAP_SNAPSHOT_KEY, mode, mode === 'rewind' ? rewindOffsetSec : null, histAtKey ?? null],
     queryFn: () => {
       const qs = new URLSearchParams({ trail: '20' });
       let at: number | null = null;
@@ -148,13 +149,12 @@ export function useMapDataQueries(playback: MapDataPlayback): MapDataQueries {
           ? PLAYBACK_TICK_MS
           : false,
     refetchIntervalInBackground: false,
-    // Only fall back to stale data in Live mode (smooth 10s polling). In
-    // Rewind / HIST modes the queryKey changes on every scrub, and
-    // placeholderData would hold the previous timestamp's aircraft on
-    // screen while the new one loads — long enough for the user to see
-    // markers from BOTH snapshots overlap briefly, which reads as the
-    // same physical aircraft appearing at two different positions.
-    placeholderData: mode === 'live' ? (prev) => prev : undefined,
+    // Live polls and playback keep the previous snapshot until the next one
+    // arrives; otherwise the map would blink on every tick and an open aircraft
+    // panel would close (A2612-61). After a manual jump the previous moment is
+    // cleared at once: markers from two moments would look like one aircraft
+    // in two places.
+    placeholderData: mode === 'live' || keepPicture ? (prev) => prev : undefined,
     staleTime: 5_000,
     enabled: snapshotEnabled,
   });
