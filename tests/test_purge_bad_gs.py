@@ -765,6 +765,26 @@ class TestMain:
         check.close()
         assert max_gs == 400.0
 
+    def test_apply_backs_up_the_untouched_data_first(self, monkeypatch):
+        insert_aircraft_db(self.conn, "aabbcc", flags=0)
+        fid = insert_flight(self.conn, icao="aabbcc", max_gs=800)
+        insert_pos(self.conn, fid, 1000, 52.0, 21.0, gs=800)
+        self.conn.commit()
+
+        monkeypatch.setattr("sys.argv", ["purge_bad_gs.py", "--db", self.db_path, "--apply"])
+        main()
+
+        backups = [f for f in os.listdir(self.tmpdir) if f.startswith("test.db.backup-")]
+        assert len(backups) == 1
+        backup = os.path.join(self.tmpdir, backups[0])
+        copy = sqlite3.connect(backup)
+        try:
+            assert copy.execute("SELECT max_gs FROM flights").fetchone()[0] == 800
+        finally:
+            copy.close()
+            os.unlink(backup)
+        assert self.conn.execute("SELECT max_gs FROM flights").fetchone()[0] is None
+
     def test_no_bad_gs_prints_clean(self, monkeypatch, capsys):
         """When no implausible gs found, prints a clean message."""
         insert_aircraft_db(self.conn, "aabbcc", flags=0)

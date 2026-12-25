@@ -316,6 +316,18 @@ class TestApplyPurge:
         max_gs = self.conn.execute("SELECT max_gs FROM flights WHERE id = ?", (fid,)).fetchone()[0]
         assert max_gs == pytest.approx(410.7)
 
+    def test_orphan_value_does_not_bring_back_a_purged_spike(self):
+        """The orphan scan runs before the purge, so for a flight in both sets
+        its value still counts the spike that has just been removed."""
+        fid = insert_flight(self.conn, max_gs=771.3)
+        insert_pos(self.conn, fid, 1000, 90.0)
+        spike = insert_pos(self.conn, fid, 1007, 700.0)
+
+        apply_purge(self.conn, {fid: [spike]}, {fid: 700.0})
+
+        max_gs = self.conn.execute("SELECT max_gs FROM flights WHERE id = ?", (fid,)).fetchone()[0]
+        assert max_gs == pytest.approx(90.0)
+
 
 # ---------------------------------------------------------------------------
 # scan_statistical_outliers

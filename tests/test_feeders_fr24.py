@@ -120,3 +120,41 @@ class TestFR24StreamingCap:
         # Lock the cap value so a future "let's just bump it a bit" change
         # surfaces in code review.
         assert feeders._FR24_MAX_BYTES == 256 * 1024
+
+
+def test_redirect_is_not_followed():
+    """The status URL is checked to be on loopback; a redirect would leave
+    that check behind. Uses a real server and the real httpx client."""
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    asked = []
+
+    class _Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            asked.append(self.path)
+            if self.path == "/monitor.json":
+                self.send_response(302)
+                self.send_header("Location", "/elsewhere")
+                self.end_headers()
+                return
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b'{"build_version": "1.0"}')
+
+        def log_message(self, *a):
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), _Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    base = f"http://127.0.0.1:{server.server_port}"
+    try:
+        assert run_async(feeders._feeder_details_fr24(f"{base}/elsewhere")) == [("Version", "1.0")]
+        asked.clear()
+        assert run_async(feeders._feeder_details_fr24(f"{base}/monitor.json")) == []
+        assert asked == ["/monitor.json"]
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join()

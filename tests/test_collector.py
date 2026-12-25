@@ -3233,6 +3233,18 @@ class TestRunMaintenance:
         from readsbstats import collector
         collector._run_maintenance(self.conn)   # must not raise
 
+    def test_run_maintenance_prunes_the_fine_grid(self):
+        """Nothing else removes old 0.01-degree cells: without this call
+        grid_daily grows for ever."""
+        from readsbstats import collector
+        old = int(time.time()) // 86400 - config.GRID_FINE_RETENTION_DAYS - 1
+        self.conn.execute(
+            "INSERT INTO grid_daily (scale, day, lat_b, lon_b, w) VALUES (100, ?, 1, 1, 1)", (old,))
+        self.conn.commit()
+        collector._run_maintenance(self.conn)
+        assert self.conn.execute("SELECT COUNT(*) FROM grid_daily").fetchone()[0] == 0
+        assert not self.conn.in_transaction
+
 
 # ---------------------------------------------------------------------------
 # _poll edge cases — ground altitude and emergency squawks

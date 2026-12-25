@@ -74,6 +74,22 @@ def test_migrate_v6_end_to_end(tmp_path):
         conn.close()
 
 
+def test_deleting_a_flight_after_the_migration_deletes_its_positions(tmp_path):
+    """The retention purge deletes flights only and leaves the positions to
+    ON DELETE CASCADE, which the rebuilt table must still have."""
+    path = str(tmp_path / "cascade.db")
+    _make_v5(path)
+    migrate(path)
+    conn = database.connect(path)
+    try:
+        assert conn.execute("SELECT COUNT(*) FROM positions").fetchone()[0] == 3
+        with conn:
+            conn.execute("DELETE FROM flights")
+        assert conn.execute("SELECT COUNT(*) FROM positions").fetchone()[0] == 0
+    finally:
+        conn.close()
+
+
 def test_migrate_v6_is_idempotent(tmp_path):
     path = str(tmp_path / "prod2.db")
     _make_v5(path)
