@@ -32,7 +32,7 @@ export const ToggleGroupItem = forwardRef<
       'min-h-[36px] min-w-[44px] md:min-h-[28px]',
       'text-[var(--color-text-dim)] hover:bg-[var(--color-surface-2)] hover:text-[var(--color-text)]',
       'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)]',
-      'data-[state=on]:bg-[var(--color-accent)] data-[state=on]:text-white',
+      'data-[state=on]:bg-[var(--color-accent-fill)] data-[state=on]:text-white',
       'data-[disabled]:cursor-not-allowed data-[disabled]:opacity-50',
       className,
     )}

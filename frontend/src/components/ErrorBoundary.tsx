@@ -44,7 +44,7 @@ export class ErrorBoundary extends Component<Props, State> {
           <button
             type="button"
             onClick={this.reset}
-            className="rounded bg-[var(--color-accent)] px-3 py-1 text-sm text-white hover:opacity-90"
+            className="rounded bg-[var(--color-accent-fill)] px-3 py-1 text-sm text-white hover:opacity-90"
           >
             Try again
           </button>

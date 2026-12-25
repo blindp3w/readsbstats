@@ -18,6 +18,9 @@
 
   --color-accent: #5b9af9;
   --color-accent-hover: #74a9fb;
+  /* Backgrounds under white text: --color-accent is too light for that (2.8:1). */
+  --color-accent-fill: #2b6cd6;
+  --color-accent-fill-hover: #245cb8;
   --color-success: #22c55e;
   --color-warn: #eab308;
   --color-orange: #f97316;

@@ -209,7 +209,7 @@ function ScrollColumn({
                 className={cn(
                   'tabnum block w-full px-3 py-1 text-center text-sm transition-colors',
                   isActive
-                    ? 'bg-[var(--color-accent)] text-white hover:bg-[var(--color-accent-hover)]'
+                    ? 'bg-[var(--color-accent-fill)] text-white hover:bg-[var(--color-accent-fill-hover)]'
                     : 'text-[var(--color-text)] hover:bg-[var(--color-surface-2)]',
                 )}
               >

@@ -118,7 +118,7 @@ export function RangePicker({
               // 2px padding around the 36/28px items → 40/32 total).
               'min-h-[40px] min-w-[44px] md:min-h-[32px]',
               isCustom
-                ? 'border-[var(--color-accent)] bg-[var(--color-accent)] text-white'
+                ? 'border-[var(--color-accent-fill)] bg-[var(--color-accent-fill)] text-white'
                 : 'border-[var(--color-border-default)] text-[var(--color-text-dim)] hover:bg-[var(--color-surface-2)] hover:text-[var(--color-text)]',
             )}
             data-testid="range-custom-toggle"

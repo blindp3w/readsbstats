@@ -20,6 +20,8 @@ import urllib.request
 import pytest
 from playwright.sync_api import expect
 
+from tests.ui.conftest import SECRET_CHAT_ID, SECRET_TELEGRAM_TOKEN
+
 
 pytestmark = pytest.mark.ui
 
@@ -84,14 +86,16 @@ def test_v2_settings_does_not_leak_secrets(request, v2_server, device_name):
     base_url, page = _new_page(ctx, v2_server)
     try:
         page.goto(f"{base_url}/settings", wait_until="load")
-        body = page.content()
-        # Sentinel values that the test env never sets; included for
-        # regression — if a future change accidentally rendered config raw,
-        # one of these patterns is likely to appear in real deployments.
-        # The strongest pin is the masked-label test in test_web.py; this
-        # asserts the rendered DOM doesn't leak typical secret formats.
-        for needle in ["bot:", "AAAAAA:", "TELEGRAM_TOKEN"]:
-            assert needle not in body, f"settings page may leak secret pattern: {needle}"
+        # Wait for the values: before they arrive the page cannot leak anything.
+        telegram = page.locator('[data-testid="settings-section-telegram"]')
+        expect(telegram).to_contain_text("configured")
+        shown = page.content()
+        answer = page.request.get(f"{base_url}/api/settings").text()
+        # The bot id (the part before the colon) is enough to find the bot.
+        for secret in (SECRET_TELEGRAM_TOKEN, SECRET_TELEGRAM_TOKEN.split(":")[0],
+                       SECRET_TELEGRAM_TOKEN.split(":")[1], SECRET_CHAT_ID):
+            assert secret not in shown
+            assert secret not in answer
     finally:
         page.close()
 

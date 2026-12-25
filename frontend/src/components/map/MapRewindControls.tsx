@@ -79,7 +79,7 @@ export function MapRewindControls({
         className={cn(
           'flex h-9 w-9 items-center justify-center rounded-full transition-colors',
           playing
-            ? 'bg-[var(--color-accent)] text-white hover:bg-[var(--color-accent-hover)]'
+            ? 'bg-[var(--color-accent-fill)] text-white hover:bg-[var(--color-accent-fill-hover)]'
             : 'border border-[var(--color-border-default)] hover:bg-[var(--color-surface-2)]',
         )}
       >
@@ -105,7 +105,7 @@ export function MapRewindControls({
         <button
           type="button"
           onClick={onJumpNow}
-          className="rounded-full bg-[var(--color-accent)] px-3 py-1 text-xs text-white hover:bg-[var(--color-accent-hover)]"
+          className="rounded-full bg-[var(--color-accent-fill)] px-3 py-1 text-xs text-white hover:bg-[var(--color-accent-fill-hover)]"
           data-testid="map-jump-now"
         >
           Now
@@ -127,7 +127,7 @@ export function MapRewindControls({
             className={cn(
               'tabnum rounded-full px-2 py-0.5 text-xs',
               speed === s
-                ? 'bg-[var(--color-accent)] text-white'
+                ? 'bg-[var(--color-accent-fill)] text-white'
                 : 'text-[var(--color-text-dim)] hover:bg-[var(--color-surface-2)] hover:text-[var(--color-text)]',
             )}
           >

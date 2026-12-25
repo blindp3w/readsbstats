@@ -163,7 +163,7 @@ export function FlightHeader({
                 <Link
                   to={`/aircraft/${f.icao_hex}`}
                   className="font-mono text-[var(--color-accent)] hover:underline"
-                  aria-label={`View aircraft ${f.icao_hex} history`}
+                  aria-label={`${f.registration ?? f.icao_hex}: view aircraft history`}
                 >
                   {f.registration ?? f.icao_hex}
                 </Link>

@@ -42,16 +42,16 @@ interface PillProps {
   count: number;
   variant: 'success' | 'warn' | 'danger' | 'muted';
   testid: string;
-  ariaTemplate: (n: number) => string;
 }
 
-function Pill({ to, label, count, variant, testid, ariaTemplate }: PillProps) {
+function Pill({ to, label, count, variant, testid }: PillProps) {
   const muted = count === 0;
   return (
     <Link
       to={to}
       data-testid={testid}
-      aria-label={ariaTemplate(count)}
+      // Starts with the visible text, so that voice control can match it.
+      aria-label={`${label} ${count.toLocaleString()}, view flights in history`}
       // flex (not inline-flex) + w-full so each pill stretches to fill its
       // grid cell. justify-between keeps the count anchored right inside
       // each pill so the row scans as a column of values.
@@ -64,7 +64,7 @@ function Pill({ to, label, count, variant, testid, ariaTemplate }: PillProps) {
     >
       <Badge variant={muted ? 'muted' : variant} className="px-1.5 py-0">
         {label}
-      </Badge>
+      </Badge>{' '}
       <span
         className={cn(
           'tabnum',
@@ -97,7 +97,6 @@ export function FlagBadgeStrip({ counts, window }: Props) {
         count={counts.military}
         variant="success"
         testid="flag-pill-military"
-        ariaTemplate={(n) => `View ${n} military flights in history`}
       />
       <Pill
         to={`/history?flags=interesting${win}`}
@@ -105,7 +104,6 @@ export function FlagBadgeStrip({ counts, window }: Props) {
         count={counts.interesting}
         variant="warn"
         testid="flag-pill-interesting"
-        ariaTemplate={(n) => `View ${n} interesting flights in history`}
       />
       <Pill
         to={`/history?flags=anonymous${win}`}
@@ -113,7 +111,6 @@ export function FlagBadgeStrip({ counts, window }: Props) {
         count={counts.anonymous}
         variant="danger"
         testid="flag-pill-anonymous"
-        ariaTemplate={(n) => `View ${n} anonymous flights in history`}
       />
       {(['7700', '7600', '7500'] as const)
         .filter((code) => (counts.squawks?.[code] ?? 0) > 0)
@@ -127,7 +124,6 @@ export function FlagBadgeStrip({ counts, window }: Props) {
               count={n}
               variant="danger"
               testid={`flag-pill-squawk-${code}`}
-              ariaTemplate={(x) => `View ${x} squawk ${code} ${SQUAWK_LABELS[code]} flights`}
             />
           );
         })}

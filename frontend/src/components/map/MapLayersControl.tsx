@@ -108,7 +108,7 @@ export function MapLayersControl({
             <span
               aria-hidden="true"
               data-testid="map-layers-active-count"
-              className="absolute -right-1 -top-1 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-[var(--color-accent)] px-1 text-[10px] font-semibold text-white"
+              className="absolute -right-1 -top-1 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-[var(--color-accent-fill)] px-1 text-[10px] font-semibold text-white"
             >
               {activeCount}
             </span>
@@ -158,7 +158,7 @@ function LayerToggle({
       className={cn(
         'inline-flex items-center gap-1.5 rounded px-2.5 py-1 text-xs font-medium transition-colors min-h-[28px]',
         active
-          ? 'bg-[var(--color-accent)] text-white'
+          ? 'bg-[var(--color-accent-fill)] text-white'
           : 'text-[var(--color-text-dim)] hover:bg-[var(--color-surface-2)] hover:text-[var(--color-text)]',
       )}
     >
