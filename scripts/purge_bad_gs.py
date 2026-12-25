@@ -26,6 +26,7 @@ Options:
     --military-limit N      Hard limit for military/unknown aircraft in kts (default: 1800)
     --deviation N           Cross-validation deviation threshold in kts (default: 100)
     --apply                 Commit changes (default: dry-run)
+    --i-have-a-backup       With --apply: skip the automatic snapshot
 """
 
 import argparse
@@ -34,12 +35,9 @@ import sqlite3
 
 from readsbstats import config, database, geo, posenc
 
-# Audit-12 #199 — `_new_max_gs` was duplicated here and in
-# purge_mlat_gs_spikes.py. Aliased to the shared helper so a fix lands
-# in both places at once. _BATCH_SIZE (A13-084) is the single source of truth
-# for the batch-commit cadence shared by the three purge scripts.
 from _purge_helpers import (
-    new_max_gs as _new_max_gs, BATCH_SIZE as _BATCH_SIZE, require_existing_db,
+    add_apply_args, flight_label, fmt, new_max_gs, null_bad_gs, ready_to_apply,
+    require_existing_db,
 )
 
 haversine_nm = geo.haversine_nm
@@ -195,30 +193,6 @@ def scan_flights(
     return bad
 
 
-def apply_purge(conn: sqlite3.Connection, bad: dict[int, list[int]]) -> None:
-    """Null gs for bad positions and recompute max_gs for affected flights.
-
-    NOT atomic across the whole run — see ``purge_ghosts.apply_purge``'s
-    docstring for the full rationale (audit-12 Phase 3 trade-off). The
-    script is idempotent: re-run finishes any interrupted purge."""
-    pending = 0
-    for fid, bad_ids in bad.items():
-        placeholders = ",".join("?" * len(bad_ids))
-        conn.execute(
-            f"UPDATE positions SET gs = NULL WHERE id IN ({placeholders})", bad_ids
-        )
-        new_max = _new_max_gs(conn, fid, bad_ids)
-        conn.execute(
-            "UPDATE flights SET max_gs = ? WHERE id = ?", (new_max, fid)
-        )
-        pending += 1
-        if pending >= _BATCH_SIZE:
-            conn.commit()
-            pending = 0
-    if pending:
-        conn.commit()
-
-
 # ---------------------------------------------------------------------------
 # CLI
 # ---------------------------------------------------------------------------
@@ -231,11 +205,7 @@ def main() -> None:
     parser.add_argument("--civil-limit",     default=config.MAX_GS_CIVIL_KTS,    type=int)
     parser.add_argument("--military-limit",  default=config.MAX_GS_MILITARY_KTS, type=int)
     parser.add_argument("--deviation",       default=config.MAX_GS_DEVIATION_KTS, type=int)
-    parser.add_argument("--apply",           action="store_true",
-                        help="Commit changes (default: dry-run)")
-    parser.add_argument("--i-have-a-backup", action="store_true",
-                        help="Skip the automatic VACUUM INTO snapshot taken "
-                             "before --apply (you've made one yourself)")
+    add_apply_args(parser)
     args = parser.parse_args()
     require_existing_db(args.db)
 
@@ -267,23 +237,15 @@ def main() -> None:
         ).fetchone()
         if not flight:
             continue
-        label = " ".join(filter(None, [flight["callsign"], flight["registration"]])) or flight["icao_hex"]
-        old_max = flight["max_gs"]
-        new_max = _new_max_gs(conn, fid, bad_ids)
-        old_str = f"{old_max:.1f}" if old_max is not None else "NULL"
-        new_str = f"{new_max:.1f}" if new_max is not None else "NULL"
-        print(f"  [{fid:>5}] {label:25s}  {len(bad_ids):>3} bad gs  max_gs {old_str} → {new_str} kts")
+        label = flight_label(flight)
+        print(f"  [{fid:>5}] {label:25s}  {len(bad_ids):>3} bad gs  "
+              f"max_gs {fmt(flight['max_gs'])} → {fmt(new_max_gs(conn, fid, bad_ids))} kts")
 
-    if not args.apply:
-        print("\nDry-run — pass --apply to commit changes.")
+    if not ready_to_apply(args):
         conn.close()
         return
 
-    if not args.i_have_a_backup:
-        snapshot = database.snapshot_db(args.db)
-        print(f"\nSnapshot: {snapshot}")
-
-    apply_purge(conn, bad)
+    null_bad_gs(conn, bad)
     print(f"\nDone — nulled {total_pos} gs value(s), updated {len(bad)} flight(s).")
     conn.close()
 

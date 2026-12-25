@@ -1,18 +1,17 @@
 """Shared helpers for the one-shot purge scripts.
 
-Audit-12 #199 — `new_max_gs` was duplicated identically across
-`purge_bad_gs.py` and `purge_mlat_gs_spikes.py`. A fix in one half would
-silently drift from the other (see the empty-list `IN ()` guard that
-landed in Phase 1). Centralising here keeps them in sync.
+Steps that two or three of them have in common live here, so that a fix reaches
+all of them.
 """
 
 from __future__ import annotations
 
+import argparse
 import os
 import sqlite3
 import sys
 
-from readsbstats import posenc
+from readsbstats import database, posenc
 
 
 # Audit-13 A13-084: commit every N flights — see purge_ghosts comment
@@ -64,6 +63,57 @@ def new_max_gs(
     # `(None,)` when no rows match — `row` is never None here, so the
     # value flows through directly.
     return row[0]
+
+
+def null_bad_gs(conn: sqlite3.Connection, bad: dict[int, list[int]]) -> None:
+    """Null gs for bad positions and recompute max_gs for affected flights.
+
+    NOT atomic across the whole run: see ``purge_ghosts.apply_purge``'s
+    docstring for the rationale. The scripts are idempotent, so a re-run
+    finishes an interrupted purge."""
+    pending = 0
+    for fid, bad_ids in bad.items():
+        placeholders = ",".join("?" * len(bad_ids))
+        conn.execute(
+            f"UPDATE positions SET gs = NULL WHERE id IN ({placeholders})", bad_ids
+        )
+        conn.execute(
+            "UPDATE flights SET max_gs = ? WHERE id = ?",
+            (new_max_gs(conn, fid, bad_ids), fid),
+        )
+        pending += 1
+        if pending >= BATCH_SIZE:
+            conn.commit()
+            pending = 0
+    if pending:
+        conn.commit()
+
+
+def add_apply_args(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--apply", action="store_true",
+                        help="Commit changes (default: dry-run)")
+    parser.add_argument("--i-have-a-backup", action="store_true",
+                        help="Skip the automatic VACUUM INTO snapshot taken "
+                             "before --apply (you've made one yourself)")
+
+
+def ready_to_apply(args: argparse.Namespace) -> bool:
+    """False on a dry run. Otherwise take the snapshot, unless told not to."""
+    if not args.apply:
+        print("\nDry-run — pass --apply to commit changes.")
+        return False
+    if not args.i_have_a_backup:
+        print(f"\nSnapshot: {database.snapshot_db(args.db)}")
+    return True
+
+
+def flight_label(flight: sqlite3.Row) -> str:
+    """Callsign and registration, or the ICAO address when both are missing."""
+    return " ".join(filter(None, [flight["callsign"], flight["registration"]])) or flight["icao_hex"]
+
+
+def fmt(value: float | None) -> str:
+    return "NULL" if value is None else f"{value:.1f}"
 
 
 _ADSB_CODES = tuple(posenc.SOURCE_TO_CODE[t] for t in posenc.ADSB_SOURCE_TYPES)

@@ -7,10 +7,9 @@ import tempfile
 import pytest
 
 from readsbstats import database
+from _purge_helpers import new_max_gs, null_bad_gs
 from purge_bad_gs import (
     _is_military,
-    _new_max_gs,
-    apply_purge,
     main,
     scan_flights,
 )
@@ -486,7 +485,7 @@ class TestBatchedFlagLookup:
 
 
 # ---------------------------------------------------------------------------
-# _new_max_gs
+# new_max_gs
 # ---------------------------------------------------------------------------
 
 class TestNewMaxGs:
@@ -502,7 +501,7 @@ class TestNewMaxGs:
         bad_pid = insert_pos(self.conn, fid, 1060, 52.1, 21.0, gs=900)
         insert_pos(self.conn, fid, 1120, 52.2, 21.0, gs=450)
 
-        result = _new_max_gs(self.conn, fid, [bad_pid])
+        result = new_max_gs(self.conn, fid, [bad_pid])
         assert result == 450.0
 
     def test_all_positions_bad_returns_none(self):
@@ -510,7 +509,7 @@ class TestNewMaxGs:
         pid1 = insert_pos(self.conn, fid, 1000, 52.0, 21.0, gs=900)
         pid2 = insert_pos(self.conn, fid, 1060, 52.1, 21.0, gs=800)
 
-        result = _new_max_gs(self.conn, fid, [pid1, pid2])
+        result = new_max_gs(self.conn, fid, [pid1, pid2])
         assert result is None
 
     def test_mixed_null_and_valid_gs(self):
@@ -519,7 +518,7 @@ class TestNewMaxGs:
         bad_pid = insert_pos(self.conn, fid, 1060, 52.1, 21.0, gs=900)
         insert_pos(self.conn, fid, 1120, 52.2, 21.0, gs=350)
 
-        result = _new_max_gs(self.conn, fid, [bad_pid])
+        result = new_max_gs(self.conn, fid, [bad_pid])
         assert result == 350.0
 
     def test_empty_bad_ids_does_not_raise(self):
@@ -529,17 +528,17 @@ class TestNewMaxGs:
         insert_pos(self.conn, fid, 1000, 52.0, 21.0, gs=400)
         insert_pos(self.conn, fid, 1060, 52.1, 21.0, gs=450)
 
-        result = _new_max_gs(self.conn, fid, [])
+        result = new_max_gs(self.conn, fid, [])
         assert result == 450.0
 
     def test_empty_bad_ids_with_no_positions_returns_none(self):
         fid = insert_flight(self.conn)
-        result = _new_max_gs(self.conn, fid, [])
+        result = new_max_gs(self.conn, fid, [])
         assert result is None
 
 
 # ---------------------------------------------------------------------------
-# apply_purge — batched commits (audit-12 #P3.2)
+# null_bad_gs — batched commits (audit-12 #P3.2)
 # ---------------------------------------------------------------------------
 
 class TestApplyPurgeBatching:
@@ -552,11 +551,11 @@ class TestApplyPurgeBatching:
     def test_apply_purge_batches_commits(self):
         """Apply per-batch commits so a multi-thousand-flight purge doesn't
         hold the write lock for the whole run (collector starvation)."""
-        from purge_bad_gs import _BATCH_SIZE
+        from _purge_helpers import BATCH_SIZE
         from tests._helpers import CountingConn as _CountingConn
 
         bad: dict[int, list[int]] = {}
-        n_flights = _BATCH_SIZE * 2 + 5
+        n_flights = BATCH_SIZE * 2 + 5
         for i in range(n_flights):
             fid = insert_flight(self.conn, icao=f"a{i:05x}")
             insert_pos(self.conn, fid, 1000 + i, 52.0, 21.0, gs=400)
@@ -564,9 +563,9 @@ class TestApplyPurgeBatching:
             bad[fid] = [bad_pid]
 
         counter = _CountingConn(self.conn)
-        apply_purge(counter, bad)
+        null_bad_gs(counter, bad)
         assert counter.commits >= 3, (
-            f"expected ≥3 commits for {n_flights} flights at batch={_BATCH_SIZE},"
+            f"expected ≥3 commits for {n_flights} flights at batch={BATCH_SIZE},"
             f" got {counter.commits}"
         )
         # All bad gs values nulled (correctness preserved)
@@ -582,10 +581,10 @@ class TestApplyPurgeBatching:
         """A crash mid-run leaves earlier batches committed and later ones rolled
         back; re-running the scan+purge must finish the job (the docstring's
         idempotency claim). Audit 2026-06-20."""
-        from purge_bad_gs import _BATCH_SIZE
+        from _purge_helpers import BATCH_SIZE
         from tests._helpers import CountingConn
 
-        n_flights = _BATCH_SIZE * 2 + 5
+        n_flights = BATCH_SIZE * 2 + 5
         bad_ids_all: list[int] = []
         for i in range(n_flights):
             fid = insert_flight(self.conn, icao=f"a{i:05x}", max_gs=900.0)
@@ -603,18 +602,18 @@ class TestApplyPurgeBatching:
             ).fetchone()[0]
 
         with pytest.raises(RuntimeError, match="interrupt"):
-            apply_purge(CountingConn(self.conn, raise_on_commit=2), bad)
+            null_bad_gs(CountingConn(self.conn, raise_on_commit=2), bad)
         self.conn.rollback()
 
         after = remaining_bad()
         assert 0 < after < len(bad_ids_all)   # partial: batch 1 nulled, rest not
 
-        apply_purge(self.conn, scan_flights(self.conn, CIVIL_LIMIT, MILITARY_LIMIT, DEVIATION))
+        null_bad_gs(self.conn, scan_flights(self.conn, CIVIL_LIMIT, MILITARY_LIMIT, DEVIATION))
         assert remaining_bad() == 0
 
 
 # ---------------------------------------------------------------------------
-# apply_purge
+# null_bad_gs
 # ---------------------------------------------------------------------------
 
 class TestApplyPurge:
@@ -629,7 +628,7 @@ class TestApplyPurge:
         insert_pos(self.conn, fid, 1000, 52.0, 21.0, gs=400)
         bad_pid = insert_pos(self.conn, fid, 1060, 52.1, 21.0, gs=900)
 
-        apply_purge(self.conn, {fid: [bad_pid]})
+        null_bad_gs(self.conn, {fid: [bad_pid]})
 
         row = self.conn.execute(
             "SELECT gs FROM positions WHERE id = ?", (bad_pid,)
@@ -641,7 +640,7 @@ class TestApplyPurge:
         good_pid = insert_pos(self.conn, fid, 1000, 52.0, 21.0, gs=400)
         bad_pid = insert_pos(self.conn, fid, 1060, 52.1, 21.0, gs=900)
 
-        apply_purge(self.conn, {fid: [bad_pid]})
+        null_bad_gs(self.conn, {fid: [bad_pid]})
 
         row = self.conn.execute(
             "SELECT gs / 10.0 FROM positions WHERE id = ?", (good_pid,)
@@ -653,7 +652,7 @@ class TestApplyPurge:
         insert_pos(self.conn, fid, 1000, 52.0, 21.0, gs=400)
         bad_pid = insert_pos(self.conn, fid, 1060, 52.1, 21.0, gs=900)
 
-        apply_purge(self.conn, {fid: [bad_pid]})
+        null_bad_gs(self.conn, {fid: [bad_pid]})
 
         row = self.conn.execute(
             "SELECT max_gs FROM flights WHERE id = ?", (fid,)
@@ -665,7 +664,7 @@ class TestApplyPurge:
         pid1 = insert_pos(self.conn, fid, 1000, 52.0, 21.0, gs=800)
         pid2 = insert_pos(self.conn, fid, 1060, 52.1, 21.0, gs=900)
 
-        apply_purge(self.conn, {fid: [pid1, pid2]})
+        null_bad_gs(self.conn, {fid: [pid1, pid2]})
 
         row = self.conn.execute(
             "SELECT max_gs FROM flights WHERE id = ?", (fid,)
@@ -676,7 +675,7 @@ class TestApplyPurge:
         fid = insert_flight(self.conn, max_gs=500)
         insert_pos(self.conn, fid, 1000, 52.0, 21.0, gs=500)
 
-        apply_purge(self.conn, {})
+        null_bad_gs(self.conn, {})
 
         row = self.conn.execute(
             "SELECT max_gs FROM flights WHERE id = ?", (fid,)
@@ -692,7 +691,7 @@ class TestApplyPurge:
         bad2 = insert_pos(self.conn, fid2, 2000, 52.0, 21.0, gs=800)
         insert_pos(self.conn, fid2, 2060, 52.1, 21.0, gs=250)
 
-        apply_purge(self.conn, {fid1: [bad1], fid2: [bad2]})
+        null_bad_gs(self.conn, {fid1: [bad1], fid2: [bad2]})
 
         max1 = self.conn.execute("SELECT max_gs FROM flights WHERE id = ?", (fid1,)).fetchone()[0]
         max2 = self.conn.execute("SELECT max_gs FROM flights WHERE id = ?", (fid2,)).fetchone()[0]

@@ -323,12 +323,12 @@ class TestApplyPurge:
         periodically rather than holding the write lock for the entire
         flight loop. On a DB with thousands of flagged flights the
         single-transaction pattern starved the collector for minutes."""
-        from purge_ghosts import _BATCH_SIZE
+        from _purge_helpers import BATCH_SIZE
         from tests._helpers import CountingConn as _CountingConn
 
-        # Build 2 × _BATCH_SIZE + 5 flights, each with one ghost
+        # Build 2 × BATCH_SIZE + 5 flights, each with one ghost
         ghosts: dict[int, list[int]] = {}
-        n_flights = _BATCH_SIZE * 2 + 5
+        n_flights = BATCH_SIZE * 2 + 5
         for i in range(n_flights):
             fid = insert_flight(self.conn, icao=f"a{i:05x}")
             insert_pos(self.conn, fid, 1000 + i, 52.6, 20.75)
@@ -340,7 +340,7 @@ class TestApplyPurge:
 
         # At least 3 commits (2 batch boundaries + final): proves batching
         assert counter.commits >= 3, (
-            f"expected ≥3 commits for {n_flights} flights at batch={_BATCH_SIZE},"
+            f"expected ≥3 commits for {n_flights} flights at batch={BATCH_SIZE},"
             f" got {counter.commits}"
         )
         # All ghosts still deleted (correctness preserved)
@@ -353,13 +353,13 @@ class TestApplyPurge:
             assert remaining == 0
 
     def test_interrupted_apply_is_resumable(self):
-        """apply_purge commits per _BATCH_SIZE; a crash mid-run leaves earlier
+        """apply_purge commits per BATCH_SIZE; a crash mid-run leaves earlier
         batches committed and later ones rolled back. Re-running must finish the
         job — the docstring's idempotency claim. Audit 2026-06-20."""
-        from purge_ghosts import _BATCH_SIZE
+        from _purge_helpers import BATCH_SIZE
         from tests._helpers import CountingConn
 
-        n_flights = _BATCH_SIZE * 2 + 5
+        n_flights = BATCH_SIZE * 2 + 5
         ghost_ids_all: list[int] = []
         for i in range(n_flights):
             fid = insert_flight(self.conn, icao=f"a{i:05x}")
