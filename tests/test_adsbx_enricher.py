@@ -141,8 +141,8 @@ class TestParseAreaResponse:
             "desc": "Z" * 10_000,
         }]}
         r = self.parse(data)[0]
-        assert len(r["registration"]) == 32   # matches collector._cap("r", 32)
-        assert len(r["type_code"])    == 16   # matches collector._cap("t", 16)
+        assert len(r["registration"]) == 32   # as in the collector
+        assert len(r["type_code"])    == 16   # as in the collector
         assert len(r["type_desc"])    == 128  # type_desc has no collector cap; new bound
 
     def test_combined_flags(self):

@@ -160,7 +160,7 @@ All ten variables are read by `readsbstats-mcp` only. Put them in `/etc/readsbst
 | Variable | Default | Description |
 |---|---|---|
 | `RSBS_MCP_HOST` | `127.0.0.1` | Listen address. Keep it on loopback unless clients connect from another host. |
-| `RSBS_MCP_PORT` | `8765` | Listen port (min `1`). |
+| `RSBS_MCP_PORT` | `8765` | Listen port (`1` to `65535`). |
 | `RSBS_MCP_ALLOWED_HOSTS` | _(empty)_ | Extra accepted `Host` header values (`host:port`), comma-separated. Loopback names are always accepted. |
 | `RSBS_MCP_TOKENS_FILE` | `/etc/readsbstats/mcp-tokens` | Per-client token file (name, scopes, SHA-256 hash). The unit sets it to the credential copy (`%d/mcp-tokens`); do not set it in `mcp.env`. For development runs only. |
 | `RSBS_MCP_API_URL` | `http://127.0.0.1:8080` | Local web API the server calls. Must be `http://` on a loopback host, with no path. |

@@ -69,7 +69,7 @@ def api_watchlist_add(body: _WatchlistEntry) -> dict:
     # independently of any client.
     if cleaners.valid_watch_value(body.match_type, value) is None:
         raise HTTPException(422, _INVALID_VALUE_MSG[body.match_type])
-    label = body.label.strip() if body.label else None
+    label = (body.label or "").strip() or None
     try:
         with _deps.db():
             cur = _deps.db().execute(

@@ -23,6 +23,10 @@ def test_target_zero_or_one_short_circuits():
     assert lttb_indices(points, 1) == list(range(100))
 
 
+def test_target_two_keeps_the_two_ends():
+    assert lttb_indices([(float(i), 0.0) for i in range(50)], 2) == [0, 49]
+
+
 def test_empty_input_returns_empty():
     # n == 0 hits the `target >= n` short-circuit (range(0)) — no IndexError,
     # no division by zero.

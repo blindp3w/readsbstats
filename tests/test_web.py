@@ -13,7 +13,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from readsbstats import config, database, enrichment, geo, photo_sources, web
+from readsbstats import config, database, downsample, enrichment, geo, photo_sources, web
 from readsbstats import cache
 from readsbstats.api import _deps
 from readsbstats.api import _photos
@@ -693,6 +693,54 @@ class TestApiFlightPositionsSplit:
         # First and last preserved → first position's ts is the seed ts.
         assert data["positions"][0]["ts"] == 1_000_000
         assert data["positions"][-1]["ts"] == 1_000_000 + 4999
+
+    def test_chart_smallest_target_is_the_two_ends(self, client, db_conn):
+        fid = self._seed(db_conn, 50)
+        got = client.get(f"/api/flights/{fid}/positions/chart?target=2").json()["positions"]
+        assert [p["ts"] for p in got] == [1_000_000, 1_000_049]
+
+    @pytest.mark.parametrize("column, value, peak", [
+        ("alt_baro", 30_000, 30_500),       # no altitude in the first rows
+        ("alt_geom", 30_000, 30_500),       # no altitude at all: speed decides
+    ])
+    def test_chart_picks_by_one_signal(self, client, db_conn, monkeypatch, column, value, peak):
+        """Altitude (ft) and speed (kt) must not mix in the series that decides
+        which rows to keep: the jump between them would look like a peak."""
+        cur = db_conn.execute("INSERT INTO flights (icao_hex, first_seen, last_seen) "
+                              "VALUES ('aabbcc', 1000000, 1000299)")
+        db_conn.executemany(
+            f"INSERT INTO positions (flight_id, ts, {column}, gs) VALUES (?,?,?,?)",
+            [(cur.lastrowid, 1_000_000 + i,
+              None if i < 40 and column == "alt_baro" else peak if i == 200 else value,
+              4000) for i in range(300)])
+        db_conn.commit()
+        seen = []
+        real = downsample.lttb_indices
+        monkeypatch.setattr(downsample, "lttb_indices",
+                            lambda points, target: seen.extend(points) or real(points, target))
+        r = client.get(f"/api/flights/{cur.lastrowid}/positions/chart?target=20")
+        assert r.status_code == 200
+        expected = {30_000.0, 30_500.0} if column == "alt_baro" else {400.0}
+        assert {y for _, y in seen} == expected
+
+    def test_chart_signal_with_few_altitudes(self, client, db_conn, monkeypatch):
+        """Ten altitudes among 300 rows say little about the flight; speed does.
+        A few altitudes and no speed at all are still better than nothing."""
+        seen = []
+        real = downsample.lttb_indices
+        monkeypatch.setattr(downsample, "lttb_indices",
+                            lambda points, target: seen.extend(points) or real(points, target))
+        for gs, expected in ((4000, {400.0}), (None, {30_000.0})):
+            seen.clear()
+            cur = db_conn.execute("INSERT INTO flights (icao_hex, first_seen, last_seen) "
+                                  "VALUES ('aabbcc', 1000000, 1000299)")
+            db_conn.executemany(
+                "INSERT INTO positions (flight_id, ts, alt_baro, gs) VALUES (?,?,?,?)",
+                [(cur.lastrowid, 1_000_000 + i, 30_000 if i < 10 else None, gs)
+                 for i in range(300)])
+            db_conn.commit()
+            client.get(f"/api/flights/{cur.lastrowid}/positions/chart?target=20")
+            assert {y for _, y in seen} == expected
 
     def test_chart_endpoint_returns_all_when_below_target(self, client, db_conn):
         fid = self._seed(db_conn, 50)
@@ -3977,6 +4025,13 @@ class TestApiWatchlist:
                         json={"match_type": "icao", "value": "aabbcc", "label": "My plane"})
         assert r.status_code == 201
         assert r.json()["label"] == "My plane"
+
+    def test_a_blank_label_is_no_label(self, client):
+        r = client.post("/api/watchlist",
+                        json={"match_type": "icao", "value": "aabbcc", "label": "  "})
+        assert r.status_code == 201
+        assert r.json()["label"] is None
+        assert client.get("/api/watchlist").json()["entries"][0]["label"] is None
 
     def test_add_duplicate_returns_409(self, client):
         client.post("/api/watchlist", json={"match_type": "icao", "value": "aabbcc"})

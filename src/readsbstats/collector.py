@@ -63,16 +63,6 @@ def _coerce_int(v) -> int | None:
         return int(v) if math.isfinite(v) else None
     return None
 
-
-def _cap(value, maxlen: int):
-    """BE-8 (Audit 2026-05-31): bound a feed-supplied string to ``maxlen``
-    characters. A corrupt or abusive feed could otherwise persist an
-    arbitrarily long callsign/registration/etc. into the ``flights`` row.
-    Non-strings and empties collapse to None."""
-    if not isinstance(value, str):
-        return None
-    return value[:maxlen] or None
-
 # Sentinel written at startup, removed only on clean shutdown.
 # Presence on next startup → previous run ended uncleanly → run quick_check.
 _SENTINEL: pathlib.Path = pathlib.Path(config.DB_PATH).parent / ".dirty_shutdown"
@@ -1092,17 +1082,15 @@ def _parse_aircraft(ac, ref_time: float) -> _Sample | None:
     # ── Flexible fields: bad coercion becomes NULL, the record
     # still processes. Callsign/registration/squawk are strings
     # in the feed; non-string trash becomes None.
-    callsign      = (ac.get("flight") or "").strip() or None \
-        if isinstance(ac.get("flight"), str) else None
+    # Cleaned and capped, so that a corrupt feed can't store unbounded
+    # or blank values in the flights row.
+    callsign      = clean_short_text(ac.get("flight"), 16)
     if callsign and "@" in callsign:
         callsign = None
-    # BE-8: cap every feed-supplied string at ingestion so a corrupt
-    # feed can't store unbounded values into the flights row.
-    callsign      = _cap(callsign, 16)
-    registration  = _cap(ac.get("r"), 32)
-    aircraft_type = _cap(ac.get("t"), 16)
-    squawk        = _cap(ac.get("squawk"), 8)
-    category      = _cap(ac.get("category"), 16)
+    registration  = clean_short_text(ac.get("r"), 32)
+    aircraft_type = clean_short_text(ac.get("t"), 16)
+    squawk        = clean_short_text(ac.get("squawk"), 8)
+    category      = clean_short_text(ac.get("category"), 16)
 
     raw_alt = ac.get("alt_baro")
     if raw_alt == "ground":

@@ -1,11 +1,10 @@
 // Cross-context clipboard helper.
 //
-// Production deploys serve from `http://192.168.1.60` (plain HTTP on the
-// LAN), where `navigator.clipboard` is **undefined** — that API only
-// exists in secure contexts (HTTPS / localhost / file://). The fallback
-// path therefore runs in every real session on the Pi; the modern
-// `navigator.clipboard` path only fires under `npm run dev` (localhost)
-// or HTTPS deployments.
+// Production deploys usually serve plain HTTP on the LAN, where
+// `navigator.clipboard` is **undefined**: that API only exists in secure
+// contexts (HTTPS / localhost / file://). The fallback path therefore runs in
+// every such session; the modern `navigator.clipboard` path only fires under
+// `npm run dev` (localhost) or HTTPS deployments.
 
 export async function copyToClipboard(value: string): Promise<boolean> {
   if (window.isSecureContext && navigator.clipboard?.writeText) {

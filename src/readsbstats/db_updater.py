@@ -353,8 +353,8 @@ def update_airlines_db(conn: sqlite3.Connection) -> int:
     # Per-step clear of this process's caches only (see update_aircraft_db).
     enrichment.clear_cache()
 
-    log.info("airlines updated (%d rows)", len(rows))
-    return len(rows)
+    log.info("airlines updated (%d rows)", new_count)
+    return new_count
 
 
 # ---------------------------------------------------------------------------

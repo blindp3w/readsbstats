@@ -19,7 +19,7 @@ def lttb_indices(points: Sequence[tuple[float, float]], target: int) -> list[int
     """Pick ``target`` indices from ``points`` using the LTTB algorithm.
 
     ``points`` must be sorted by x (typically a timestamp). Each entry
-    is ``(x, y)``. ``target`` is the desired output size; values <= 2 or
+    is ``(x, y)``. ``target`` is the desired output size; values < 2 or
     >= ``len(points)`` short-circuit to "no downsampling needed".
 
     Always preserves the first and last input indices. Output is
@@ -27,8 +27,10 @@ def lttb_indices(points: Sequence[tuple[float, float]], target: int) -> list[int
     timeline order without re-sorting.
     """
     n = len(points)
-    if target >= n or target <= 2 or n <= 2:
+    if target >= n or target < 2 or n <= 2:
         return list(range(n))
+    if target == 2:
+        return [0, n - 1]
 
     bucket_size = (n - 2) / (target - 2)
 

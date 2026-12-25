@@ -1,8 +1,10 @@
 """Tests for the shared SSRF-safe HTTP helpers."""
 from __future__ import annotations
 
+import asyncio
 import re
 import socket
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -1068,6 +1070,20 @@ class TestLoopbackRequest:
 
         with pytest.raises(httpx.TimeoutException):
             self._call(handler)
+
+    def test_timeout_covers_the_whole_answer(self):
+        """httpx limits each read; a body that trickles in must not take longer
+        than the timeout in total."""
+        class Drip(httpx.AsyncByteStream):
+            async def __aiter__(self):
+                for _ in range(40):
+                    await asyncio.sleep(0.05)
+                    yield b"x"
+
+        started = time.monotonic()
+        with pytest.raises(httpx.TimeoutException):
+            self._call(lambda request: httpx.Response(200, stream=Drip()), timeout=0.2)
+        assert time.monotonic() - started < 1.5
 
     def test_connect_error_propagates(self):
         def handler(request):

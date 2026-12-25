@@ -324,8 +324,7 @@ def api_flight_positions_chart(
     """LTTB-downsampled positions for chart/map rendering.
 
     Picks ``target`` rows from the full positions stream using altitude
-    as the LTTB signal (falling back to ground speed when altitude is
-    NULL — common on positions before climbout). The same row picks
+    as the LTTB signal, or ground speed when most rows have no altitude. The same row picks
     drive every parallel series in the response so the chart, map
     polyline, and any future overlay stay row-aligned.
     """
@@ -347,18 +346,17 @@ def api_flight_positions_chart(
     if not rows:
         return {"total": 0, "target": target, "positions": []}
 
-    # Build (ts, signal) tuples for LTTB. Prefer alt_baro; fall back to
-    # gs so ground/taxi rows still contribute. Last-ditch zero keeps the
-    # index well-defined when both are NULL.
+    # One column for the whole flight: feet and knots in one series would look
+    # like a jump. A missing value repeats the previous (or first) known one.
+    n_alt = sum(r["alt_baro"] is not None for r in rows)
+    n_gs = sum(r["gs"] is not None for r in rows)
+    column = "alt_baro" if n_alt >= min(n_gs, len(rows) / 2) else "gs"
+    y = next((r[column] for r in rows if r[column] is not None), 0.0)
     signal: list[tuple[float, float]] = []
     for r in rows:
-        ts = r["ts"]
-        y = r["alt_baro"]
-        if y is None:
-            y = r["gs"]
-        if y is None:
-            y = 0.0
-        signal.append((float(ts), float(y)))
+        if r[column] is not None:
+            y = r[column]
+        signal.append((float(r["ts"]), float(y)))
 
     indices = downsample.lttb_indices(signal, target)
     picked = [_position_row_dict(rows[i]) for i in indices]

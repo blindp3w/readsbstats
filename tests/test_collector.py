@@ -953,6 +953,18 @@ class TestPoll:
         _poll(self.conn)
         assert self.conn.execute("SELECT COUNT(*) FROM flights").fetchone()[0] == 1
 
+    def test_poll_drops_blank_and_control_characters(self):
+        """A blank registration has to be NULL, or the aircraft database never
+        fills it; control characters never reach the database."""
+        from readsbstats.collector import _poll
+        self.json_path.write_text(json.dumps({"now": int(time.time()), "aircraft": [{
+            "hex": "aabbcc", "lat": 52.0, "lon": 21.0, "seen_pos": 0,
+            "r": "  ", "t": "B738\x00", "squawk": " 1234 ", "category": "\x1b"}]}))
+        _poll(self.conn)
+        row = self.conn.execute(
+            "SELECT registration, aircraft_type, squawk, category FROM flights").fetchone()
+        assert tuple(row) == (None, "B738", "1234", None)
+
     def test_poll_normalizes_overlong_feed_strings(self):
         """BE-8: a corrupt/abusive feed must not store unbounded strings.
         callsign≤16, registration≤32, aircraft_type≤16, squawk≤8, category≤16."""
