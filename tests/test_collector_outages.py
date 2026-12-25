@@ -223,8 +223,19 @@ class TestRetries:
                 return notifier.RetryLater()
             raise RuntimeError("boom")
         monkeypatch.setattr(notifier, "notify_squawk", squawk)
+        # run() waits while `results` is not empty: hold it until the retry ran.
+        dispatch.results = [None]
+        real_logged = collector._dispatch_logged
+
+        def logged(item):
+            try:
+                return real_logged(item)
+            finally:
+                if len(calls) == 2:
+                    dispatch.results.clear()
+        monkeypatch.setattr(collector, "_dispatch_logged", logged)
         with caplog.at_level(logging.ERROR, logger="collector"):
-            dispatch.run(SQUAWK, ("txt", "x"), settle=0.1)
+            dispatch.run(SQUAWK)
         assert calls[0] is None and calls[1] is not None and len(calls) == 2
         assert any("Notification dispatch error" in r.getMessage() for r in caplog.records)
 
@@ -323,6 +334,27 @@ class TestRecordingWatch:
             self._fail(watch, clock, 5)
             clock[0] += 3600
         assert outbox.direct == []
+
+    def test_old_trouble_and_a_quiet_night_are_not_an_outage(self, clock, outbox):
+        """A minute of failures, hours of empty sky (nothing written, so no
+        committed()), then one more failure."""
+        watch = collector._RecordingWatch()
+        self._fail(watch, clock, 60)
+        clock[0] += 4 * 3600
+        self._fail(watch, clock, 5)
+        assert outbox.direct == []
+        self._fail(watch, clock, 300)       # and now a real one
+        assert len(outbox.direct) == 1 and "for 5 min" in outbox.direct[0]
+
+    def test_quiet_gap_does_not_end_an_alerted_outage(self, clock, outbox):
+        watch = collector._RecordingWatch()
+        self._fail(watch, clock, 600)
+        clock[0] += 4 * 3600
+        self._fail(watch, clock, 600)
+        assert len(outbox.direct) == 1      # still the same outage
+        watch.committed()
+        assert len(outbox.queued) == 1
+        assert "down for 259 min" in outbox.queued[0][1]    # all of it
 
     def test_undelivered_alert_is_tried_again_later(self, clock, outbox):
         outbox.ok = notifier.RetryLater()

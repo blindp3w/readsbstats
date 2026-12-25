@@ -2029,9 +2029,13 @@ class _RecordingWatch:
     ALERT_AFTER_POLLS = 10      # a few unrelated failures are not an outage
     REPEAT_SEND_SEC = 600       # wait before retrying an alert that did not go out
     LOG_EVERY_SEC = 600
+    # Failures further apart than this belong to separate incidents. Polls with
+    # nothing to write (empty sky) neither fail nor prove that writing works.
+    STREAK_GAP_SEC = 600
 
     def __init__(self) -> None:
         self._since: float | None = None
+        self._last = 0.0
         self._count = 0
         self._alerted = False
         self._next_send = 0.0
@@ -2040,8 +2044,10 @@ class _RecordingWatch:
     def failed(self, exc: Exception) -> None:
         """Call from the `except` block of a failed poll."""
         now = time.monotonic()
-        if self._since is None:
-            self._since = now
+        if self._since is None or (
+                not self._alerted and now - self._last > self.STREAK_GAP_SEC):
+            self._since, self._count = now, 0
+        self._last = now
         self._count += 1
         error = f"{type(exc).__name__}: {exc}"
         if (self._logged is None or self._logged[0] != error
