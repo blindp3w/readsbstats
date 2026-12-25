@@ -56,6 +56,9 @@ def _seed_db(db_path: str) -> int:
             51.9, 52.5, 20.8, 21.3,
         ),
     )
+    # Known to have no photo, so that no test waits for (or depends on) the
+    # photo sites.
+    conn.execute("INSERT INTO photos (icao_hex, fetched_at) VALUES ('aabbcc', ?)", (now,))
     conn.commit()
     flight_id = cur.lastrowid
 

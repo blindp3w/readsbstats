@@ -7,7 +7,8 @@ with the same basic type.
 
 Not compared: whether a field can be null. The models declare most fields as
 optional because the handlers may omit them, so that says nothing about the
-frontend's stricter types.
+frontend's stricter types. Nor the inside of fields that the model declares
+only as ``dict`` or ``list[dict]`` (``StatsResponse.top_airlines`` and others).
 """
 from __future__ import annotations
 
@@ -26,6 +27,7 @@ SRC = Path(__file__).resolve().parents[1] / "frontend" / "src"
 # (model, file, interface)
 PAIRS = [
     ("PositionFull", "components/flight/types.ts", "Position"),
+    ("PositionChart", "components/flight/types.ts", "Position"),
     ("FlightPositionsChartResponse", "pages/Flight.tsx", "PositionChartResp"),
     ("FlightPositionsResponse", "pages/Flight.tsx", "PositionPageResp"),
     ("FlightMeta", "components/flight/types.ts", "OtherFlight"),
@@ -63,9 +65,12 @@ INLINE = {
     ("Vdl2Message", "filed_route"): "Vdl2FiledRoute",
     ("FlightDetailResponse", "flight"): "FlightMeta",
 }
-UNPAIRED = {"ApiModel", "PositionChart"}     # PositionFull extends PositionChart
-# Fields that only an endpoint without a response model sends.
-ELSEWHERE = {"Flight": {"has_acars"}}       # GET /api/flights
+UNPAIRED = {"ApiModel"}
+# (model, interface) -> fields that come from another endpoint.
+ELSEWHERE = {
+    ("FlightMeta", "Flight"): {"has_acars"},        # GET /api/flights, no model
+    ("PositionChart", "Position"): {"rssi"},        # only in the positions table
+}
 
 
 # ---- a small reader for the interfaces, no Node needed -----------------------
@@ -177,7 +182,8 @@ def _differences(model: type[BaseModel], fields: dict[str, str]) -> list[str]:
         if _ts_kind(ts) != py:
             out.append(f"{name}: {ts} in the frontend, {py} in {model.__name__}")
         nested = INLINE.get((model.__name__, name))
-        if nested and ts.startswith("{"):
+        if nested:
+            assert ts.startswith("{"), f"{name}: {ts} is a named type now, add it to PAIRS"
             out += [f"{name}.{d}" for d in
                     _differences(getattr(schemas, nested), _fields(_block(ts, 0)))]
     return out
@@ -187,7 +193,7 @@ def _differences(model: type[BaseModel], fields: dict[str, str]) -> list[str]:
 def test_frontend_reads_only_declared_fields(model, path, name):
     fields = _interface(path, name)
     assert fields
-    fields = {k: v for k, v in fields.items() if k not in ELSEWHERE.get(name, ())}
+    fields = {k: v for k, v in fields.items() if k not in ELSEWHERE.get((model, name), ())}
     assert _differences(getattr(schemas, model), fields) == []
 
 

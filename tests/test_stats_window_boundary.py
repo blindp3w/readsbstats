@@ -151,7 +151,9 @@ class TestFilteredStatsCoalescing:
 
         monkeypatch.setattr(stats_mod, "_compute_stats_sync", spy)
 
-        url = f"/api/stats?from=0&to={now + 1}"
+        # Still open at the end of the test: a window that closes in between is
+        # computed again, on purpose.
+        url = f"/api/stats?from=0&to={now + 3600}"
         assert client.get(url).status_code == 200
         assert calls["n"] == 1, "first request must compute exactly once"
         # Second identical request: warm cache → no recompute.
@@ -184,7 +186,9 @@ class TestFilteredStatsCoalescing:
 
         monkeypatch.setattr(stats_mod, "_compute_stats_sync", spy)
 
-        url = f"/api/stats?from=0&to={now + 1}"
+        # Still open at the end of the test: a window that closes in between is
+        # computed again, on purpose.
+        url = f"/api/stats?from=0&to={now + 3600}"
         results: list[int] = []
 
         def hit():

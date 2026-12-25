@@ -114,7 +114,7 @@ RSBS_AIRCRAFT_JSON=/tmp/rsbs_sim.json RSBS_DB_PATH=./db/history.db \
 ## Running tests
 
 ```bash
-.venv/bin/pytest                                              # 4564 Python tests
+.venv/bin/pytest                                              # 4565 Python tests
 ( cd frontend && npm test )                                   # 979 Vitest tests
 
 # Coverage (CI gates src/ and scripts/ at 95% with branches; frontend report is informational)
@@ -182,7 +182,7 @@ The accessibility scan reads axe-core from `frontend/node_modules`, so run
 | `tests/test_requirements_lock.py`, `tests/test_dependabot_lock_workflow.py` | The lock files agree with the pins; `lock_requirements.sh`; the Dependabot relock workflow's safety properties and the pip/npm cooldown |
 | `tests/test_audit_workflow.py` | The weekly dependency audit covers both lock files and the npm packages |
 | `tests/test_frontend_contract.py` | The TypeScript API types name the same fields as `schemas.py` |
-| `tests/ui/test_mobile_smoke.py` | Playwright: all pages on six devices, and that no page or API answer shows the Telegram settings |
+| `tests/ui/test_mobile_smoke.py` | Playwright: all pages on six devices, and that the Settings page and `/api/settings` never show the Telegram token or chat ID |
 | `tests/ui/test_vdl2_page.py` | Playwright: the VDL2 page and the flight page's ACARS card, on a server with VDL2 on |
 | `tests/ui/test_accessibility.py` | Playwright: axe-core (WCAG 2.x A and AA) on every page, phone and desktop width |
 
