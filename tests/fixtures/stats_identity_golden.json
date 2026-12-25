@@ -62,21 +62,21 @@
     "flights_last_7d": 5,
     "frequent_aircraft": [
       {
-        "aircraft_type": null,
-        "flags": 16,
-        "flights": 1,
-        "icao_hex": "f10001",
-        "last_seen": 1699741700,
-        "registration": null,
-        "type_desc": ""
-      },
-      {
-        "aircraft_type": "B738",
+        "aircraft_type": "A320",
         "flags": 0,
         "flights": 1,
-        "icao_hex": "48400b",
-        "last_seen": 1699568900,
-        "registration": "EI-DAB",
+        "icao_hex": "3c6444",
+        "last_seen": 1699998200,
+        "registration": "D-AIAA",
+        "type_desc": "Airbus A320"
+      },
+      {
+        "aircraft_type": "A321",
+        "flags": 0,
+        "flights": 1,
+        "icao_hex": "3c6445",
+        "last_seen": 1699997000,
+        "registration": "D-AIAB",
         "type_desc": ""
       },
       {
@@ -89,22 +89,22 @@
         "type_desc": "Boeing 737"
       },
       {
-        "aircraft_type": "A321",
+        "aircraft_type": "B738",
         "flags": 0,
         "flights": 1,
-        "icao_hex": "3c6445",
-        "last_seen": 1699997000,
-        "registration": "D-AIAB",
+        "icao_hex": "48400b",
+        "last_seen": 1699568900,
+        "registration": "EI-DAB",
         "type_desc": ""
       },
       {
-        "aircraft_type": "A320",
-        "flags": 0,
+        "aircraft_type": null,
+        "flags": 16,
         "flights": 1,
-        "icao_hex": "3c6444",
-        "last_seen": 1699998200,
-        "registration": "D-AIAA",
-        "type_desc": "Airbus A320"
+        "icao_hex": "f10001",
+        "last_seen": 1699741700,
+        "registration": null,
+        "type_desc": ""
       }
     ],
     "furthest_aircraft": {
@@ -340,7 +340,7 @@
     "source_breakdown": {
       "adsb": 90.7,
       "mlat": 9.3,
-      "other": -0.0
+      "other": 0.0
     },
     "squawk_counts": {
       "7500": 0,
@@ -356,27 +356,27 @@
       },
       {
         "flights": 1,
-        "type": "A321",
-        "type_desc": "",
+        "type": "A320",
+        "type_desc": "Airbus A320",
         "unique_aircraft": 1
       },
       {
         "flights": 1,
-        "type": "A320",
-        "type_desc": "Airbus A320",
+        "type": "A321",
+        "type_desc": "",
         "unique_aircraft": 1
       }
     ],
     "top_airlines": [
       {
-        "airline": "RYR",
-        "airline_name": "Ryanair",
+        "airline": "DLH",
+        "airline_name": "Lufthansa",
         "flights": 2,
         "unique_aircraft": 2
       },
       {
-        "airline": "DLH",
-        "airline_name": "Lufthansa",
+        "airline": "RYR",
+        "airline_name": "Ryanair",
         "flights": 2,
         "unique_aircraft": 2
       },
@@ -390,25 +390,25 @@
     "top_airports": [
       {
         "appearances": 2,
-        "country": "Netherlands",
-        "icao_code": "EHAM",
-        "name": "Schiphol"
-      },
-      {
-        "appearances": 2,
         "country": "Germany",
         "icao_code": "EDDF",
         "name": "Frankfurt"
+      },
+      {
+        "appearances": 2,
+        "country": "Netherlands",
+        "icao_code": "EHAM",
+        "name": "Schiphol"
       }
     ],
     "top_countries": [
       {
-        "country": "Netherlands",
+        "country": "Germany",
         "flights": 2,
         "unique_aircraft": 2
       },
       {
-        "country": "Germany",
+        "country": "Netherlands",
         "flights": 2,
         "unique_aircraft": 2
       },
@@ -796,14 +796,8 @@
       },
       {
         "flights": 1,
-        "type": "B772",
-        "type_desc": "",
-        "unique_aircraft": 1
-      },
-      {
-        "flights": 1,
-        "type": "A321",
-        "type_desc": "",
+        "type": "A319",
+        "type_desc": "Airbus A319",
         "unique_aircraft": 1
       },
       {
@@ -814,18 +808,18 @@
       },
       {
         "flights": 1,
-        "type": "A319",
-        "type_desc": "Airbus A319",
+        "type": "A321",
+        "type_desc": "",
+        "unique_aircraft": 1
+      },
+      {
+        "flights": 1,
+        "type": "B772",
+        "type_desc": "",
         "unique_aircraft": 1
       }
     ],
     "top_airlines": [
-      {
-        "airline": "RYR",
-        "airline_name": "Ryanair",
-        "flights": 2,
-        "unique_aircraft": 2
-      },
       {
         "airline": "DLH",
         "airline_name": "Lufthansa",
@@ -833,7 +827,13 @@
         "unique_aircraft": 2
       },
       {
-        "airline": "UAL",
+        "airline": "RYR",
+        "airline_name": "Ryanair",
+        "flights": 2,
+        "unique_aircraft": 2
+      },
+      {
+        "airline": "BAW",
         "airline_name": null,
         "flights": 1,
         "unique_aircraft": 1
@@ -845,7 +845,7 @@
         "unique_aircraft": 1
       },
       {
-        "airline": "BAW",
+        "airline": "UAL",
         "airline_name": null,
         "flights": 1,
         "unique_aircraft": 1
@@ -854,30 +854,30 @@
     "top_airports": [
       {
         "appearances": 2,
-        "country": "Netherlands",
-        "icao_code": "EHAM",
-        "name": "Schiphol"
-      },
-      {
-        "appearances": 2,
         "country": "Germany",
         "icao_code": "EDDF",
         "name": "Frankfurt"
+      },
+      {
+        "appearances": 2,
+        "country": "Netherlands",
+        "icao_code": "EHAM",
+        "name": "Schiphol"
       }
     ],
     "top_countries": [
       {
-        "country": "Netherlands",
-        "flights": 2,
-        "unique_aircraft": 2
-      },
-      {
         "country": "Germany",
         "flights": 2,
         "unique_aircraft": 2
       },
       {
-        "country": "Unknown",
+        "country": "Netherlands",
+        "flights": 2,
+        "unique_aircraft": 2
+      },
+      {
+        "country": "United Kingdom",
         "flights": 1,
         "unique_aircraft": 1
       },
@@ -887,7 +887,7 @@
         "unique_aircraft": 1
       },
       {
-        "country": "United Kingdom",
+        "country": "Unknown",
         "flights": 1,
         "unique_aircraft": 1
       }
