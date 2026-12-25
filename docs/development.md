@@ -132,7 +132,7 @@ RSBS_RECORD_GOLDEN=1 .venv/bin/pytest tests/test_stats_compute_identity.py
 >
 > ```bash
 > .venv/bin/ruff check .
-> ( cd frontend && npm run lint )
+> ( cd frontend && npm run lint && npm run format:check )   # `npm run format` fixes the formatting
 > ```
 
 ### Playwright mobile UI tests

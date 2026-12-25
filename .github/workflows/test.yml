@@ -116,6 +116,11 @@ jobs:
         working-directory: frontend
         run: npm run lint -- --max-warnings 0
 
+      - name: Check frontend formatting (Prettier)
+        if: matrix.python-version == '3.12'
+        working-directory: frontend
+        run: npm run format:check
+
       # Coverage is report-only (no thresholds): the v8 report in the job log
       # tracks which src/ files have no tests at all (coverage.include in
       # vitest.config.ts makes never-imported files count as 0%).

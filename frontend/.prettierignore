@@ -1,0 +1,6 @@
+dist
+coverage
+playwright-report
+package-lock.json
+# Internal notes, not in this repository.
+CLAUDE.md
