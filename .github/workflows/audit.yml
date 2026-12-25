@@ -1,0 +1,50 @@
+name: Dependency audit
+
+# Weekly check for known vulnerabilities in what is deployed. Dependabot alerts
+# cover only the direct Python pins: GitHub's dependency graph does not read
+# requirements.lock, so the indirect packages were checked by nobody.
+# A finding fails the run, and GitHub mails the owner about it. How to fix one:
+# docs/development.md -> "Dependencies and the lock file".
+
+on:
+  schedule:
+    - cron: '17 5 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  python:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.8"
+          enable-cache: false
+      - name: pip-audit
+        env:
+          # The tool's own dependencies: releases at least two weeks old.
+          UV_EXCLUDE_NEWER: "14 days"
+        run: >-
+          uvx --from pip-audit==2.10.1 pip-audit --strict --require-hashes --disable-pip
+          --progress-spinner off -r requirements.lock -r requirements-build.lock
+
+  npm:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+      # Reads package-lock.json only; nothing is installed.
+      - name: npm audit (what ships to the browser)
+        working-directory: frontend
+        run: npm audit --omit=dev

@@ -173,12 +173,59 @@ keep_backups_value() {
 # WAL and the code sync still need room on the same disk afterwards.
 BACKUP_MARGIN_KB="${BACKUP_MARGIN_KB:-1048576}"
 BACKUP_TMP=""
+WHEEL_DIR=""
 
-# _drop_partial_backup — EXIT trap of backup_database: remove the unfinished
-# file, whatever ended the script.
-_drop_partial_backup() {
+# _deploy_cleanup — the one EXIT trap of the deploy (bash keeps only the last
+# trap set): remove an unfinished backup and the downloaded wheels, whatever
+# ended the script.
+_deploy_cleanup() {
   if [[ -n "$BACKUP_TMP" ]]; then rm -f -- "$BACKUP_TMP" "$BACKUP_TMP-journal"; fi
   BACKUP_TMP=""
+  if [[ -n "$WHEEL_DIR" ]]; then rm -rf -- "$WHEEL_DIR"; fi
+  WHEEL_DIR=""
+}
+
+# fetch_wheels VENV SRC_DIR — download every Python package the deploy installs
+# (requirements.lock, and the build tools of requirements-build.lock) into a
+# private temporary directory, checked against the hashes. Runs BEFORE anything
+# is changed: without network, or with a wrong hash, the deploy stops while the
+# old code still has its old libraries (A2612-70). Wheels only, so no
+# third-party build code runs as root.
+fetch_wheels() {
+  local venv="${1-}" src="${2-}"
+  WHEEL_DIR="$(mktemp -d "${TMPDIR:-/tmp}/rsbs-wheels.XXXXXX")" || return 1
+  trap _deploy_cleanup EXIT
+  echo "==> Downloading Python packages"
+  if ! "$venv/bin/python" -m pip download -q --disable-pip-version-check \
+      --require-hashes --only-binary=:all: -d "$WHEEL_DIR" \
+      -r "$src/requirements-build.lock" -r "$src/requirements.lock"; then
+    echo "ERROR: could not download the Python packages; nothing was changed" >&2
+    return 1
+  fi
+  return 0
+}
+
+# install_python_deps APP_DIR — install what fetch_wheels downloaded, offline:
+# the locked pip and setuptools, then the locked libraries, then the package
+# itself with --no-deps (it can pull nothing outside the lock) and
+# --no-build-isolation (it is built by the locked setuptools; an isolated build
+# would download an unpinned one and run it as root, A2612-72).
+# --no-warn-conflicts: until the package is installed, the OLD readsbstats
+# metadata pins the old versions and would print a spurious "readsbstats
+# requires fastapi==<old>" on every bump. `pip check` is the real check.
+install_python_deps() {
+  local app="${1-}"
+  local -a pip=("$app/venv/bin/python" -m pip)
+  local -a offline=(install -q --no-index --find-links "$WHEEL_DIR")
+  if ! "${pip[@]}" "${offline[@]}" --require-hashes -r "$app/requirements-build.lock" \
+      || ! "${pip[@]}" "${offline[@]}" --require-hashes --no-warn-conflicts -r "$app/requirements.lock" \
+      || ! "${pip[@]}" "${offline[@]}" --no-deps --no-build-isolation -e "$app" \
+      || ! "${pip[@]}" check; then
+    echo "ERROR: installing the Python packages failed; the services were not restarted." >&2
+    echo "       The new code is in place but may miss a library: fix the cause and re-run." >&2
+    return 1
+  fi
+  return 0
 }
 
 # _clear_stale_partials DB_FILE — remove DB_FILE.backup.YYYYmmdd_HHMMSS.tmp
@@ -229,7 +276,7 @@ backup_database() {
   final="$db.backup.$(date +%Y%m%d_%H%M%S)"
   echo "==> Backing up database → $final"
   BACKUP_TMP="$final.tmp"
-  trap _drop_partial_backup EXIT
+  trap _deploy_cleanup EXIT
   # VACUUM INTO yields a transactionally-consistent snapshot of a live WAL
   # DB. A plain cp races the writer and produces a truncated/corrupt copy
   # (observed on the 2026-06-10 dump). -cmd ".timeout 30000" lets the CLI

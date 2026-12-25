@@ -72,6 +72,16 @@ mkdir -p "$APP_DIR" "$DATA_DIR"
 chown "$SERVICE_USER:$SERVICE_USER" "$DATA_DIR"
 echo "Directories ready"
 
+# ---- Python virtualenv + package download -------------------------------------
+# Before the code is copied: on a re-run over a working install, a failed
+# download must not leave new code on the old libraries. Hashed, fully pinned
+# set (scripts/lock_requirements.sh); the same two steps as update.sh.
+if [[ ! -f "$APP_DIR/venv/bin/activate" ]]; then
+  echo "Creating Python virtualenv…"
+  $PYTHON -m venv "$APP_DIR/venv"
+fi
+fetch_wheels "$APP_DIR/venv" "$SRC_DIR" || exit 1
+
 # ---- Copy application files --------------------------------------------------
 rsync -a --delete \
   --exclude='.git' \
@@ -90,17 +100,9 @@ echo "Application files copied"
 # nginx serves frontend/dist/ directly and needs group read on the o= tree.
 ensure_nginx_group "$SERVICE_USER"
 
-# ---- Python virtualenv -------------------------------------------------------
-if [[ ! -f "$APP_DIR/venv/bin/activate" ]]; then
-  echo "Creating Python virtualenv…"
-  $PYTHON -m venv "$APP_DIR/venv"
-fi
-"$APP_DIR/venv/bin/pip" install -q --upgrade pip
-# Hashed, fully pinned set (scripts/lock_requirements.sh), then the package
-# without deps, then a consistency check — the same sequence as update.sh.
-"$APP_DIR/venv/bin/pip" install -q --require-hashes --no-warn-conflicts -r "$APP_DIR/requirements.lock"
-"$APP_DIR/venv/bin/pip" install -q --no-deps -e "$APP_DIR"
-"$APP_DIR/venv/bin/pip" check
+# ---- Python packages ----------------------------------------------------------
+# Offline, from the packages downloaded above.
+install_python_deps "$APP_DIR" || exit 1
 echo "Python dependencies installed"
 
 # ---- Read access to /run/readsb/ ---------------------------------------------

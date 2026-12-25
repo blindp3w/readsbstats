@@ -590,3 +590,134 @@ class TestWaitForWebHealth:
                     extra_env={"PATH": str(bindir), "HEALTH_INTERVAL": "0"})[0]
         assert proc.returncode == 0, proc.stderr
         assert "WARNING" in proc.stderr and "curl" in proc.stderr
+
+
+# ---- fetch_wheels / install_python_deps (A2612-70, A2612-72) --------------------
+
+_PY_STUB = r"""#!/usr/bin/env bash
+# Test double for venv/bin/python: logs the call, fails when FAIL_ON matches.
+echo "$*" >> "$STUB_DIR/calls"
+if [[ -n "${FAIL_ON:-}" && "$*" == *"$FAIL_ON"* ]]; then echo "stub: failed" >&2; exit 1; fi
+prev=""
+for a in "$@"; do
+  if [[ "$prev" == "-d" ]]; then echo wheel > "$a/x.whl"; echo "$a" > "$STUB_DIR/dir"; fi
+  if [[ "$prev" == "--find-links" ]]; then ls "$a" > "$STUB_DIR/seen"; fi
+  prev="$a"
+done
+"""
+
+
+class TestPythonDeps:
+    def _venv(self, tmp_path):
+        bindir = tmp_path / "app" / "venv" / "bin"
+        bindir.mkdir(parents=True)
+        (bindir / "python").write_text(_PY_STUB)
+        (bindir / "python").chmod(0o755)
+        (tmp_path / "wheels").mkdir()
+        return {"STUB_DIR": str(tmp_path), "TMPDIR": str(tmp_path / "wheels")}
+
+    def _calls(self, tmp_path):
+        f = tmp_path / "calls"
+        return f.read_text().splitlines() if f.exists() else []
+
+    def _both(self, tmp_path):
+        return (f"fetch_wheels '{tmp_path}/app/venv' /src || exit 1; echo fetched; "
+                f"install_python_deps '{tmp_path}/app' || exit 1; echo installed")
+
+    def test_downloads_both_locks_as_hashed_wheels(self, tmp_path):
+        env = self._venv(tmp_path)
+        proc, _, _ = _run(tmp_path, self._both(tmp_path), extra_env=env)
+        assert proc.returncode == 0, proc.stderr
+        download = self._calls(tmp_path)[0]
+        assert download.startswith("-m pip download ")
+        for part in ("--require-hashes", "--only-binary=:all:",
+                     "-r /src/requirements-build.lock", "-r /src/requirements.lock"):
+            assert part in download
+
+    def test_installs_offline_from_the_downloaded_wheels(self, tmp_path):
+        env = self._venv(tmp_path)
+        proc, _, _ = _run(tmp_path, self._both(tmp_path), extra_env=env)
+        assert proc.returncode == 0, proc.stderr
+        build, deps, package, check = self._calls(tmp_path)[1:]
+        wheels = (tmp_path / "dir").read_text().strip()
+        for call in (build, deps, package):
+            assert call.startswith("-m pip install ")
+            assert "--no-index" in call, "an install must never reach the network"
+            assert f"--find-links {wheels}" in call
+        assert (tmp_path / "seen").read_text().strip() == "x.whl"
+        for call, lock in ((build, "requirements-build.lock"), (deps, "requirements.lock")):
+            assert "--require-hashes" in call
+            assert call.endswith(f"-r {tmp_path}/app/{lock}")
+        # Nothing unpinned runs as root: the package is built with the locked
+        # setuptools that the first step installed.
+        assert "--no-build-isolation" in package and "--no-deps" in package
+        assert package.endswith(f"-e {tmp_path}/app")
+        assert check == "-m pip check"
+
+    def test_a_failed_download_stops_with_nothing_changed(self, tmp_path):
+        env = self._venv(tmp_path)
+        proc, _, _ = _run(tmp_path, self._both(tmp_path),
+                          extra_env={**env, "FAIL_ON": "pip download"})
+        assert proc.returncode == 1
+        assert "fetched" not in proc.stdout
+        assert "nothing was changed" in proc.stderr.lower()
+        assert len(self._calls(tmp_path)) == 1
+
+    @pytest.mark.parametrize("step", ["app/requirements-build.lock", "app/requirements.lock",
+                                      "--no-build-isolation", "pip check"])
+    def test_any_failed_install_step_is_an_error(self, tmp_path, step):
+        env = self._venv(tmp_path)
+        proc, _, _ = _run(tmp_path, self._both(tmp_path), extra_env={**env, "FAIL_ON": step})
+        assert proc.returncode == 1
+        assert "installed" not in proc.stdout
+        assert step in self._calls(tmp_path)[-1]
+        assert "services were not restarted" in proc.stderr
+
+    @pytest.mark.parametrize("fail", ["", "pip download", "pip check"])
+    def test_the_wheels_are_always_removed(self, tmp_path, fail):
+        env = self._venv(tmp_path)
+        _run(tmp_path, self._both(tmp_path), extra_env={**env, "FAIL_ON": fail})
+        assert list((tmp_path / "wheels").iterdir()) == []
+
+    def test_cleanup_covers_the_wheels_and_a_partial_backup(self, tmp_path):
+        """Both need an EXIT trap, and bash keeps only the last one set."""
+        env = self._venv(tmp_path)
+        d = tmp_path / "data"
+        d.mkdir()
+        (d / "history.db").write_bytes(b"x")
+        bindir = tmp_path / "bin"
+        bindir.mkdir()
+        (bindir / "sqlite3").write_text(
+            "#!/usr/bin/env bash\nf=\"${*##*INTO \\'}\"; echo part > \"${f%\\'*}\"; exit 1\n")
+        (bindir / "sqlite3").chmod(0o755)
+        env = {**env, "PATH": f"{bindir}:{os.environ['PATH']}", "BACKUP_MARGIN_KB": "0"}
+        proc, _, _ = _run(
+            tmp_path, f"fetch_wheels '{tmp_path}/app/venv' /src || exit 1; "
+                      f"backup_database '{d}/history.db' || exit 1", extra_env=env)
+        assert proc.returncode == 1
+        assert "backup failed" in proc.stderr
+        assert [p.name for p in d.iterdir()] == ["history.db"]
+        assert list((tmp_path / "wheels").iterdir()) == []
+
+
+def test_update_downloads_before_it_changes_anything():
+    text = (ROOT / "scripts" / "update.sh").read_text()
+    fetch = text.index('fetch_wheels "$APP_DIR/venv" "$SRC_DIR" || exit 1')
+    for marker in ("backup_database", "prune_backups", "rsync -a --delete", "systemctl stop"):
+        assert fetch < text.index(marker), marker
+    assert text.index("rsync -a --delete") < text.index('install_python_deps "$APP_DIR" || exit 1')
+
+
+def test_install_downloads_before_it_copies_code():
+    text = (ROOT / "scripts" / "install.sh").read_text()
+    venv = text.index('-m venv "$APP_DIR/venv"')
+    fetch = text.index('fetch_wheels "$APP_DIR/venv" "$SRC_DIR" || exit 1')
+    copy = text.index("rsync -a --delete")
+    assert venv < fetch < copy < text.index('install_python_deps "$APP_DIR" || exit 1')
+
+
+@pytest.mark.parametrize("name", ["update.sh", "install.sh"])
+def test_scripts_install_python_packages_only_through_the_library(name):
+    text = (ROOT / "scripts" / name).read_text()
+    code = "\n".join(l for l in text.splitlines() if not l.lstrip().startswith("#"))
+    assert not re.search(r"\bpip\b.*\b(install|download)\b", code)

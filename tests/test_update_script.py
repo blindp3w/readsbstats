@@ -17,39 +17,6 @@ def setup():
     yield
 
 
-def _pip_install_lines_of(text: str) -> list[str]:
-    return [
-        line.strip()
-        for line in text.splitlines()
-        if re.search(r"venv/bin/pip\"? install", line) and not line.strip().startswith("#")
-        and "--upgrade pip" not in line
-    ]
-
-
-@pytest.mark.parametrize("name", ["update.sh", "install.sh"])
-def test_deps_come_from_the_hashed_lock_then_package_without_deps(name):
-    """Only the top-level pins used to be fixed: starlette, pydantic, anyio...
-    floated to whatever PyPI had on deploy day. The lock pins all of them with
-    hashes; the package itself goes in with --no-deps so it cannot pull
-    anything outside the lock, and `pip check` fails the deploy if the lock
-    and the package's own pins disagree.
-
-    The lock step passes --no-warn-conflicts: on an update the still-installed
-    OLD readsbstats metadata pins the old versions, which used to print a
-    spurious "readsbstats requires fastapi==<old>" on every bump. The real
-    check is the `pip check` that follows the package install."""
-    text = UPDATE_SH if name == "update.sh" else INSTALL_SH
-    lines = _pip_install_lines_of(text)
-    assert len(lines) == 2, lines
-    lock, pkg = lines
-    assert "--require-hashes" in lock and '"$APP_DIR/requirements.lock"' in lock
-    assert "--no-warn-conflicts" in lock
-    assert "--no-deps" in pkg and '-e "$APP_DIR"' in pkg
-    assert "requirements.txt" not in lock + pkg
-    check = text.index('venv/bin/pip" check')
-    assert text.index(pkg) < check
-
-
 def test_update_installs_units_by_rendering_not_copying():
     """The mcp (and every other) unit is installed through render_units, which
     substitutes @DATA_DIR@; a plain `cp` would ship the literal placeholder."""

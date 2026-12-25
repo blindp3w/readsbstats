@@ -1,0 +1,4 @@
+# Tools that build and install the package on the Pi (install.sh / update.sh).
+# Locked with hashes in requirements-build.lock: they run as root there.
+pip==26.3.1
+setuptools==84.2.1

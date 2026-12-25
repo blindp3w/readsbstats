@@ -55,7 +55,7 @@ def test_runs_only_for_lock_inputs_on_prs_to_main():
     on = re.search(r"^on:\n(.*?)(?=^\S)", _wf(), re.M | re.S).group(1)
     assert "pull_request:" in on and "branches: [main]" in on
     paths = re.findall(r"^\s+- (\S+)$", on, re.M)
-    assert sorted(paths) == ["pyproject.toml", "requirements.txt"]
+    assert sorted(paths) == ["pyproject.toml", "requirements-build.txt", "requirements.txt"]
     for unsafe in ("pull_request_target", "workflow_run", "push:"):
         assert unsafe not in on
 
@@ -95,8 +95,7 @@ def test_concurrency_cancels_older_runs_of_the_same_branch():
 # ---- checkouts, script and token placement ---------------------------------------
 
 def test_checkouts_never_persist_credentials():
-    """uv may build third-party sdists during the compile: no token may sit in
-    .git/config while it runs."""
+    """No token may sit in .git/config while uv reads third-party metadata."""
     checkouts = [s for s in _steps() if "actions/checkout@" in s]
     assert len(checkouts) == 2
     for s in checkouts:
@@ -122,6 +121,14 @@ def test_app_token_is_minted_with_contents_write_only():
     assert "id: app-token" in tok
 
 
+def test_token_is_minted_only_after_the_compile():
+    """A2612-74: while uv handled third-party packages, a write token already
+    existed in the job. The order of the steps is the protection."""
+    text = _wf()
+    compile_at = text.index("bash base/scripts/lock_requirements.sh")
+    assert compile_at < text.index("actions/create-github-app-token@") < text.index("push origin")
+
+
 def test_token_is_visible_only_to_the_push_step():
     users = [s for s in _steps() if "steps.app-token.outputs.token" in s]
     assert len(users) == 1
@@ -130,13 +137,13 @@ def test_token_is_visible_only_to_the_push_step():
     assert "token" not in compile_step.lower()
 
 
-def test_push_commits_only_the_lock_and_skips_when_unchanged():
+def test_push_commits_only_the_locks_and_skips_when_unchanged():
     push = _step("push origin")
-    assert "diff --quiet -- requirements.lock" in push
+    assert "diff --quiet -- requirements.lock requirements-build.lock" in push
     adds = re.findall(r"git -C pr add (.+)", push)
-    assert adds == ["requirements.lock"]
+    assert adds == ["requirements.lock requirements-build.lock"]
     assert "add -A" not in push and "add ." not in push and "commit -a" not in push
-    assert "chore(deps): regenerate requirements.lock" in push
+    assert "chore(deps): regenerate the lock files" in push
     assert 'HEAD:"$HEAD_REF"' in push
     # The token travels in a one-off header, never in a remote URL or config.
     assert "http.extraheader" in push
