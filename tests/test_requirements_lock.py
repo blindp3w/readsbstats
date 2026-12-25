@@ -26,9 +26,9 @@ def _norm(name: str) -> str:
     return re.sub(r"[-_.]+", "-", name).lower()
 
 
-def _requirements_txt() -> dict[str, str]:
+def _requirements_txt(name: str = "requirements.txt") -> dict[str, str]:
     pins = {}
-    for line in (ROOT / "requirements.txt").read_text().splitlines():
+    for line in (ROOT / name).read_text().splitlines():
         m = _PIN.match(line.split("#", 1)[0].strip())
         if m:
             pins[_norm(m.group(1))] = m.group(2)
@@ -50,9 +50,13 @@ def _pyproject() -> dict[str, str]:
     return pins
 
 
-def _lock_entries() -> list[tuple[str, str, str]]:
+LOCKS = {"requirements.txt": "requirements.lock",
+         "requirements-build.txt": "requirements-build.lock"}
+
+
+def _lock_entries(lock: str = "requirements.lock") -> list[tuple[str, str, str]]:
     """(name, version, full requirement block incl. hash lines)."""
-    text = (ROOT / "requirements.lock").read_text()
+    text = (ROOT / lock).read_text()
     entries = []
     for block in re.split(r"\n(?=[A-Za-z0-9])", text):
         m = _PIN.match(block)
@@ -65,29 +69,48 @@ def test_requirements_txt_and_pyproject_pin_the_same_versions():
     assert _requirements_txt() == _pyproject()
 
 
-def test_lock_contains_every_top_level_pin_at_the_same_version():
-    lock: dict[str, set[str]] = {}
-    for name, ver, _ in _lock_entries():
-        lock.setdefault(name, set()).add(ver)
-    for name, ver in _requirements_txt().items():
-        assert lock.get(name) == {ver}, (
-            f"{name}=={ver} in requirements.txt, lock has {lock.get(name)}; "
+@pytest.mark.parametrize("src,lock", LOCKS.items())
+def test_lock_contains_every_top_level_pin_at_the_same_version(src, lock):
+    pins = _requirements_txt(src)
+    assert pins
+    locked: dict[str, set[str]] = {}
+    for name, ver, _ in _lock_entries(lock):
+        locked.setdefault(name, set()).add(ver)
+    for name, ver in pins.items():
+        assert locked.get(name) == {ver}, (
+            f"{name}=={ver} in {src}, {lock} has {locked.get(name)}; "
             "run scripts/lock_requirements.sh")
 
 
-def test_every_lock_entry_is_exactly_pinned_with_a_hash():
-    entries = _lock_entries()
-    assert len(entries) > len(_requirements_txt())  # transitive deps present
-    for name, _, block in entries:
+def test_the_lock_has_transitive_packages():
+    assert len(_lock_entries()) > len(_requirements_txt())
+
+
+@pytest.mark.parametrize("lock", LOCKS.values())
+def test_every_lock_entry_is_exactly_pinned_with_a_hash(lock):
+    for name, _, block in _lock_entries(lock):
         assert "--hash=sha256:" in block, f"{name} has no hash"
 
 
-def test_lock_has_no_unpinned_or_editable_lines():
-    for line in (ROOT / "requirements.lock").read_text().splitlines():
+@pytest.mark.parametrize("lock", LOCKS.values())
+def test_lock_has_no_unpinned_or_editable_lines(lock):
+    for line in (ROOT / lock).read_text().splitlines():
         s = line.strip()
         if not s or s.startswith(("#", "--hash=")):
             continue
         assert _PIN.match(s), f"unexpected lock line: {line!r}"
+
+
+def test_build_lock_satisfies_the_build_system_of_the_package():
+    """The deploy builds the package with --no-build-isolation, i.e. with this
+    setuptools and nothing else, and pip does not check the requirement."""
+    requires = re.search(r'^requires = \["setuptools>=([\d.]+)"\]$',
+                         (ROOT / "pyproject.toml").read_text(), re.M)
+    assert requires, "[build-system] requires must be setuptools only"
+    pins = _requirements_txt("requirements-build.txt")
+    assert set(pins) == {"pip", "setuptools"}
+    as_tuple = lambda v: tuple(int(x) for x in v.split("."))  # noqa: E731
+    assert as_tuple(pins["setuptools"]) >= as_tuple(requires.group(1))
 
 
 # ---- scripts/lock_requirements.sh -------------------------------------------------
@@ -108,7 +131,8 @@ def _fake_uv(tmp_path) -> Path:
     uv = bindir / "uv"
     uv.write_text(f"""#!/usr/bin/env bash
 pwd > '{tmp_path}/uv_cwd'
-printf '%s\\n' "$@" > '{tmp_path}/uv_args'
+n=$(ls '{tmp_path}'/uv_args* 2>/dev/null | wc -l | tr -d ' ')
+printf '%s\\n' "$@" > '{tmp_path}/uv_args'"${{n/#0/}}"
 """)
     uv.chmod(0o755)
     return bindir
@@ -143,7 +167,8 @@ def test_lock_script_compiles_in_the_given_root(tmp_path):
     assert Path((tmp_path / "uv_cwd").read_text().strip()).resolve() == repo.resolve()
     args = _args(tmp_path)
     assert args[:3] == ["pip", "compile", "requirements.txt"]
-    for flag in ("--universal", "--generate-hashes"):
+    # --no-build: resolving must never run third-party build code (A2612-74).
+    for flag in ("--universal", "--generate-hashes", "--no-build"):
         assert flag in args
     assert _flag_values(args, "--python-version") == ["3.10"]
     assert _flag_values(args, "-o") == ["requirements.lock"]
@@ -156,6 +181,21 @@ def test_lock_script_exempts_each_top_level_pin_once(tmp_path):
     assert _lock(tmp_path, str(repo)).returncode == 0
     exempt = _flag_values(_args(tmp_path), "--exclude-newer-package")
     assert sorted(e.split("=")[0] for e in exempt) == ["fastapi", "httpx"]
+
+
+def test_lock_script_compiles_the_build_requirements_too(tmp_path):
+    repo = _repo(tmp_path)
+    (repo / "requirements-build.txt").write_text("pip==1.0\nsetuptools==2.0\n")
+    r = _lock(tmp_path, str(repo))
+    assert r.returncode == 0, r.stderr
+    args = (tmp_path / "uv_args1").read_text().splitlines()
+    assert args[:3] == ["pip", "compile", "requirements-build.txt"]
+    assert _flag_values(args, "-o") == ["requirements-build.lock"]
+    assert "--no-build" in args and "--generate-hashes" in args
+    exempt = _flag_values(args, "--exclude-newer-package")
+    assert sorted(e.split("=")[0] for e in exempt) == ["pip", "setuptools"]
+    first = _flag_values(_args(tmp_path), "--exclude-newer-package")
+    assert sorted(e.split("=")[0] for e in first) == ["fastapi", "httpx"]
 
 
 def test_lock_exempt_env_adds_extra_packages(tmp_path):

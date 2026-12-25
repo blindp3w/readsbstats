@@ -98,7 +98,7 @@ ssh pi@your-pi
 sudo bash /tmp/readsbstats/scripts/install.sh
 ```
 
-The installer refuses to run without a current `frontend/dist` (step 0), creates a `readsbstats` system user, sets up `/opt/readsbstats/` with a Python virtualenv installed from the hashed `requirements.lock` (every transitive dependency pinned), imports the aircraft and airline databases before the collector first starts, creates the SQLite database in the data directory (`RSBS_DATA_DIR`, default `/var/lib/readsbstats`; see [Operations](docs/operations.md#data-directory)), and installs systemd services. It finishes only once `/api/health` answers `ok`; `scripts/update.sh` runs the same check after every restart.
+The installer refuses to run without a current `frontend/dist` (step 0), creates a `readsbstats` system user, sets up `/opt/readsbstats/` with a Python virtualenv installed from hashed lock files (every transitive dependency and the build tools pinned, downloaded and checked before anything is copied), imports the aircraft and airline databases before the collector first starts, creates the SQLite database in the data directory (`RSBS_DATA_DIR`, default `/var/lib/readsbstats`; see [Operations](docs/operations.md#data-directory)), and installs systemd services. It finishes only once `/api/health` answers `ok`; `scripts/update.sh` runs the same check after every restart.
 
 After installation, set your receiver coordinates in the single settings file, `/etc/readsbstats/readsbstats.env` (read by `readsbstats-collector`, `readsbstats-web`, `readsbstats-updater`, `readsbstats-dbcheck`, `readsbstats-dbcheck-full` and `notify-telegram@`). The installer creates it from `systemd/readsbstats.env.example` (mode 0600, root:root) with the common options commented out (the full list is in [Configuration](docs/configuration.md)):
 
@@ -145,6 +145,7 @@ Test and reload with `sudo nginx -t && sudo systemctl reload nginx`. The conf fi
 readsbstats has **no built-in authentication or authorization**. It is designed to run bound to `127.0.0.1:8080` behind nginx on a **trusted LAN**. Anyone who can reach the web port can read all flight data and call every mutating endpoint (watchlist add/delete); those are guarded only by the CSRF header.
 
 - **The `X-Requested-With` CSRF header is not authentication.** It only blocks cross-site form posts from a browser; it does not identify or authorize a caller. Do not treat it as an access control.
+- **Set `RSBS_ALLOWED_HOSTS`** to the host names you use (for example `your-pi.local`). It stops web pages on foreign domains from reaching the API through your browser (DNS rebinding). Access by IP address needs no entry.
 - **If you expose the UI beyond a trusted LAN, put an authenticating reverse proxy in front** (HTTP basic auth, an OAuth2 proxy, or a VPN/Tailscale). Do not publish `127.0.0.1:8080` directly to the internet.
 - Outbound HTTP (photo/route enrichment) is SSRF-guarded (`http_safe.py`) and provider photo URLs are host-allowlisted at the API response boundary (and also before caching when `RSBS_PHOTO_HOST_ENFORCE=1`).
 - The optional MCP server ([`readsbstats-mcp`](docs/mcp.md), off by default) has its own per-client bearer tokens (stored as SHA-256 hashes), scopes and rate limits, and reaches the data only through loopback. Bind it to a trusted address and firewall its port.
@@ -224,7 +225,7 @@ readsbstats/
 │   ├── dev.sh                  # Local dev server against ./db/history.db
 │   ├── install.sh              # First-time installer
 │   ├── update.sh               # Code sync + restart + optional DB update
-│   ├── lock_requirements.sh    # Dev: regenerate the hashed requirements.lock (uv)
+│   ├── lock_requirements.sh    # Dev: regenerate the hashed lock files (uv)
 │   ├── backfill_vdl2_dumpvdl2.py # One-shot: backfill VDL2 rows after dumpvdl2-related upgrades
 │   ├── migrate_v6.py           # One-shot offline migration: schema v5 → v6
 │   ├── check_db.py             # SQLite integrity checker (also run by the systemd timers)
@@ -236,7 +237,7 @@ readsbstats/
 │   ├── purge_bad_gs.py         # One-shot: null implausible gs values
 │   └── purge_mlat_gs_spikes.py # One-shot: null MLAT gs spikes
 ├── frontend/                   # React 19 + Vite 8 SPA (979 Vitest tests)
-├── tests/                      # pytest (4397 tests) + Playwright UI (86 tests)
+├── tests/                      # pytest (4516 tests) + Playwright UI (86 tests)
 ├── static/airspace/            # Bundled airspace GeoJSON
 ├── systemd/                    # Service + timer unit files
 └── docs/                       # Public documentation

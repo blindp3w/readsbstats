@@ -5,6 +5,7 @@ import re
 import socket
 import urllib.error
 import urllib.parse
+import urllib.request
 from unittest.mock import MagicMock
 
 import httpx
@@ -1181,6 +1182,40 @@ class TestUnsafeURLErrorRedaction:
         with pytest.raises(ValueError, match="max_bytes") as ei:
             http_safe.safe_urlopen(self.URL, timeout=2, max_bytes=1024)
         self._assert_redacted(str(ei.value))
+
+    # An upstream that redirects (say to another host name) usually repeats the
+    # path, and with it the receiver coordinates.
+    LOCATIONS = [
+        ("https://www.evil.example/v2/point/52.24199/21.02872/250?k=s3cret", "https://www.evil.example"),
+        ("//evil.example/v2/point/52.24199/21.02872/250", "//evil.example"),
+        ("/v2/point/52.24199/21.02872/250?k=s3cret", "a relative URL"),
+        ("https://[bad/52.24199/21.02872", "<invalid URL>"),
+        (None, "no Location"),
+    ]
+
+    @pytest.mark.parametrize("location, shown", LOCATIONS)
+    def test_redirect_target_is_redacted(self, monkeypatch, location, shown):
+        _patch_validate(monkeypatch)
+        headers = {} if location is None else {"Location": location}
+        req = httpx.Request("GET", self.URL)
+
+        class _GetOnly:
+            def get(self, url, **kw):
+                return httpx.Response(302, headers=headers, request=req)
+
+        for client in (_FakeHttpxClient(httpx.Response(302, headers=headers, request=req)), _GetOnly()):
+            with pytest.raises(http_safe.UnsafeURLError, match="redirect blocked") as ei:
+                http_safe.safe_httpx_get(client, self.URL, max_bytes=1024)
+            msg = str(ei.value)
+            assert msg.endswith(f"-> {shown}")
+            assert "52.24199" not in msg and "21.02872" not in msg and "s3cret" not in msg
+
+    def test_urllib_redirect_target_is_redacted(self):
+        req = urllib.request.Request(self.URL)
+        with pytest.raises(urllib.error.HTTPError) as ei:
+            http_safe._NoRedirectHandler().redirect_request(
+                req, None, 302, "Found", {}, self.LOCATIONS[0][0])
+        assert ei.value.msg == "redirect blocked (would go to https://www.evil.example)"
 
     def test_httpx_stream_redirect_message(self, monkeypatch):
         _patch_validate(monkeypatch)

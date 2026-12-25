@@ -1,7 +1,7 @@
 name: Dependabot lock
 
-# Dependabot bumps requirements.txt / pyproject.toml but cannot regenerate the
-# hashed requirements.lock, so tests/test_requirements_lock.py would fail on
+# Dependabot bumps requirements.txt / requirements-build.txt / pyproject.toml but
+# cannot regenerate the hashed lock files, so tests/test_requirements_lock.py would fail on
 # every pip PR until a human relocked. This job relocks on the PR and pushes
 # the result with a GitHub App token: a push with GITHUB_TOKEN would not
 # re-run CI on the new commit.
@@ -10,10 +10,11 @@ name: Dependabot lock
 # - runs only for Dependabot's own pushes to its own same-repo PRs; the App's
 #   lock commit arrives as another actor, so the job skips (no loop);
 # - main's copy of lock_requirements.sh runs, never the PR's;
-# - neither checkout keeps credentials, so the uv compile (which may build
-#   third-party sdists) runs with no token on disk or in its env;
-# - the App token (contents: write only) is visible to the push step alone,
-#   which commits requirements.lock and nothing else.
+# - uv never runs a package's build code (--no-build in the script), and
+#   neither checkout keeps credentials;
+# - the App token (contents: write only) is minted after the compile and
+#   visible to the push step alone, which commits the two lock files and
+#   nothing else.
 #
 # Setup: a GitHub App with Contents: read and write, installed on this repo;
 # its Client ID and private key in the Dependabot secrets RELOCK_CLIENT_ID and
@@ -24,6 +25,7 @@ on:
     branches: [main]
     paths:
       - requirements.txt
+      - requirements-build.txt
       - pyproject.toml
 
 permissions:
@@ -39,14 +41,6 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Mint App token
-        id: app-token
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
-        with:
-          client-id: ${{ secrets.RELOCK_CLIENT_ID }}
-          private-key: ${{ secrets.RELOCK_APP_PRIVATE_KEY }}
-          permission-contents: write
-
       - name: Check out the PR branch
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -69,25 +63,34 @@ jobs:
           version: "0.13.8"
           enable-cache: false
 
-      - name: Regenerate requirements.lock
+      - name: Regenerate the lock files
         run: bash base/scripts/lock_requirements.sh "$GITHUB_WORKSPACE/pr"
 
-      - name: Commit and push the lock
+      # Only now: nothing with write access exists while uv handles packages above.
+      - name: Mint App token
+        id: app-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ secrets.RELOCK_CLIENT_ID }}
+          private-key: ${{ secrets.RELOCK_APP_PRIVATE_KEY }}
+          permission-contents: write
+
+      - name: Commit and push the locks
         env:
           TOKEN: ${{ steps.app-token.outputs.token }}
           APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
           HEAD_REF: ${{ github.head_ref }}
         run: |
-          if git -C pr diff --quiet -- requirements.lock; then
-            echo "requirements.lock already current; nothing to push"
+          if git -C pr diff --quiet -- requirements.lock requirements-build.lock; then
+            echo "lock files already current; nothing to push"
             exit 0
           fi
-          git -C pr diff --stat -- requirements.lock
+          git -C pr diff --stat -- requirements.lock requirements-build.lock
           BOT_ID="$(GH_TOKEN="$TOKEN" gh api "/users/${APP_SLUG}[bot]" --jq .id)"
           git -C pr config user.name "${APP_SLUG}[bot]"
           git -C pr config user.email "${BOT_ID}+${APP_SLUG}[bot]@users.noreply.github.com"
-          git -C pr add requirements.lock
-          git -C pr commit -m "chore(deps): regenerate requirements.lock"
+          git -C pr add requirements.lock requirements-build.lock
+          git -C pr commit -m "chore(deps): regenerate the lock files"
           AUTH="$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"
           echo "::add-mask::$AUTH"
           git -C pr -c http.extraheader="AUTHORIZATION: basic $AUTH" \

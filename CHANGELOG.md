@@ -5,6 +5,56 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 2.35.25 — 2026-12-25
+
+Security and deploy safety, from the 2026-12-25 audit. Nothing to do when
+upgrading; setting `RSBS_ALLOWED_HOSTS` is recommended.
+
+### Added
+
+- **`RSBS_ALLOWED_HOSTS`**: the host names the web app answers to. It stops a web
+  page on a foreign domain from reading the API through your browser (DNS
+  rebinding). Off by default; IP addresses and `localhost` always work. See
+  [Operations](docs/operations.md#deployment-security).
+- **A weekly check for known vulnerabilities** in all deployed Python packages,
+  also the indirect ones, and in the npm packages that ship to the browser.
+- **Telegram alerts when the web server or the weekly database update fails**, as
+  for the other services.
+
+### Changed
+
+- **A deploy without network, or with a damaged package, changes nothing.**
+  `update.sh` and `install.sh` download and check all Python packages first and
+  then install them offline. Before, a failed download left the new code on the
+  old libraries.
+- **The build tools are pinned too.** pip and setuptools come from the hashed
+  `requirements-build.lock`; before, each deploy fetched the latest setuptools and
+  ran it as root.
+- **Photos are looked up only for aircraft that this receiver has seen** or that
+  airplanes.live reported near it, not for every airframe in the aircraft
+  database.
+
+### Fixed
+
+- **Statistics for "yesterday" could miss the last flights of the day** for up to
+  two hours after midnight, when the same day had been requested shortly before
+  midnight. This affected the MCP server.
+- **CSV export**: a text that starts with `=`, `+`, `-` or `@` no longer runs as a
+  formula in a spreadsheet.
+- **`update.sh --full` and `--db-only`** no longer report a skipped update when the
+  weekly update was already running; they wait for it.
+
+### Security
+
+- The MCP server can no longer read the settings file with the Telegram token on
+  systems where the `readsbstats` group may read that file.
+- The MCP server removes invisible characters from texts before they reach the
+  model.
+- An error about a refused redirect no longer writes the receiver coordinates to
+  the log.
+- The workflow that updates the lock files for Dependabot runs no third-party build
+  code and gets its write token only at the end.
+
 ## 2.35.24 — 2026-12-25
 
 Fixes for the web pages, from the 2026-12-25 audit. No change to the collector,

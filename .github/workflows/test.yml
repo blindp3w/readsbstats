@@ -33,15 +33,18 @@ jobs:
           cache: pip
           cache-dependency-path: |
             requirements.lock
+            requirements-build.lock
             requirements-dev.txt
 
       - name: Install dependencies
         run: |
           # The hashed lock first, so CI tests the exact set the Pi installs
           # (install.sh / update.sh); requirements-dev.txt then adds pytest.
+          pip install --require-hashes -r requirements-build.lock
           pip install --require-hashes -r requirements.lock
           pip install -r requirements-dev.txt
-          pip install -e .
+          pip install --no-deps --no-build-isolation -e .
+          pip check
 
       # The 3.12 leg runs the whole suite once, with coverage, after the
       # frontend build (see below); a plain run here would be redundant.

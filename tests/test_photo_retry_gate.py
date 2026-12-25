@@ -31,8 +31,10 @@ TYPE_URL = "https://plnspttrs.net/type.jpg"
 def db_conn():
     conn = make_db()
     enrichment.clear_cache()
-    # A2612-01: the photo endpoint only looks up aircraft this receiver knows.
-    conn.execute("INSERT INTO aircraft_db (icao_hex, flags) VALUES (?, 0)", (ICAO,))
+    # A2612-01: the photo endpoint only looks up aircraft this receiver saw.
+    conn.execute(
+        "INSERT INTO flights (icao_hex, first_seen, last_seen, lat_min, lat_max, lon_min, lon_max) "
+        "VALUES (?, 1000, 2000, 0, 0, 0, 0)", (ICAO,))
     conn.commit()
     yield conn
     conn.close()

@@ -54,6 +54,11 @@ fi
 FRONTEND_DIR="$SRC_DIR/frontend"
 check_frontend_dist "$SRC_DIR" || exit 1
 
+# ---- Download the Python packages before any changes ---------------------------
+# No network or a wrong hash stops the deploy here, with nothing changed
+# (fetch_wheels in _deploy_lib.sh, shared with install.sh).
+fetch_wheels "$APP_DIR/venv" "$SRC_DIR" || exit 1
+
 # ---- Backup database before any changes --------------------------------------
 if [[ -f "$DB_FILE" ]]; then
   # Checks the free space, writes under a temporary name and renames the file
@@ -107,16 +112,8 @@ chmod -R u=rwX,g=rX,o= "$APP_DIR"
 ensure_nginx_group "$SERVICE_USER"
 
 echo "==> Installing Python dependencies"
-# requirements.lock pins every transitive dependency with hashes
-# (scripts/lock_requirements.sh), so each deploy installs the same set. The
-# package itself goes in with --no-deps: it can pull nothing outside the lock.
-# --no-warn-conflicts on the lock step: the still-installed OLD readsbstats
-# metadata pins the old versions and would print a spurious
-# "readsbstats requires fastapi==<old>" on every bump. `pip check` after the
-# package install is the real consistency check (lock vs pyproject pins).
-"$APP_DIR/venv/bin/pip" install -q --require-hashes --no-warn-conflicts -r "$APP_DIR/requirements.lock"
-"$APP_DIR/venv/bin/pip" install -q --no-deps -e "$APP_DIR"
-"$APP_DIR/venv/bin/pip" check
+# Offline, from the packages downloaded above (install_python_deps in _deploy_lib.sh).
+install_python_deps "$APP_DIR" || exit 1
 
 # ---- One-shot schema v6 migration (positions slimming) ----------------------
 # Detects a pre-v6 DB and rebuilds it offline. Runs in EVERY mode: the code

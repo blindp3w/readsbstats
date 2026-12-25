@@ -519,6 +519,44 @@ class TestApiFlightsExport:
         lines = r.text.splitlines()
         assert len(lines) == 1  # header only
 
+    @staticmethod
+    def _row(r):
+        import csv
+        return next(csv.DictReader(r.text.splitlines()))
+
+    @pytest.mark.parametrize("text", [
+        "=1+1", "+1", "-1", "@SUM(A1)", "\t=1", "\r=1", "\n=1"])
+    def test_csv_text_cells_cannot_start_a_formula(self, client, db_conn, text):
+        """A2612-77: a spreadsheet runs a cell that starts with one of these
+        characters. The callsign and type texts come from other people."""
+        insert_flight(db_conn, callsign=text)
+        body = client.get("/api/flights/export.csv").text
+        assert f"'{text}" in body
+
+    def test_csv_formula_guard_covers_every_text_column(self, client, db_conn):
+        fid = insert_flight(db_conn)
+        cols = ("callsign", "registration", "aircraft_type", "squawk", "category",
+                "primary_source", "origin_icao", "dest_icao")
+        db_conn.execute(
+            f"UPDATE flights SET {', '.join(f'{c} = ?' for c in cols)} WHERE id = ?",
+            [f"={c}" for c in cols] + [fid])
+        db_conn.execute(
+            "INSERT INTO aircraft_db (icao_hex, type_code, type_desc, flags) "
+            "SELECT icao_hex, aircraft_type, '=desc', 0 FROM flights WHERE id = ?", (fid,))
+        db_conn.commit()
+        cells = list(self._row(client.get("/api/flights/export.csv")).values())
+        assert sorted(c for c in cells if "=" in c) == sorted(
+            [f"'={c}" for c in cols] + ["'=desc"])
+
+    def test_csv_guard_leaves_ordinary_text_and_numbers_alone(self, client, db_conn):
+        fid = insert_flight(db_conn, callsign="LOT-1")
+        db_conn.execute("UPDATE flights SET max_alt_baro = -75 WHERE id = ?", (fid,))
+        db_conn.commit()
+        cells = list(self._row(client.get("/api/flights/export.csv")).values())
+        assert "LOT-1" in cells
+        assert "-75" in cells
+        assert not any(c.startswith("'") for c in cells)
+
     def test_csv_filename_with_date(self, client):
         r = client.get("/api/flights/export.csv?date=2024-01-15")
         cd = r.headers.get("content-disposition", "")
@@ -1383,6 +1421,58 @@ class TestRootPath:
         with TestClient(web.app) as c:
             r = c.get("/v2/history", follow_redirects=False)
         assert r.headers["location"] == "/history"
+
+
+class TestAllowedHosts:
+    """A2612-75: RSBS_ALLOWED_HOSTS stops DNS rebinding (a page on a domain the
+    attacker controls that resolves to the Pi)."""
+
+    @staticmethod
+    def _get(client, host, path="/api/health"):
+        return client.get(path, headers={"Host": host})
+
+    def test_off_by_default(self, client, monkeypatch):
+        assert config.ALLOWED_HOSTS is None
+        assert self._get(client, "evil.example").status_code == 200
+
+    @pytest.mark.parametrize("host", [
+        "pi.local", "PI.Local", "pi.local.", "pi.local:8080",
+        "localhost", "localhost:8080", "127.0.0.1", "127.0.0.1:8080",
+        "[::1]", "[::1]:8080", "192.168.1.60", "192.168.1.60:80", "[fe80::1]:80"])
+    def test_listed_names_loopback_and_ip_addresses_pass(self, client, monkeypatch, host):
+        monkeypatch.setattr(config, "ALLOWED_HOSTS", frozenset({"pi.local"}))
+        assert self._get(client, host).status_code == 200
+
+    @pytest.mark.parametrize("host", [
+        "evil.example", "evil.example:8080", "pi.local.evil.example",
+        "xpi.local", "", ".", "127.0.0.1.evil.example", "::1", "[::1", "[evil.example]",
+        "pi.local:80:80", "evil.example@pi.local", "pi.local/x"])
+    def test_other_names_are_refused(self, client, monkeypatch, host):
+        monkeypatch.setattr(config, "ALLOWED_HOSTS", frozenset({"pi.local"}))
+        r = self._get(client, host)
+        assert r.status_code == 400
+        assert "RSBS_ALLOWED_HOSTS" in r.text
+        assert "evil" not in r.text      # never echo the header
+
+    def test_every_route_is_covered(self, client, monkeypatch):
+        monkeypatch.setattr(config, "ALLOWED_HOSTS", frozenset())
+        for path in ("/", "/static/airspace.geojson", "/api/flights/export.csv", "/v2/history"):
+            assert self._get(client, "evil.example", path).status_code == 400, path
+
+    def test_missing_or_repeated_host_is_refused(self, monkeypatch):
+        import asyncio
+        monkeypatch.setattr(config, "ALLOWED_HOSTS", frozenset({"pi.local"}))
+
+        def status(headers):
+            sent = []
+
+            async def send(m):
+                sent.append(m)
+            scope = {"type": "http", "method": "GET", "path": "/", "headers": headers}
+            asyncio.run(web._AllowedHostsMiddleware(None)(scope, None, send))
+            return sent[0]["status"]
+        assert status([]) == 400
+        assert status([(b"host", b"pi.local"), (b"host", b"evil.example")]) == 400
 
 
 class TestApiSettings:
@@ -5446,10 +5536,7 @@ class TestApiAircraftPhoto:
     def _known(db_conn, icao="aabbcc"):
         """Make the ICAO a receiver-known aircraft (A2612-01: unknown ICAOs
         never reach the photo lookup)."""
-        db_conn.execute(
-            "INSERT OR REPLACE INTO aircraft_db (icao_hex, registration, type_code, type_desc, flags) "
-            "VALUES (?,NULL,NULL,NULL,0)", (icao,))
-        db_conn.commit()
+        insert_flight(db_conn, icao=icao)
 
     def test_unknown_icao_makes_no_upstream_call_and_no_photos_row(self, client, db_conn, monkeypatch):
         # A2612-01: a well-formed ICAO this receiver never saw must not drive
@@ -5466,15 +5553,20 @@ class TestApiAircraftPhoto:
         assert db_conn.execute("SELECT COUNT(*) FROM photos").fetchone()[0] == 0
         assert db_conn.execute("SELECT COUNT(*) FROM type_photos").fetchone()[0] == 0
 
-    def test_known_via_aircraft_db_only_runs_lookup(self, client, db_conn, monkeypatch):
-        self._known(db_conn, "abcdef")
+    def test_aircraft_db_row_alone_makes_no_lookup(self, client, db_conn, monkeypatch):
+        # A2612-76: aircraft_db lists ~620k airframes of the whole world, so a
+        # row there does not mean that this receiver has seen the aircraft.
+        db_conn.execute(
+            "INSERT INTO aircraft_db (icao_hex, registration, type_code, type_desc, flags) "
+            "VALUES ('abcdef','SP-LRA','B788','BOEING 787-8',0)")
+        db_conn.commit()
         calls = []
-        monkeypatch.setattr(photo_sources, "fetch_photo",
-                            lambda icao: calls.append(icao) or None)
+        monkeypatch.setattr(_photos, "_fetch_photo", lambda icao: calls.append(icao))
+        monkeypatch.setattr(_photos, "_fetch_type_photo", lambda tc: calls.append(tc))
         r = client.get("/api/aircraft/abcdef/photo")
         assert r.status_code == 200
         assert r.json() is None
-        assert calls == ["abcdef"]
+        assert calls == []
 
     def test_known_via_flight_only_runs_lookup(self, client, db_conn, monkeypatch):
         insert_flight(db_conn, icao="abcdef")
@@ -5683,6 +5775,7 @@ class TestFetchTypePhoto:
         assert data["type_code"] == "B738"
 
     def test_aircraft_photo_endpoint_falls_back_to_type(self, client, db_conn, monkeypatch):
+        insert_flight(db_conn, icao="aabbcc")
         self._seed_aircraft_db(db_conn, "aabbcc", "B738", "Boeing 737-800")
         self._seed_type_photo(db_conn, "B738", "https://plnspttrs.net/b738.jpg")
         monkeypatch.setattr(photo_sources, "fetch_photo", lambda icao: None)
@@ -5705,6 +5798,7 @@ class TestFetchTypePhoto:
     def test_aircraft_photo_endpoint_falls_back_to_wikipedia(self, client, db_conn, monkeypatch):
         """When the existing chain misses for the probe ICAO, the Wikipedia
         step should populate type_photos with photographer='Wikipedia'."""
+        insert_flight(db_conn, icao="aabbcc", aircraft_type="C152")
         self._seed_aircraft_db(db_conn, "aabbcc", "C152", "Cessna 152")
         monkeypatch.setattr(photo_sources, "_WIKIPEDIA_ENABLED", True)
         monkeypatch.setattr(photo_sources, "fetch_photo", lambda icao: None)
@@ -6096,3 +6190,52 @@ class TestResponseContractParity:
                 "from_ts", "to_ts", "total_flights", "total_positions",
                 "unique_aircraft",
             }
+
+
+class TestStatsCacheOfAClosedDay:
+    """A2612-77: "today" asked minutes before midnight and "yesterday" asked
+    after it are the same (from, to) window, hence the same cache key."""
+
+    DAY = 1_766_000_000 // 86400 * 86400
+
+    @pytest.fixture
+    def ask(self, client, clear_web_cache, monkeypatch):
+        clock = [0.0]
+        monkeypatch.setattr(cache.time, "time", lambda: clock[0])
+
+        def _ask(now):
+            clock[0] = float(now)
+            r = client.get(f"/api/stats?from={self.DAY}&to={self.DAY + 86400}")
+            assert r.status_code == 200
+            return r.json()["total_flights"]
+        return _ask
+
+    def test_window_still_open_when_computed_is_computed_again_after_it_closes(self, ask, db_conn):
+        end = self.DAY + 86400
+        insert_flight(db_conn, icao="aaaaaa", first_seen=end - 3600, last_seen=end - 3000)
+        assert ask(end - 300) == 1
+        insert_flight(db_conn, icao="bbbbbb", first_seen=end - 60, last_seen=end + 60)
+        assert ask(end - 30) == 1       # still open: cached
+        assert ask(end) == 2            # closed: the old entry no longer counts
+        insert_flight(db_conn, icao="cccccc", first_seen=end - 50, last_seen=end + 70)
+        assert ask(end + 600) == 2      # computed after the end: cached as usual
+
+    def test_age_counts_from_the_start_of_the_computation(self, client, db_conn, clear_web_cache,
+                                                          monkeypatch):
+        """A slow computation that began before the end of the window and
+        finished after it has not seen the last flights either."""
+        from readsbstats.api import stats
+        end = self.DAY + 86400
+        clock = [end - 5.0]
+        monkeypatch.setattr(cache.time, "time", lambda: clock[0])
+        real, runs = stats._compute_stats_sync, []
+
+        def slow(*a):
+            runs.append(clock[0])
+            result = real(*a)
+            clock[0] += 10
+            return result
+        monkeypatch.setattr(stats, "_compute_stats_sync", slow)
+        for _ in range(3):
+            assert client.get(f"/api/stats?from={self.DAY}&to={end}").status_code == 200
+        assert runs == [end - 5, end + 5]

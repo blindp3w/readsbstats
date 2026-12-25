@@ -192,7 +192,8 @@ def _detail_text(body: bytes, headers, status: int) -> str:
                 field = loc[-1] if isinstance(loc, list) and loc and isinstance(loc[-1], str) else None
                 msgs.append(f"{field}: {item['msg']}" if field else item["msg"])
         detail = "; ".join(msgs)
-    text = cleaners.clean_short_text(detail, _DETAIL_MAX) if isinstance(detail, str) else None
+    text = (cleaners.clean_short_text(cleaners.strip_invisible(detail), _DETAIL_MAX)
+            if isinstance(detail, str) else None)
     return text or generic
 
 

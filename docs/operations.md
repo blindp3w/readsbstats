@@ -15,17 +15,27 @@ bash /tmp/readsbstats/scripts/update.sh --db-only
 bash /tmp/readsbstats/scripts/update.sh --full
 ```
 
-Any other argument is refused with a usage message (exit 2). All three modes sync code first. Only `--db-only` and `--full` trigger a database download (~30 seconds, ~10 MB), which runs through `readsbstats-updater.service`, the same unit the weekly timer uses: it stops the collector for the download, to avoid SQLite write conflicts, and starts it again even when the update fails. `update.sh` prints the updater's log, starts the collector, and exits non-zero if the update failed or was skipped (the unit skips its run while the collector is still starting). The unit's `TimeoutStartSec=900` bounds the step.
+Any other argument is refused with a usage message (exit 2). All three modes sync code first. Only `--db-only` and `--full` trigger a database download (~30 seconds, ~10 MB), which runs through `readsbstats-updater.service`, the same unit the weekly timer uses: it stops the collector for the download, to avoid SQLite write conflicts, and starts it again even when the update fails. `update.sh` prints the updater's log, starts the collector, and exits non-zero if the update failed or was skipped (the unit skips its run while the collector is still starting). If the weekly update happens to be running, `update.sh` waits for that run and reports its result. The unit's `TimeoutStartSec=900` bounds the step.
 
 The restart modes (default and `--full`) restart `readsbstats-collector` and `readsbstats-web`, plus `readsbstats-vdl2` and `readsbstats-mcp` only if they are active. `update.sh` refuses to run when `frontend/dist/` is missing or older than its build inputs (see [Development](development.md#build-and-deploy-to-the-pi)).
 
-Every run first snapshots `history.db` with `VACUUM INTO` to
+Before it changes anything, `update.sh` downloads the Python packages of the new version and checks them against the hashes in `requirements.lock` and `requirements-build.lock`. Without network, or with a wrong hash, it stops there and the old version keeps running. The packages are then installed offline.
+
+Every run then snapshots `history.db` with `VACUUM INTO` to
 `history.db.backup.<YYYYMMDD_HHMMSS>` next to the database and keeps the newest
 `RSBS_KEEP_BACKUPS` (default 3; see [Configuration](configuration.md#deploy-script-updatesh)). On a large database this is the slowest step (~10 minutes for 1.6 GB on
 a Pi 4 with a USB disk). It needs free space for the database, its `-wal` file and 1 GB
 to spare; with less, `update.sh` stops before changing anything. The copy is written as
 `….tmp` and gets its final name only when complete, so an interrupted run never leaves a
 partial file that looks like a backup. A leftover `.tmp` is removed by the next run.
+
+### Going back to an older version
+
+There is no automatic rollback. Deploy the older version the same way: check out its tag (`git checkout vX.Y.Z`), build the frontend, sync, and run `update.sh`. It installs the Python packages of that version too.
+
+Check the [changelog](../CHANGELOG.md) of the versions in between for database changes first. New columns and indexes do not disturb older code. A changed storage format does (the last one was schema v6 in 2.18.0): then also restore the backup from before that upgrade, as in [Database integrity & startup recovery](#database-integrity--startup-recovery), and the flights recorded since are lost.
+
+### After a restart
 
 After a restart the web server's cache prewarmer rebuilds the map caches, so the
 first heatmap/coverage request can take a while to render — that is not an error.
@@ -417,6 +427,13 @@ trust model is "bind to loopback, sit behind nginx on a trusted LAN."
   feeder `status_path` values are `realpath`-checked under `RSBS_FEEDER_STATUS_ROOT`.
   These are defence-in-depth (bounding side effects), **not** a substitute for
   network-level access control.
+- **Host names are not checked by default.** With DNS rebinding, a web page on
+  a domain that an attacker controls can point that domain at your Pi, and a
+  browser on your LAN then lets the page read the API. To stop this, list the
+  names you use in `RSBS_ALLOWED_HOSTS` (for example `your-pi.local`) and
+  restart `readsbstats-web`. Access by IP address keeps working, because such an
+  attack needs a domain name. The proxy must pass on the browser's `Host` header,
+  as `nginx-readsbstats.conf` does; without that every request looks local.
 - **The optional MCP server** (`readsbstats-mcp`, port 8765) is off by default. When enabled, it is the only way an LLM client should reach the data. It has its own per-client bearer tokens, scopes and limits, and it calls the web API on loopback only. Bind it to loopback or a VPN address, allow the port only from the intended clients, and never expose it to the internet. See [MCP server](mcp.md).
 
 **If you expose the UI beyond a trusted LAN**, put an authenticating layer in
@@ -449,7 +466,7 @@ The check runs in a worker thread while systemd waits for the service to start. 
 
 **Fail-closed behaviour** is unchanged. If the check finds corruption, or if `quick_check` cannot run at all, the service notifies systemd and exits without writing: the collector sends a Telegram alert and exits with code `2`; VDL2 ingest exits with code `1`, and its unit's `OnFailure=` sends the generic failure alert. The sentinel is left in place, so the check repeats on every restart until an operator intervenes.
 
-**Start limits.** `Restart=on-failure` with `StartLimitBurst=5` / `StartLimitIntervalSec=120` bounds fast failures such as corruption (exit 2): after about 5 restarts systemd parks the unit in `failed` state, which fires `OnFailure=notify-telegram@…`. A slow check does not reach that limit. Before v2.32.0 the start timeout killed a slow check and the unit looped on it indefinitely.
+**Start limits.** `Restart=on-failure` with `StartLimitBurst=5` / `StartLimitIntervalSec=120` bounds fast failures such as corruption (exit 2): after about 5 restarts systemd leaves the unit in `failed` state. `OnFailure=notify-telegram@…` fires on every failed run, so a crash loop sends about five messages and then stops. A slow check does not reach that limit. Before v2.32.0 the start timeout killed a slow check and the unit looped on it indefinitely.
 
 ### Telling the cases apart
 

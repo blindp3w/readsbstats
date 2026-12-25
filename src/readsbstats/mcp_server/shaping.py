@@ -48,7 +48,9 @@ def decode_flags(value: Any) -> list[str]:
 
 
 def _text(value: Any, limit: int = TEXT_LIMIT) -> str | None:
-    return cleaners.clean_short_text(value, limit)
+    if not isinstance(value, str):
+        return None
+    return cleaners.clean_short_text(cleaners.strip_invisible(value), limit)
 
 
 def _num(value: Any) -> int | float | None:
@@ -424,6 +426,8 @@ def _https(value: Any) -> str | None:
     if not isinstance(value, str) or len(value) > 500:
         return None
     if not value.startswith("https://") or any(c.isspace() or ord(c) < 0x20 for c in value):
+        return None
+    if cleaners.strip_invisible(value) != value:
         return None
     return value
 

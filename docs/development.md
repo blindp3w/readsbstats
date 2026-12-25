@@ -4,21 +4,28 @@
 
 ```bash
 python3 -m venv .venv
-.venv/bin/pip install --require-hashes -r requirements.lock   # same set as the Pi
-.venv/bin/pip install -r requirements-dev.txt                 # pytest, coverage
-.venv/bin/pip install -e .
+.venv/bin/pip install --require-hashes -r requirements-build.lock  # pip, setuptools
+.venv/bin/pip install --require-hashes -r requirements.lock        # same set as the Pi
+.venv/bin/pip install -r requirements-dev.txt                      # pytest, coverage
+.venv/bin/pip install --no-deps --no-build-isolation -e .
 ```
 
 ### Dependencies and the lock file
 
 `requirements.txt` (mirrored in `pyproject.toml`) holds the hand-reviewed
 top-level pins. `requirements.lock` pins every transitive dependency with
-sha256 hashes for all platforms and Python 3.10+; `install.sh` / `update.sh`
-install it with `pip install --require-hashes`, then the package with
-`--no-deps`, then run `pip check`. CI installs from the lock too.
+sha256 hashes for all platforms and Python 3.10+. `requirements-build.txt` and
+`requirements-build.lock` do the same for the two build tools, pip and
+setuptools.
 
-After changing a pin in `requirements.txt` (and `pyproject.toml`), regenerate
-the lock (needs [uv](https://docs.astral.sh/uv/)):
+`install.sh` and `update.sh` first download every package of both locks (wheels
+only, hashes checked) and only then change anything. They install offline from
+that download: the build tools, the libraries, then the package itself with
+`--no-deps --no-build-isolation`, so that no unpinned setuptools is fetched and
+run as root. `pip check` comes last. CI installs from the locks too.
+
+After changing a pin in `requirements.txt` (and `pyproject.toml`) or
+`requirements-build.txt`, regenerate the locks (needs [uv](https://docs.astral.sh/uv/)):
 
 ```bash
 scripts/lock_requirements.sh
@@ -27,12 +34,14 @@ scripts/lock_requirements.sh
 Transitive packages resolve only from releases at least 14 days old; the
 top-level pins are exempt (they are reviewed by hand, and Dependabot's pip
 `cooldown: default-days: 14` holds its bumps to the same rule).
-`tests/test_requirements_lock.py` fails while the three files disagree.
+`tests/test_requirements_lock.py` fails while the files disagree. The script
+never runs a package's build code (`uv --no-build`).
 
 **Dependabot PRs relock themselves.** Dependabot cannot regenerate the lock, so
 `.github/workflows/dependabot-lock.yml` runs main's `lock_requirements.sh`
-against each Dependabot pip PR and pushes the new `requirements.lock` with a
-GitHub App token (a `GITHUB_TOKEN` push would not re-run CI). One-time setup:
+against each Dependabot pip PR and pushes the new lock files with a GitHub App
+token (a `GITHUB_TOKEN` push would not re-run CI). The token is created only
+after the locks are resolved. One-time setup:
 
 1. GitHub → Settings → Developer settings → GitHub Apps → New GitHub App:
    webhook **off**, repository permission **Contents: Read and write** only,
@@ -46,8 +55,10 @@ GitHub App token (a `GITHUB_TOKEN` push would not re-run CI). One-time setup:
 Without the secrets the job fails on Dependabot PRs; relock by hand as above.
 
 **Indirect dependencies get no Dependabot PRs or alerts**: GitHub's dependency
-graph does not read `requirements.lock`. For an urgent fix in one (say a
-starlette CVE), exempt it from the 14-day cutoff and relock:
+graph does not read `requirements.lock`. The weekly `Dependency audit` workflow
+checks both locks with pip-audit, and the npm packages that ship to the browser
+with `npm audit`; a finding fails the run. For an urgent fix in an indirect
+package (say a starlette CVE), exempt it from the 14-day cutoff and relock:
 
 ```bash
 LOCK_EXEMPT="starlette" scripts/lock_requirements.sh
@@ -103,7 +114,7 @@ RSBS_AIRCRAFT_JSON=/tmp/rsbs_sim.json RSBS_DB_PATH=./db/history.db \
 ## Running tests
 
 ```bash
-.venv/bin/pytest                                              # 4397 Python tests
+.venv/bin/pytest                                              # 4516 Python tests
 ( cd frontend && npm test )                                   # 979 Vitest tests
 
 # Coverage (CI gates the backend at 93%; frontend report is informational)
@@ -167,7 +178,8 @@ Screenshots saved to `tests/ui/screenshots/` (gitignored).
 | `tests/test_deploy_lib.py`, `tests/test_update_script.py` | Deploy helper functions and `scripts/update.sh` |
 | `tests/test_systemd_units.py` | settings env file wiring in the systemd units and `install.sh` |
 | `tests/test_ci_workflow.py` | CI workflow: the Playwright image tag follows the `pyproject.toml` pin |
-| `tests/test_requirements_lock.py`, `tests/test_dependabot_lock_workflow.py` | `requirements.lock` agrees with the pins; `lock_requirements.sh`; the Dependabot relock workflow's safety properties and the pip/npm cooldown |
+| `tests/test_requirements_lock.py`, `tests/test_dependabot_lock_workflow.py` | The lock files agree with the pins; `lock_requirements.sh`; the Dependabot relock workflow's safety properties and the pip/npm cooldown |
+| `tests/test_audit_workflow.py` | The weekly dependency audit covers both lock files and the npm packages |
 | `tests/ui/test_mobile_smoke.py` | Playwright: 84 tests across all pages and viewports |
 
 ### CI workflows
@@ -176,7 +188,8 @@ Screenshots saved to `tests/ui/screenshots/` (gitignored).
 |---|---|---|
 | `test.yml` (Tests) | push to `main`, every PR | pytest on Python 3.10–3.12 (the 3.12 leg adds coverage, the SPA build, ESLint and Vitest); in parallel, `playwright-version` and the `ui` job that depends on it |
 | `shellcheck.yml` | push/PR touching `scripts/**.sh` | `shellcheck scripts/*.sh`; run it locally before changing a deploy script |
-| `dependabot-lock.yml` (Dependabot lock) | Dependabot PRs touching `requirements.txt` / `pyproject.toml` | regenerates `requirements.lock` with main's `lock_requirements.sh` and pushes it with the relock App's token (skips everyone else) |
+| `dependabot-lock.yml` (Dependabot lock) | Dependabot PRs touching `requirements.txt`, `requirements-build.txt` or `pyproject.toml` | regenerates the lock files with main's `lock_requirements.sh` and pushes them with the relock App's token (skips everyone else) |
+| `audit.yml` (Dependency audit) | weekly (Monday 05:17 UTC), by hand | pip-audit on both lock files, `npm audit --omit=dev`; fails when a deployed package has a known vulnerability |
 | `codeql.yml` (CodeQL) | push to `main`, every PR, weekly (Sunday 06:00 UTC) | CodeQL security scan of Python and JavaScript/TypeScript, one job per language |
 
 ## Build and deploy to the Pi
@@ -201,7 +214,7 @@ rsync -avz --delete --delete-excluded \
 ssh your-pi.local sudo bash /tmp/readsbstats/scripts/update.sh
 ```
 
-`update.sh` refuses to run if `frontend/dist/` is missing, or if `frontend/src/`, `frontend/public/`, `index.html`, `vite.config.ts`, `package.json`, a `tsconfig*.json` or `package-lock.json` is newer than the build. It restarts `readsbstats-vdl2` and `readsbstats-mcp` only if they are active. The rsync goes to `dist.new/` then atomic-renames to `dist/` so a half-finished sync never serves a broken page.
+`update.sh` downloads the Python packages before it changes anything (see [Dependencies and the lock file](#dependencies-and-the-lock-file)). It refuses to run if `frontend/dist/` is missing, or if `frontend/src/`, `frontend/public/`, `index.html`, `vite.config.ts`, `package.json`, a `tsconfig*.json` or `package-lock.json` is newer than the build. It restarts `readsbstats-vdl2` and `readsbstats-mcp` only if they are active. The rsync goes to `dist.new/` then atomic-renames to `dist/` so a half-finished sync never serves a broken page.
 
 ## Frontend notes
 

@@ -1,6 +1,7 @@
 [Unit]
 Description=readsbstats ADS-B History Web Server
 After=network.target readsbstats-collector.service
+OnFailure=notify-telegram@%n.service
 StartLimitIntervalSec=120
 StartLimitBurst=5
 

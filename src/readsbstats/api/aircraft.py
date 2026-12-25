@@ -44,7 +44,6 @@ _IDENTITY_SQL = f"""
     FROM (
         SELECT b.h AS h,
                (EXISTS (SELECT 1 FROM flights WHERE icao_hex = b.h)
-                OR adb.icao_hex IS NOT NULL
                 OR axo.icao_hex IS NOT NULL)                    AS known,
                adb.registration AS adb_reg, adb.type_code AS adb_tc,
                adb.type_desc AS adb_td, adb.flags AS adb_flags,
@@ -65,8 +64,10 @@ _IDENTITY_SQL = f"""
 def _aircraft_identity_known(conn, icao: str) -> tuple[dict, bool]:
     """(identity, known) for one ICAO hex in a single query.
 
-    ``known`` (A2612-01) is true when this receiver has ever seen the aircraft:
-    a ``flights`` row, an ``aircraft_db`` row or an ``adsbx_overrides`` row.
+    ``known`` (A2612-01) is true when this receiver has seen the aircraft: a
+    ``flights`` row or an ``adsbx_overrides`` row (the ADSBx poller only stores
+    aircraft near the receiver). An ``aircraft_db`` row proves nothing: that
+    table lists the airframes of the whole world (A2612-76).
     The identity SELECT never returns no row (it LEFT JOINs a one-row
     subquery), so "unknown" must be an explicit flag, not an empty dict.
     """

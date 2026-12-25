@@ -54,6 +54,10 @@ ProtectSystem=strict
 # to open the database. The leading `-` keeps a missing path from failing
 # startup.
 InaccessiblePaths=-@DATA_DIR@
+# The settings directory too: readsbstats.env (Telegram token) can be readable
+# for the readsbstats group. systemd reads mcp.env and mcp-tokens itself, as
+# root and outside this sandbox.
+InaccessiblePaths=-/etc/readsbstats
 
 # Audit-13 A13-046: kernel + namespace hardening. See collector unit
 # comments (MemoryDenyWriteExecute: not yet verified on the Pi).
