@@ -22,7 +22,7 @@ where = ["src"]
 ui-tests = [
     # Exact pin: the CI `ui` job derives its Playwright image tag from it
     # (.github/scripts/playwright_version.py; tests/test_ci_workflow.py).
-    "playwright==1.65.3",
+    "playwright==1.66.0",
     "pytest-playwright>=0.10.0",
 ]
 
