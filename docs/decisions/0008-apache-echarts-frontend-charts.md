@@ -31,9 +31,9 @@ Migrate to **Apache ECharts 6** on a **canvas renderer**, tree-shaken via
   `TooltipComponent`, `DataZoomComponent`, `LegendComponent`,
   `CanvasRenderer`. No `MarkLineComponent` or `LabelLayout` — neither is
   used.
-- Cross-panel sync on `/metrics` via `echarts.connect('metrics')` called
-  from each chart's `onChartReady` (idempotent; new instances join the
-  group as they mount).
+- Cross-panel sync on `/metrics`: each chart passes `group="metrics"` to the
+  `EChart` wrapper, which calls `echarts.connect(group)` when it mounts
+  (idempotent; new instances join the group as they mount).
 - Per-panel `dataZoom: 'inside'` for wheel/pinch zoom on time-series.
 - `series.sampling: 'lttb'` on every line series — kicks in when the
   point count exceeds the rendered pixel width.

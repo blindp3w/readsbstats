@@ -2199,9 +2199,9 @@ def main() -> None:
                 "to start to avoid writing to a corrupt database. "
                 "It stays stopped until you start it again.\n"
                 f"<code>{notifier._h(str(exc))}</code>\n"
-                "Recovery: restore from backup or run <code>sqlite3 .recover</code>, "
-                "delete the .dirty_shutdown sentinel and start the service "
-                "(see docs/operations.md)."
+                "Recovery: stop readsbstats-web, restore a backup or run "
+                "<code>sqlite3 .recover</code>, then start both services "
+                "(steps in docs/operations.md)."
             )
             try:
                 notifier._send(alert)

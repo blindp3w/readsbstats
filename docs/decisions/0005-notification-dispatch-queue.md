@@ -15,6 +15,8 @@ Replace per-poll thread spawning with a single long-lived `tg-dispatch` consumer
 
 - Decouples photo download + upload latency from the 5-second poll loop.
 - Eliminates daemon-thread pileup under bursty conditions.
-- Serial processing means alerts arrive in order, never concurrently.
+- Alerts are sent one at a time, never concurrently, and usually arrive in order.
+- Since v2.35.22, a send that fails for a passing reason (network, rate limit, server error) is retried later: after 30 s, 2, 10 and 30 minutes, then three times hourly. Newer alerts do not wait for it. Waiting retries are lost on a restart.
+- The queue holds 500 alerts. When it is full, new ones are dropped with a warning, so that a poll never blocks.
 - Tests use `collector._drain_notifications(timeout=...)` to wait for the queue to empty — never join the thread.
 - The consumer's sqlite connection is separate from the main collector connection; no locking issues.

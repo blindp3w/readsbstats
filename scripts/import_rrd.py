@@ -13,11 +13,10 @@ collector is running, stop the collector and/or back up first; a startup
 WARNING repeats this.
 
 Usage:
-    python3 scripts/import_rrd.py \\
-        --rrd-dir /tmp/rrd_peek/localhost/dump1090-localhost \\
-        --db /var/lib/readsbstats/history.db
-
-    python3 scripts/import_rrd.py --rrd-dir ... --db ... --dry-run
+    sudo -u readsbstats /opt/readsbstats/venv/bin/python \\
+        /opt/readsbstats/scripts/import_rrd.py \\
+        --rrd-dir /path/to/dump1090-localhost \\
+        --db /var/lib/readsbstats/history.db [--dry-run]
 """
 
 import argparse

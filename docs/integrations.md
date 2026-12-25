@@ -5,8 +5,8 @@
 ### Setup
 
 1. Create a bot via [@BotFather](https://t.me/BotFather) and copy the token.
-2. Get your chat ID: message the bot, then open `https://api.telegram.org/bot<TOKEN>/getUpdates` and copy `result[0].message.chat.id`.
-3. Set the variables once in `/etc/readsbstats/readsbstats.env` — the single settings file read by the collector, the web service, the updater and integrity-check units, and the failure-alert one-shot (`notify-telegram@.service`); the full list is in [Configuration](configuration.md). `install.sh` creates it (root-owned, mode 0600, from `systemd/readsbstats.env.example`) on a fresh install; if it is missing, copy the example there yourself:
+2. Get your chat ID: message the bot, then open `https://api.telegram.org/bot<TOKEN>/getUpdates` and copy `result[0].message.chat.id`. It must be a number (negative for a group); with a `@channelname` notifications stay off.
+3. Set the variables in the settings file, `/etc/readsbstats/readsbstats.env` (see [Configuration](configuration.md)):
 
 ```ini
 RSBS_TELEGRAM_TOKEN=123456:ABCdef...
@@ -22,20 +22,19 @@ RSBS_TELEGRAM_BASE_URL=http://your-pi.local/stats
 sudo systemctl restart readsbstats-collector readsbstats-web
 ```
 
-The token and chat ID are needed only once: the failure alerts use the same file, so nothing is duplicated.
-
-Alternatively, `systemctl edit readsbstats-collector` with `Environment="RSBS_TELEGRAM_TOKEN=..."` lines in a `[Service]` drop-in also works for the collector, but the failure-alert unit never sees a drop-in (it has to read the token from the env file), and a value in `readsbstats.env` overrides a drop-in's `Environment=` for the same variable — so keep each variable in one place.
+Do not put the token in a `systemctl edit` drop-in: the failure alerts read only the settings file.
 
 Notifications are disabled when the token or chat ID is not set — fully opt-in.
 
 ### What gets sent
 
-- **Military aircraft** — once per ICAO hex on first detection; includes a photo (specific aircraft photo, or type-level fallback with a caption note).
+- **Military aircraft** — only on the first flight of that aircraft in the database; includes a photo (specific aircraft photo, or type-level fallback with a caption note).
 - **Interesting aircraft** — same (government, VIP, air ambulance, special mission per tar1090-db); mutually exclusive with military.
-- **Anonymous aircraft (non-ICAO hex)** — once per ICAO hex on first detection. Fires when the 24-bit Mode-S address falls outside every ICAO state-allocated block. Mute with `RSBS_TELEGRAM_ANONYMOUS_ALERT=0`.
-- **Watchlist hits** — once per flight when a watched aircraft is first detected; includes photo. ICAO address and registration must match exactly, a callsign prefix matches the start of the callsign; case and surrounding spaces are ignored on both sides. Entries that can never match (for example an empty callsign prefix stored by an old version) are skipped, with one warning in the collector log per entry.
+- **Anonymous aircraft (non-ICAO hex)** — likewise only on the first flight. Fires when the 24-bit Mode-S address falls outside every ICAO state-allocated block. Mute with `RSBS_TELEGRAM_ANONYMOUS_ALERT=0`.
+- **Watchlist hits** — once per flight, as soon as a watched aircraft is recognised (at once if it is already in view when you add it); includes photo. ICAO address and registration must match exactly, a callsign prefix matches the start of the callsign; case and surrounding spaces are ignored on both sides. Entries that can never match (for example an empty callsign prefix stored by an old version) are skipped, with one warning in the collector log per entry.
 - **Emergency squawk** — once per flight when squawk 7500, 7600, or 7700 is detected.
 - **Daily summary** — at `RSBS_SUMMARY_TIME` local time (`off` or an empty value disables it): total flights, unique aircraft, military/interesting/anonymous counts, emergency squawks, furthest/fastest/highest/longest aircraft, busiest hour.
+- **Problems with readsbstats itself** — recording stopped, low disk space, failed integrity check, see [Operations → Service alerts](operations.md#service-alerts).
 
 Precedence: military > interesting > anonymous — each flight surfaces under exactly one kind.
 
@@ -44,7 +43,7 @@ Precedence: military > interesting > anonymous — each flight surfaces under ex
 The bot only responds to the configured `RSBS_TELEGRAM_CHAT_ID`.
 
 - `/summary` — on-demand daily summary
-- `/status` — aircraft currently in range + today's flight count
+- `/status` — today's flight count and the open flights (up to 10 listed). A flight stays open for `RSBS_FLIGHT_GAP` (default 30 minutes) after the last signal, so some of these aircraft may already be gone
 - `/watchlist` — show the watchlist entries
 - `/watch <icao|reg>` — add an aircraft to the watchlist (a 6-hex value is stored as an ICAO address, anything else as a registration)
 - `/unwatch <icao|reg>` — remove an entry (also removes `callsign_prefix` entries added via the web UI)
@@ -52,7 +51,7 @@ The bot only responds to the configured `RSBS_TELEGRAM_CHAT_ID`.
 
 ### Service failure alert
 
-`notify-telegram@.service` fires automatically via systemd `OnFailure=` when a readsbstats service fails: the collector, the web server, VDL2 ingest, the MCP server, the weekly database update or an integrity check. It fires on every failed run, also when systemd restarts the service, so a crash loop sends about five messages before systemd gives up. The alert includes the first 30 lines of `systemctl status`. Reads `RSBS_TELEGRAM_TOKEN` / `RSBS_TELEGRAM_CHAT_ID` from `/etc/readsbstats/readsbstats.env`; without them the alert is not sent.
+`notify-telegram@.service` fires automatically via systemd `OnFailure=` when a readsbstats service fails: the collector, the web server, VDL2 ingest, the MCP server, the weekly database update or an integrity check. It fires on every failed run, also when systemd restarts the service, so a crash loop sends about five messages before systemd gives up. If Telegram cannot be reached, it tries again for about 20 minutes. The alert includes the first 30 lines of `systemctl status`. Reads `RSBS_TELEGRAM_TOKEN` / `RSBS_TELEGRAM_CHAT_ID` from `/etc/readsbstats/readsbstats.env`; without them the alert is not sent.
 
 ### Photo delivery
 
@@ -113,7 +112,7 @@ Options: `--db PATH`, `--since YYYY-MM-DD` and `--until YYYY-MM-DD` (clamped to 
 
 By default the days up to the backfill watermark are skipped, because the backfill built them from positions. Deleting positions afterwards (`purge_ghosts.py --apply`) leaves those days stale, so add `--include-backfilled` to compare them too. The first day with positions, today, yesterday and days without positions stay excluded either way.
 
-`--apply` first writes the rows it is about to replace to `rollups-backup-<UTC stamp>.csv.gz` next to the database, then rewrites each day in its own transaction. It is safe while the collector runs. On a copy of the maintainer's database, 141 days were rebuilt in about 75 seconds on a Mac. The run also fixed the first day the rollups were deployed, where positions recorded before that restart had been left out of the backfill.
+`--apply` first writes the rows it is about to replace to `rollups-backup-<UTC stamp>.csv.gz` next to the database, then rewrites each day in its own transaction. It is safe while the collector runs. As a rough guide, 141 days took about 75 seconds on a Mac; a Raspberry Pi needs longer.
 
 The web server caches heatmap and coverage results for up to 6 hours, so the old results stay visible until the cache expires. Restart `readsbstats-web` to see the repaired data at once.
 
@@ -132,6 +131,8 @@ When a flight is closed, a fourth, statistical pass runs over its MLAT readings:
 The position itself is always retained — only the `gs` field is set to NULL.
 
 **One-time historical cleanup:**
+
+The scripts are more careful than the live filters. `purge_bad_gs.py` compares only speeds of 300 kts or more, and only between positions at most 120 s apart. `purge_mlat_gs_spikes.py` removes a statistical outlier only above 700 kts; it also corrects a flight's `max_gs` when that is higher than its stored positions. Neither script reads `readsbstats.env`, so if you changed a limit there, pass it as an option.
 
 ```bash
 # RSBS_DATA_DIR: the value from /etc/readsbstats/readsbstats.env

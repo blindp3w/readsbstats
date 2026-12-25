@@ -64,6 +64,9 @@ both.
 
 ## Consequences
 
+Note (2026-12-25): ADR-0020 and ADR-0023 added more route sources; ADR-0023 also added
+positions from labels 83, 15 and 80 and from H1 reports.
+
 - **Residual noise in label-16 positions.** About 0.4% of label-16 fixes (9 of
   about 2,355 matched) are more than 20 nm off. No format signature separates
   them, so they stay. The map shows them as precise points.

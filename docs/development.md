@@ -19,7 +19,7 @@ sha256 hashes for all platforms and Python 3.10+. `requirements-build.txt` and
 setuptools.
 
 `install.sh` and `update.sh` first download every package of both locks (wheels
-only, hashes checked) and only then change anything. They install offline from
+only, hashes checked) and only then change the installed code or packages. They install offline from
 that download: the build tools, the libraries, then the package itself with
 `--no-deps --no-build-isolation`, so that no unpinned setuptools is fetched and
 run as root. `pip check` comes last. CI installs from the locks too.
@@ -64,7 +64,9 @@ package (say a starlette CVE), exempt it from the 14-day cutoff and relock:
 LOCK_EXEMPT="starlette" scripts/lock_requirements.sh
 ```
 
-Snapshot `history.db` from the Pi for real data locally:
+### Real data from the Pi
+
+Take a snapshot of `history.db`:
 
 ```bash
 mkdir -p db
@@ -107,6 +109,7 @@ Leave `RSBS_ROOT_PATH` at its default `/stats`. The SPA is built for that prefix
 .venv/bin/python -m readsbstats.sim
 
 # Terminal 2 — run the collector against it
+mkdir -p db
 RSBS_AIRCRAFT_JSON=/tmp/rsbs_sim.json RSBS_DB_PATH=./db/history.db \
   .venv/bin/python -m readsbstats.collector
 ```
@@ -148,12 +151,12 @@ later.
 
 ```bash
 # One-time setup
-pip install -e ".[ui-tests]"
-playwright install chromium webkit
+.venv/bin/pip install -e ".[ui-tests]"
+.venv/bin/playwright install chromium webkit
 
 # Run
-pytest tests/ui/ -v -m ui          # 119 tests (React SPA, 6 devices × pages)
-pytest tests/ui/ -v -m ui -k "settings"   # single page
+.venv/bin/pytest tests/ui/ -v -m ui          # 119 tests (React SPA, 6 devices × pages)
+.venv/bin/pytest tests/ui/ -v -m ui -k "settings"   # single page
 ```
 
 The accessibility scan reads axe-core from `frontend/node_modules`, so run
@@ -162,7 +165,11 @@ The accessibility scan reads axe-core from `frontend/node_modules`, so run
 | Test file | Coverage |
 |---|---|
 | `tests/test_web.py` | FastAPI routes, filter helpers, cache, personal records |
-| `tests/test_collector.py` | Haversine, flight detection, ghost/GS filters |
+| `tests/test_collector.py`, `tests/test_collector_*.py` | Flight detection, ghost and speed filters, MLAT outliers, behaviour without readsb or with a failing database |
+| `tests/test_database.py`, `tests/test_db_integrity.py`, `tests/test_check_db.py` | Schema and migrations, handling of a damaged database, `scripts/check_db.py` |
+| `tests/test_http_safe.py`, `tests/test_nginx_conf.py` | Guard for outbound requests, nginx configuration |
+| `tests/test_health.py`, `tests/test_metrics_collector.py`, `tests/test_import_rrd.py` | Health checks, receiver metrics, RRD import |
+| `tests/test_notify_telegram_failure.py` | The systemd failure alert script |
 | `tests/test_notifier.py` | Telegram notifications, daily summary |
 | `tests/test_purge_*.py` | Purge scripts (ghosts, bad GS, MLAT spikes) |
 | `tests/test_route_enricher.py` | Route enrichment |
@@ -212,13 +219,13 @@ rsync -avz --delete --delete-excluded \
   --exclude='internal_docs' --exclude='NOTES.md' --exclude='scratchpad.md' \
   --exclude='CLAUDE*.md' --exclude='.claude' --exclude='AGENTS.md' --exclude='GEMINI.md' \
   --exclude='.mcp.json' --exclude='.playwright-mcp' --exclude='.superpowers' \
-  --exclude='.pytest_cache' --exclude='.coverage' \
+  --exclude='.pytest_cache' --exclude='.ruff_cache' --exclude='.coverage' \
   --exclude='tests/ui/screenshots' --exclude='*.tsbuildinfo' \
   ~/projects/readsbstats/ your-pi.local:/tmp/readsbstats/
-ssh your-pi.local sudo bash /tmp/readsbstats/scripts/update.sh
+ssh -t your-pi.local sudo bash /tmp/readsbstats/scripts/update.sh
 ```
 
-`update.sh` downloads the Python packages before it changes anything (see [Dependencies and the lock file](#dependencies-and-the-lock-file)). It refuses to run if `frontend/dist/` is missing, or if `frontend/src/`, `frontend/public/`, `index.html`, `vite.config.ts`, `package.json`, a `tsconfig*.json` or `package-lock.json` is newer than the build. It restarts `readsbstats-vdl2` and `readsbstats-mcp` only if they are active. The rsync goes to `dist.new/` then atomic-renames to `dist/` so a half-finished sync never serves a broken page.
+`update.sh` downloads the Python packages before it changes anything (see [Dependencies and the lock file](#dependencies-and-the-lock-file)). It refuses to run if `frontend/dist/` is missing, or if `frontend/src/`, `frontend/public/`, `index.html`, `vite.config.ts`, `package.json`, a `tsconfig*.json` or `package-lock.json` is newer than the build. It restarts `readsbstats-vdl2` and `readsbstats-mcp` only if they are active. It copies the new frontend to `dist.new/` and then renames it to `dist/`, so a half-finished copy is never served.
 
 ## Making a release
 

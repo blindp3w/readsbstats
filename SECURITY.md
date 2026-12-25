@@ -16,7 +16,8 @@ vulnerabilities are intentional consequences of the deployment shape:
 - The Python services bind to `127.0.0.1` only; nginx is the public-facing
   edge. The optional `readsbstats-mcp` server (off by default) also binds
   `127.0.0.1` by default, but `RSBS_MCP_HOST` can change that; see
-  [docs/mcp.md](docs/mcp.md).
+  [docs/mcp.md](docs/mcp.md). The same goes for the optional VDL2 listener
+  (UDP, `RSBS_VDL2_UDP_HOST`).
 - There is no multi-tenant model, no account system, and no public
   internet exposure unless you go out of your way to set one up (which
   this project does not document or support).
@@ -67,8 +68,9 @@ vulnerabilities. Reports about them will be acknowledged and closed.
 - **Telegram bot token visible to local processes on the Pi** — the token
   is in the systemd environment file (`/etc/readsbstats/readsbstats.env`,
   root-owned 0600); a local root attacker already owns the Pi.
-- **DoS through high request volume** — nginx `limit_req` is the only
-  mitigation; the project doesn't try to be DoS-resilient.
+- **DoS through high request volume** — protection is basic (nginx
+  `limit_req`, a limit on concurrent heavy queries, systemd CPU and memory
+  limits); the project doesn't try to be DoS-resilient.
 - **Social-engineering or "malicious operator" scenarios** — single-
   operator threat model.
 - **Bugs in upstream services** (Planespotters, airport-data.com, hexdb.io,

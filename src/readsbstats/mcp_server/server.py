@@ -313,8 +313,8 @@ def build_server(api: ApiClient, limiter: limits.Limiter) -> MCPServer:
     async def sky_at(
         ctx: Context,
         time: Annotated[str, Field(min_length=1, max_length=40, description=(
-            "'now', YYYY-MM-DD, or a local ISO time like 2026-10-27T13:30:00. Only the last "
-            "few hours are available."))],
+            "'now', YYYY-MM-DD, or a local ISO time like 2026-10-27T13:30:00. Goes "
+            "back 24 hours unless the operator changed it."))],
         limit: Annotated[int, Field(ge=1, le=200)] = 50,
     ) -> CallToolResult:
         """What was in the sky at a moment: every aircraft seen in the 10 minutes before it,

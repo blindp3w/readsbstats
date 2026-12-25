@@ -4,9 +4,10 @@
 Run with the collector AND web services STOPPED — update.sh detects
 schema_version < 6 and runs this automatically during deploy:
 
-    systemctl stop readsbstats-collector readsbstats-web
+    sudo systemctl stop readsbstats-collector readsbstats-web
     sudo -u readsbstats /opt/readsbstats/venv/bin/python \\
         /opt/readsbstats/scripts/migrate_v6.py /var/lib/readsbstats/history.db
+    sudo systemctl start readsbstats-collector readsbstats-web
 
 Rebuilds positions with scaled-INTEGER columns (posenc codecs), recreates
 the two permanent indexes, stamps v6, ANALYZEs, then VACUUMs to reclaim

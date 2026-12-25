@@ -52,7 +52,8 @@ route reports.
      inferred this way.
 4. **Air France and KLM routes as OOOI route sources.** `/api/vdl2/oooi` gains
    `source` values `"label26"` and `"label20"`. Precedence is
-   `cm > label26 > label20 > label49`. Only the four contract keys are copied.
+   `cm > label26 > label20 > label49` (ADR-0023 later added `r64 > abs > b44 > fst01`
+   below these). Only the four contract keys are copied.
 
 ## Consequences
 

@@ -41,29 +41,28 @@ readsb and tar1090 give you a great live view — readsbstats adds the other hal
 - Collects aircraft positions every 5 seconds from readsb's `aircraft.json`
 - Groups positions into flights (30-minute silence gap = new flight); tracks ADS-B vs MLAT per position
 - Stores everything in SQLite — no extra database server
-- Aircraft enrichment: registration, type, operator from [tar1090-db](https://github.com/wiedehopf/tar1090-db) (~620k aircraft)
+- Aircraft details: registration, type, operator from [tar1090-db](https://github.com/wiedehopf/tar1090-db) (~620k aircraft), and extra military/interesting flags from [airplanes.live](https://airplanes.live/). The latter is on by default and receives your receiver's position with each request; `RSBS_ADSBX_ENABLED=0` turns it off
 - Aircraft photos: Planespotters.net → airport-data.com → hexdb.io → Wikipedia type fallback; cached 30 days
 - Military, interesting & anonymous (non-ICAO hex) aircraft detection, badges, and gallery
 - Route enrichment via [adsbdb.com](https://www.adsbdb.com/) — origin/destination airport per flight
 - Live map with **Live / Rewind / HIST** modes — rewind from "now" or jump to any moment within `map_history_hours` via a date+time picker; bottom command bar with playback scrubber, range pills, position heatmap, and coverage range overlay; responsive down to iPhone
-- Telegram notifications for military/interesting/anonymous/watchlist/emergency-squawk events; interactive bot commands
+- Telegram notifications for military, interesting, anonymous and watchlist aircraft and emergency squawks, a daily summary, and warnings when recording stops or the disk is nearly full; bot commands
 - Aircraft watchlist — track by ICAO hex, registration, or callsign prefix
+- CSV export of the flight history
+- Feeders page with the status of your feed clients
 - Optional **LLM access over MCP** ([`readsbstats-mcp`](docs/mcp.md), off by default): search flights, read statistics, live aircraft and receiver health, and edit the watchlist from an LLM client, with per-client bearer tokens, scopes and rate limits ([ADR-0022](docs/decisions/0022-llm-access-mcp.md))
-- Receiver metrics dashboard with 10 time-series charts (Apache ECharts canvas, cross-panel hover sync, wheel/pinch zoom, LTTB downsampling) and 9 health checks
-- Statistics dashboard — receiver-wide aggregates (top aircraft/airlines/routes/airports, hourly & daily activity, DOW×hour heatmap, polar coverage range). Defaults to the **last 7 days** for fast loads; the all-time view is background-warmed so it stays snappy
-- Heatmap and coverage overlays served from collector-maintained daily rollup tables — millisecond responses at any history size, and the all-time heatmap and coverage views survive raw-position retention; the rollups count only flights that are kept
+- Receiver metrics dashboard with 10 time-series charts (Apache ECharts canvas, cross-panel hover sync, wheel/pinch zoom, LTTB downsampling) and 9 health checks. Off by default: set `RSBS_METRICS_ENABLED=1`
+- Statistics dashboard — receiver-wide aggregates (top aircraft/airlines/routes/airports, hourly & daily activity, DOW×hour heatmap, polar coverage range). Shows the **last 7 days** by default; the all-time view is prepared in the background, so it opens quickly too
+- Heatmap and coverage overlays come from daily summary tables, so they answer in milliseconds at any history size and keep their full history even when old positions are deleted
 - Flights continue across collector restarts and deploys: an in-view flight keeps its id instead of being split in two
-- Optional **VDL2 / ACARS** integration (frozen after a final round at 2.33.0, still supported as-is: [ADR-0021](docs/decisions/0021-vdl2-frozen.md), [ADR-0023](docs/decisions/0023-vdl2-final-round.md)) — ingest VHF Data Link Mode 2 traffic from a separate SDR via [dumpvdl2](https://github.com/szpajder/dumpvdl2) (recommended) or, with reduced functionality, [vdlm2dec](https://github.com/TLeconte/vdlm2dec): a Messages tab (live feed, filters, full-text search, human-readable label names) plus an ACARS panel on flight pages with OOOI block times (Out/Off/On/In from Q-series reports), route confirmation, and the route the aircraft reports in its ATN logon, a "has ACARS" badge/filter in history, and a Stats card. Fully pluggable (`RSBS_VDL2_ENABLED`), stored in its own database (see [Operations](docs/operations.md#vdl2--acars-ingest))
-  - Human-readable decoded ACARS message bodies in the Messages log (client-side [`@airframes/acars-decoder`](https://github.com/airframes/acars-decoder), lazy-loaded; raw body always retained as fallback)
-  - Extra local decoders for media advisories, D-ATIS and weather requests, Ryanair door events (marked "probable"), and Air France / KLM ETA and route reports; earlier blocks of multi-block messages are hidden by default (a "Show partial blocks" toggle reveals them)
-  - Precise positions on the map overlay from `#M1BPOS`, Label-16 AUTPOS and the label-16-style group (labels 10, 13, 18, 27, 33, 12, 43, 41, 2P), LOT `59,G` telemetry, other airline formats (labels 17, 38, 2F, 14, B0, 83, 15, 80), H1 position reports (ABS/EB0/SB0 multi-fix with altitude/wind, CF FDE/MM, `(POS-`) and ADS-C reports, each validated against ADS-B tracks ([ADR-0019](docs/decisions/0019-vdl2-position-and-route-sources.md), [ADR-0023](docs/decisions/0023-vdl2-final-round.md)); click a dot for its source, time, altitude and wind; coarse VDL2 XID link-layer fixes as a fallback; filed routes (departure/arrival/company route/SID/STAR/approach) surfaced on the message log
-  - Flight-page route sources, in precedence order: the route the aircraft reports in its ATN Context-Management logon (needs dumpvdl2), Air France label-26 and KLM label-20 `RST` reports, then label-49 movement reports, and finally Air France engine (R64), ACMS position-report (ABS), take-off (B44) and label-15 flight-status headers ([ADR-0019](docs/decisions/0019-vdl2-position-and-route-sources.md), [ADR-0020](docs/decisions/0020-vdl2-multiblock-fragments-and-local-decoders.md), [ADR-0023](docs/decisions/0023-vdl2-final-round.md))
-  - Flight page: ACARS position fixes drawn on the route map, a winds/temperatures-aloft table from ACMS reports, and an OUT → OFF → ON → IN block-time timeline
-  - Decoded positions, routes (waypoint lists), landing-runway data and fuel/weight figures rendered as structured fields; a "Decoded only" filter with the decode rate; a 24 h ground-station table (frames, aircraft, mean SNR per station and frequency) on the Stats card
-  - Each message row is tagged with a category chip (ACMS / engine / maintenance / route / …) so the H1-dominated feed is readable at a glance; `RTE` route messages also surface their filed departure→arrival
-  - Selectable decoder (`RSBS_VDL2_DECODER`): **`dumpvdl2` is the recommended, fully supported decoder** — it also decodes ATN **CPDLC** controller–pilot messages and CM logons, H1 sublabel/MFI and ADS-C positions, and reports per-frame signal level, surfaced as per-channel **signal (dBFS)** and **SNR (dB)** charts on the Metrics page. `vdlm2dec` is a limited legacy option (ACARS only: no signal level/SNR, no sublabel/MFI handling, no CPDLC, no CM logon routes, no ADS-C positions; the Metrics charts self-hide on its feed). `dumpvdl2` is the code default; for `vdlm2dec` set `RSBS_VDL2_DECODER=vdlm2dec`
+- Optional **VDL2 / ACARS** messages from a second SDR (off by default; frozen since 2.33.0, so it gets fixes but no new features: [ADR-0021](docs/decisions/0021-vdl2-frozen.md), [ADR-0023](docs/decisions/0023-vdl2-final-round.md)):
+  - **Messages page:** live feed with filters and full-text search. Many message bodies are decoded to readable text, partly by [`@airframes/acars-decoder`](https://github.com/airframes/acars-decoder); the raw text is always there
+  - **Flight page:** the aircraft's messages, block times (Out → Off → On → In), the route the aircraft reports, its reported positions on the map, and winds aloft
+  - **Elsewhere:** reported positions on the live map, a "has ACARS" filter in History, a Stats card, and signal and SNR charts on the Metrics page
+  - **Decoder:** [dumpvdl2](https://github.com/szpajder/dumpvdl2) is recommended. [vdlm2dec](https://github.com/TLeconte/vdlm2dec) works with fewer features (ACARS only: no controller messages, no ADS-C, no signal levels)
+  - Messages are stored in their own database. Setup: [Operations](docs/operations.md#vdl2--acars-ingest)
 - Unit switching: Aeronautical / Metric / Imperial — persisted in browser
-- SQLite crash-safety (WAL + `synchronous=NORMAL`, `RSBS_DB_SYNCHRONOUS=FULL` for per-commit durability) with dirty-shutdown detection (fail-closed on corruption — see [Operations](docs/operations.md#database-integrity--startup-recovery)) and weekly/monthly integrity checks via systemd timers
+- Safe against crashes and power cuts: after an unclean stop the database is checked before anything is written, and a damaged one is never written to by the collector (see [Operations](docs/operations.md#database-integrity--startup-recovery)). Weekly and monthly integrity checks run on timers
 
 ## Requirements
 
@@ -71,7 +70,8 @@ readsb and tar1090 give you a great live view — readsbstats adds the other hal
 - [readsb by wiedehopf](https://github.com/wiedehopf/readsb) writing JSON to `/run/readsb/`
 - Python 3.10+
 - nginx (for the `/stats/` reverse proxy)
-- `rsync`, `sqlite3` (pre-update backup) and `curl` (post-start health check) on the Pi
+- `python3-venv`, `rsync`, `sqlite3` (backup before an update) and `curl` (health check after a start) on the Pi
+- Node 22+ and `rsync` on the computer where you build the frontend
 
 ## Installation
 
@@ -89,7 +89,7 @@ rsync -avz --delete --delete-excluded \
   --exclude='internal_docs' --exclude='NOTES.md' --exclude='scratchpad.md' \
   --exclude='CLAUDE*.md' --exclude='.claude' --exclude='AGENTS.md' --exclude='GEMINI.md' \
   --exclude='.mcp.json' --exclude='.playwright-mcp' --exclude='.superpowers' \
-  --exclude='.pytest_cache' --exclude='.coverage' \
+  --exclude='.pytest_cache' --exclude='.ruff_cache' --exclude='.coverage' \
   --exclude='tests/ui/screenshots' --exclude='*.tsbuildinfo' \
   /path/to/readsbstats/ pi@your-pi:/tmp/readsbstats/
 
@@ -98,16 +98,21 @@ ssh pi@your-pi
 sudo bash /tmp/readsbstats/scripts/install.sh
 ```
 
-The installer refuses to run without a current `frontend/dist` (step 0), creates a `readsbstats` system user, sets up `/opt/readsbstats/` with a Python virtualenv installed from hashed lock files (every transitive dependency and the build tools pinned, downloaded and checked before anything is copied), imports the aircraft and airline databases before the collector first starts, creates the SQLite database in the data directory (`RSBS_DATA_DIR`, default `/var/lib/readsbstats`; see [Operations](docs/operations.md#data-directory)), and installs systemd services. It finishes only once `/api/health` answers `ok`; `scripts/update.sh` runs the same check after every restart.
+The installer needs a current `frontend/dist` (step 0). It:
 
-After installation, set your receiver coordinates in the single settings file, `/etc/readsbstats/readsbstats.env` (read by `readsbstats-collector`, `readsbstats-web`, `readsbstats-updater`, `readsbstats-dbcheck`, `readsbstats-dbcheck-full` and `notify-telegram@`). The installer creates it from `systemd/readsbstats.env.example` (mode 0600, root:root) with the common options commented out (the full list is in [Configuration](docs/configuration.md)):
+- creates the system user `readsbstats`
+- installs the application in `/opt/readsbstats/`, with Python packages pinned and checked by hash
+- creates the database in the data directory (`RSBS_DATA_DIR`, default `/var/lib/readsbstats`; see [Operations](docs/operations.md#data-directory)) and imports the aircraft and airline data
+- installs and starts the systemd services, and finishes once `/api/health` answers `ok`
+
+Then set your receiver's coordinates in the settings file, `/etc/readsbstats/readsbstats.env`. The installer has created it with the common options commented out; the full list is in [Configuration](docs/configuration.md):
 
 ```ini
 RSBS_LAT=YOUR_LATITUDE
 RSBS_LON=YOUR_LONGITUDE
 ```
 
-Then restart the services (`sudo systemctl restart readsbstats-collector readsbstats-web`) and open **`http://YOUR_PI_IP/stats/`**. A `systemctl edit` drop-in with `Environment=` lines also works, but a value in the env file overrides the same variable set in a drop-in. See [Configuration](docs/configuration.md) for all settings.
+Restart the services: `sudo systemctl restart readsbstats-collector readsbstats-web`. The web UI is reachable once nginx is set up, see [below](#nginx-setup).
 
 **Map basemap key.** The maps use CARTO Dark Matter tiles, which now require a
 free API key — without one they render as "API KEY REQUIRED" placeholders. Get a
@@ -138,7 +143,7 @@ server {
 }
 ```
 
-Test and reload with `sudo nginx -t && sudo systemctl reload nginx`. The conf file proxies `/stats/` to uvicorn at `127.0.0.1:8080` and serves the SPA's hashed asset bundles directly, compressed and with long-cache headers.
+Test and reload with `sudo nginx -t && sudo systemctl reload nginx`, then open **`http://YOUR_PI_IP/stats/`**. The conf file proxies `/stats/` to uvicorn at `127.0.0.1:8080` and serves the SPA's hashed asset bundles directly, compressed and with long-cache headers.
 
 ## Security model
 
@@ -147,7 +152,7 @@ readsbstats has **no built-in authentication or authorization**. It is designed 
 - **The `X-Requested-With` CSRF header is not authentication.** It only blocks cross-site form posts from a browser; it does not identify or authorize a caller. Do not treat it as an access control.
 - **Set `RSBS_ALLOWED_HOSTS`** to the host names you use (for example `your-pi.local`). It stops web pages on foreign domains from reaching the API through your browser (DNS rebinding). Access by IP address needs no entry.
 - **If you expose the UI beyond a trusted LAN, put an authenticating reverse proxy in front** (HTTP basic auth, an OAuth2 proxy, or a VPN/Tailscale). Do not publish `127.0.0.1:8080` directly to the internet.
-- Outbound HTTP (photo/route enrichment) is SSRF-guarded (`http_safe.py`) and provider photo URLs are host-allowlisted at the API response boundary (and also before caching when `RSBS_PHOTO_HOST_ENFORCE=1`).
+- Requests to other services go through one guard (`http_safe.py`): HTTPS only, public addresses only, no redirects. The web UI shows photos only from known photo hosts.
 - The optional MCP server ([`readsbstats-mcp`](docs/mcp.md), off by default) has its own per-client bearer tokens (stored as SHA-256 hashes), scopes and rate limits, and reaches the data only through loopback. Bind it to a trusted address and firewall its port.
 
 See [Operations → Deployment security](docs/operations.md#deployment-security) for the full trust model.
@@ -238,7 +243,7 @@ readsbstats/
 │   └── purge_mlat_gs_spikes.py # One-shot: null MLAT gs spikes
 ├── frontend/                   # React 19 + Vite 8 SPA (979 Vitest tests)
 ├── tests/                      # pytest (4587 tests) + Playwright UI (119 tests)
-├── static/airspace/            # Bundled airspace GeoJSON
+├── static/airspace/            # Bundled airspace GeoJSON (served by /api/airspace)
 ├── systemd/                    # Service + timer unit files
 └── docs/                       # Public documentation
     ├── configuration.md        # All RSBS_* environment variables
@@ -259,7 +264,7 @@ Full guides live in [`docs/`](docs/), grouped by reference / how-to / explanatio
 
 | Guide | Contents |
 |---|---|
-| [Configuration](docs/configuration.md) | All 94 `RSBS_*` env vars, logging, airspace config |
+| [Configuration](docs/configuration.md) | All `RSBS_*` settings, logging, database crash safety |
 | [API Reference](docs/api.md) | All API endpoints, SPA routes, database schema |
 | [Integrations](docs/integrations.md) | Telegram setup, bot commands, ghost/GS filtering |
 | [MCP server](docs/mcp.md) | Optional LLM access: enabling, client tokens, client setup, tool list |

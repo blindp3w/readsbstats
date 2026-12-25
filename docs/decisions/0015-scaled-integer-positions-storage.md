@@ -41,7 +41,8 @@ and **API responses are byte-compatible with v5** (same field names including
 reuse ids).
 
 Migration: `scripts/migrate_v6.py` rebuilds the table offline (FK check, `ANALYZE`,
-final `VACUUM` that also reclaims the space freed by Phases 1–2). `update.sh` runs it
+final `VACUUM` that also reclaims the space freed by the
+indexes dropped earlier, see ADR-0014). `update.sh` runs it
 automatically when it detects `schema_version < 6`, with both services stopped.
 Databases with ≤200 000 rows migrate inline in `_migrate()` at the next service start.
 

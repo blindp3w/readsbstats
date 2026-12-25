@@ -5,6 +5,41 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 2.35.30 — 2026-12-25
+
+All documentation was checked against the code and corrected. No change to how
+readsbstats works, apart from the text of one alert and one MCP tool description.
+Nothing to do when upgrading.
+
+### Fixed
+
+- **Recovering a damaged database:** the steps now check the restored copy before
+  the collector writes to it; before, they skipped that check. They also tell you to
+  stop the web server, which still runs after a failed check and may write to the
+  damaged database. The "collector halted" message says the same. New: how to
+  recover `vdl2.db`.
+- **Own airspace file:** the documented place, `/opt/readsbstats/`, is cleaned by
+  every update, which deleted the file. Use `/etc/readsbstats/`. The page now also
+  says that the web UI does not draw airspace zones.
+- **Moving the data directory:** VDL2 ingest has to be started again by hand; the
+  steps did not say so.
+- **Installation:** `python3-venv` was missing from the requirements, and the web UI
+  address was given before the nginx step that makes it work.
+- **Smaller corrections**, among them: receiver metrics are off by default, a new
+  watchlist entry alerts at once if the aircraft is in view, CSV times are in UTC,
+  the first purge runs an hour after a restart, and backups made by the purge scripts
+  are never deleted automatically.
+- **Decision records:** outdated statements corrected or marked with a dated note.
+- **License notices:** the full MapLibre license, including the code it contains
+  from other projects.
+
+### Changed
+
+- **API reference:** filters, VDL2 fields and response shapes are in short tables and
+  lists instead of page-long table cells.
+- **Shorter, clearer text** in the README, the operations guide and the
+  configuration page.
+
 ## 2.35.29 — 2026-12-25
 
 ### Fixed
