@@ -44,6 +44,7 @@ export default function MapPage() {
 
   const {
     snapshot,
+    snapshotData,
     aircraft,
     heatmapQ,
     coverageQ,
@@ -65,10 +66,10 @@ export default function MapPage() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
 
   const initialCenter: [number, number] | null = useMemo(() => {
-    const lat = snapshot.data?.receiver_lat;
-    const lon = snapshot.data?.receiver_lon;
+    const lat = snapshotData?.receiver_lat;
+    const lon = snapshotData?.receiver_lon;
     return lat != null && lon != null ? [lat, lon] : null;
-  }, [snapshot.data?.receiver_lat, snapshot.data?.receiver_lon]);
+  }, [snapshotData?.receiver_lat, snapshotData?.receiver_lon]);
 
   const selectedAircraft = aircraft.find((a) => a.flight_id === selectedFlightId) ?? null;
 
@@ -77,7 +78,7 @@ export default function MapPage() {
 
   return (
     <div
-      className="map-with-bar relative h-[calc(100dvh-57px)] w-full overflow-hidden"
+      className="map-with-bar relative h-[calc(100dvh-var(--rsbs-nav-h))] w-full overflow-hidden"
       data-testid="page-map"
       style={{ ['--map-bar-height' as string]: `${barHeight}px` }}
     >
@@ -86,8 +87,8 @@ export default function MapPage() {
         <Suspense fallback={<Skeleton className="h-full w-full" />}>
           <LiveMap
             aircraft={aircraft}
-            receiverLat={snapshot.data?.receiver_lat ?? null}
-            receiverLon={snapshot.data?.receiver_lon ?? null}
+            receiverLat={snapshotData?.receiver_lat ?? null}
+            receiverLon={snapshotData?.receiver_lon ?? null}
             selectedFlightId={selectedFlightId}
             onSelect={(a) => setSelectedFlightId(a.flight_id)}
             initialCenter={initialCenter}
@@ -111,22 +112,28 @@ export default function MapPage() {
         </div>
       )}
 
-      {snapshot.isError && (
-        <div className="pointer-events-auto absolute inset-x-3 top-3 z-[10]">
+      {/* Failed requests. A failed overlay whose toggle is on is named here instead
+          of leaving the toggle on with silently-missing data. */}
+      <div className="pointer-events-none absolute inset-x-3 top-3 z-[10] space-y-2 [&>*]:pointer-events-auto">
+        {snapshot.isError && (
           <Alert variant="error">Failed to load snapshot: {errMsg(snapshot.error)}</Alert>
-        </div>
-      )}
-
-      {/* VDL2 overlay fetch failed while the toggle is on — surface it instead of
-          leaving the toggle on with silently-missing data. */}
-      {showVdl2 && (vdl2ActiveQ.isError || vdl2PositionsQ.isError) && (
-        <div
-          className="pointer-events-auto absolute inset-x-3 top-3 z-[10]"
-          data-testid="map-vdl2-error"
-        >
-          <Alert variant="warn">VDL2 overlay unavailable — couldn’t load ACARS positions.</Alert>
-        </div>
-      )}
+        )}
+        {showHeatmap && heatmapQ.isError && !heatmapQ.data && (
+          <Alert variant="warn" data-testid="map-heatmap-error">
+            Heatmap unavailable: {errMsg(heatmapQ.error)}
+          </Alert>
+        )}
+        {showCoverage && coverageQ.isError && !coverageQ.data && (
+          <Alert variant="warn" data-testid="map-coverage-error">
+            Coverage unavailable: {errMsg(coverageQ.error)}
+          </Alert>
+        )}
+        {showVdl2 && (vdl2ActiveQ.isError || vdl2PositionsQ.isError) && (
+          <Alert variant="warn" data-testid="map-vdl2-error">
+            VDL2 overlay unavailable — couldn’t load ACARS positions.
+          </Alert>
+        )}
+      </div>
 
       {/* Legend for the ACARS overlay (precise vs coarse + window) — only while it is on. */}
       {showVdl2 && vdl2Available && <Vdl2MapLegend />}
@@ -148,9 +155,9 @@ export default function MapPage() {
         vdl2Loading={showVdl2 && (vdl2ActiveQ.isLoading || vdl2PositionsQ.isLoading)}
         sidebarOpen={sidebarOpen}
         onToggleSidebar={() => setSidebarOpen((v) => !v)}
-        snapshotAt={snapshot.data?.at ?? null}
+        snapshotAt={snapshotData?.at ?? null}
         snapshotIsError={snapshot.isError}
-        snapshotIsStale={snapshot.isError && snapshot.data != null}
+        snapshotIsStale={snapshot.isError && snapshotData != null}
         aircraftCount={aircraft.length}
         scrubMin={playback.scrubMin}
         scrubMax={playback.scrubMax}
@@ -254,7 +261,16 @@ function AircraftListTable({
               className="cursor-pointer"
               data-testid={`map-list-row-${a.flight_id}`}
             >
-              <TD className="tabnum font-mono text-xs">{a.icao_hex}</TD>
+              <TD className="tabnum font-mono text-xs">
+                {/* The keyboard way to the row's action: its click bubbles to the row. */}
+                <button
+                  type="button"
+                  aria-label={`${a.icao_hex}, show details`}
+                  className="rounded text-[var(--color-accent)] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)]"
+                >
+                  {a.icao_hex}
+                </button>
+              </TD>
               <TD className="font-mono text-xs">{a.callsign ?? '—'}</TD>
               <TD className="text-xs">{a.registration ?? '—'}</TD>
               <TD className="text-xs">{a.aircraft_type ?? '—'}</TD>

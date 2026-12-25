@@ -5,15 +5,25 @@
  * timers at the bottom of this file.
  */
 import { describe, it, expect, vi, afterEach } from 'vitest';
+import React from 'react';
 import { renderHook, act } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { useMapPlaybackState } from '@/hooks/useMapPlaybackState';
 
 const MAX_REWIND = 86400; // 1 day
 const MARGIN = 60; // HISTORY_EDGE_MARGIN_SEC: stay inside the server's history limit
 
+function render(client = new QueryClient()) {
+  return renderHook(() => useMapPlaybackState(MAX_REWIND), {
+    wrapper: ({ children }: { children: React.ReactNode }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    ),
+  });
+}
+
 describe('useMapPlaybackState', () => {
   it('handleModeChange switches modes; onJumpNow returns to live', () => {
-    const { result } = renderHook(() => useMapPlaybackState(MAX_REWIND));
+    const { result } = render();
     expect(result.current.mode).toBe('live');
     act(() => result.current.handleModeChange('rewind'));
     expect(result.current.mode).toBe('rewind');
@@ -24,7 +34,7 @@ describe('useMapPlaybackState', () => {
   });
 
   it('onSeek in rewind: delta>0 goes back (offset grows), delta<0 advances; clamped to [0, max]', () => {
-    const { result } = renderHook(() => useMapPlaybackState(MAX_REWIND));
+    const { result } = render();
     act(() => result.current.handleModeChange('rewind'));
     act(() => result.current.onSeek(600));
     expect(result.current.rewindOffsetSec).toBe(600);
@@ -37,7 +47,7 @@ describe('useMapPlaybackState', () => {
   });
 
   it('rewind scrubMax is one margin inside the max rewind window', () => {
-    const { result } = renderHook(() => useMapPlaybackState(MAX_REWIND));
+    const { result } = render();
     act(() => result.current.handleModeChange('rewind'));
     expect(result.current.scrubMax).toBe(MAX_REWIND - MARGIN);
   });
@@ -55,7 +65,7 @@ describe('useMapPlaybackState oldest-edge bounds (A2612-09)', () => {
   const oldestAllowed = () => nowS() - MAX_REWIND + MARGIN;
 
   function startHistAtOldest() {
-    const hook = renderHook(() => useMapPlaybackState(MAX_REWIND));
+    const hook = render();
     act(() => hook.result.current.handleModeChange('hist'));
     act(() => hook.result.current.onSeek(MAX_REWIND * 2)); // back past the limit
     return hook;
@@ -92,6 +102,17 @@ describe('useMapPlaybackState oldest-edge bounds (A2612-09)', () => {
     expect(result.current.histAt).not.toBeNull();
     expect(result.current.histAt!).toBeGreaterThanOrEqual(oldestAllowed());
     expect(result.current.histAt!).toBeGreaterThan(nowS() - MAX_REWIND);
+  });
+
+  it('HIST parked at the edge: the label keeps the time of the data on the map', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-06-05T12:00:00Z'));
+    const { result } = startHistAtOldest();
+    const label = result.current.rewindLabel;
+    act(() => {
+      vi.advanceTimersByTime(300_000); // no new request, so no new data either
+    });
+    expect(result.current.rewindLabel).toBe(label);
   });
 
   it('HIST scrubMin is one margin inside the limit', () => {
@@ -140,7 +161,7 @@ describe('useMapPlaybackState rewind playback tick', () => {
   });
 
   function startRewind(offsetSec: number, speed: 1 | 2 | 5 | 10) {
-    const hook = renderHook(() => useMapPlaybackState(MAX_REWIND));
+    const hook = render();
     act(() => hook.result.current.handleModeChange('rewind'));
     act(() => hook.result.current.onSeek(offsetSec));
     act(() => hook.result.current.setSpeed(speed));
@@ -188,5 +209,42 @@ describe('useMapPlaybackState rewind playback tick', () => {
     expect(result.current.rewindOffsetSec).toBe(0);
     expect(result.current.mode).toBe('live');
     expect(result.current.playing).toBe(false);
+  });
+});
+
+// A2612-61: a jump by hand ends playback and shows an empty map while the new
+// moment loads (no markers of two moments at once); playback itself keeps the
+// previous picture.
+describe('useMapPlaybackState: manual jumps during playback', () => {
+  const jumps: [string, (p: ReturnType<typeof useMapPlaybackState>) => void][] = [
+    ['seek', (p) => p.onSeek(60)],
+    ['scrub', (p) => p.onScrubChange(p.scrubValue - 60)],
+    ['date', (p) => p.onHistDateChange('2026-06-05')],
+    ['time', (p) => p.onHistTimeChange('01:00')],
+  ];
+  afterEach(() => vi.useRealTimers());
+
+  it.each(jumps)('%s stops playback in HIST', (_name, jump) => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-06-05T12:00:00Z'));
+    const { result } = render();
+    act(() => result.current.handleModeChange('hist'));
+    const before = result.current.jump;
+    act(() => result.current.setPlaying(true));
+    expect(result.current.jump).toBe(before);
+    act(() => jump(result.current));
+    expect(result.current.playing).toBe(false);
+    expect(result.current.jump).toBe(before + 1);
+  });
+
+  it('changing the mode is a jump too, playing and pausing are not', () => {
+    const { result } = render();
+    act(() => result.current.handleModeChange('hist'));
+    const before = result.current.jump;
+    act(() => result.current.setPlaying((v) => !v));
+    act(() => result.current.setPlaying(false));
+    expect(result.current.jump).toBe(before);
+    act(() => result.current.handleModeChange('rewind'));
+    expect(result.current.jump).toBe(before + 1);
   });
 });

@@ -30,7 +30,7 @@ import type { Vdl2Position } from '@/lib/types';
 //   - maplibre-gl 6 + react-map-gl/maplibre 8
 //   - CartoDB Dark Matter raster basemap (no CSS filter chain)
 //   - Inferno heatmap palette via native `heatmap` layer
-//   - Receiver pulse via static-ring + animated-pulse circle layers
+//   - Receiver as two circle layers, plus a CSS-animated ring in a <Marker>
 //   - Aircraft markers via Marker.rotation + Marker.rotationAlignment="map"
 //     (eliminates the audit-12 #176 string-template surface entirely)
 
@@ -272,30 +272,6 @@ export default function LiveMap({
     };
   }, [receiverLat, receiverLon]);
 
-  // ─── Receiver pulse animation (rAF tied to map lifecycle) ──────────────
-  // Mutates the `receiver-pulse` layer's circle-radius and
-  // circle-stroke-opacity on every frame. CLAUDE_DESIGN_BRIEF M4.3:
-  // 1.8s period, radius 12→36, stroke-opacity 0.6→0.
-  useEffect(() => {
-    if (receiverGeoJSON == null) return;
-    let raf = 0;
-    const PERIOD_MS = 1800;
-    const start = performance.now();
-    const tick = (now: number) => {
-      const map = mapRef.current?.getMap();
-      const t = ((now - start) % PERIOD_MS) / PERIOD_MS; // 0..1
-      const radius = 12 + (36 - 12) * t;
-      const opacity = 0.6 * (1 - t);
-      if (map && map.isStyleLoaded() && map.getLayer('receiver-pulse')) {
-        map.setPaintProperty('receiver-pulse', 'circle-radius', radius);
-        map.setPaintProperty('receiver-pulse', 'circle-stroke-opacity', opacity);
-      }
-      raf = requestAnimationFrame(tick);
-    };
-    raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf);
-  }, [receiverGeoJSON]);
-
   const initialView = useMemo(() => {
     const fallback: [number, number] =
       receiverLat != null && receiverLon != null ? [receiverLat, receiverLon] : [52, 21];
@@ -407,20 +383,9 @@ export default function LiveMap({
         </Source>
       )}
 
-      {/* Receiver: animated pulse + static ring + filled dot, in that order. */}
+      {/* Receiver: static ring + filled dot. */}
       {receiverGeoJSON && (
         <Source id="receiver" type="geojson" data={receiverGeoJSON}>
-          <Layer
-            id="receiver-pulse"
-            type="circle"
-            paint={{
-              'circle-radius': 12,
-              'circle-color': 'transparent',
-              'circle-stroke-width': 1.5,
-              'circle-stroke-color': RECEIVER_COLOR,
-              'circle-stroke-opacity': 0.6,
-            }}
-          />
           <Layer
             id="receiver-ring"
             type="circle"
@@ -440,6 +405,24 @@ export default function LiveMap({
             }}
           />
         </Source>
+      )}
+
+      {/* Receiver pulse. In the DOM and animated by CSS (index.css): changing a map
+          layer on every frame makes MapLibre redraw the whole map all the time.
+          Before the aircraft, so that they are drawn above it. */}
+      {receiverLat != null && receiverLon != null && (
+        <Marker
+          longitude={receiverLon}
+          latitude={receiverLat}
+          anchor="center"
+          style={{ pointerEvents: 'none' }}
+        >
+          <div
+            className="receiver-pulse"
+            style={{ borderColor: RECEIVER_COLOR }}
+            aria-hidden="true"
+          />
+        </Marker>
       )}
 
       {/* Aircraft markers — one Marker per craft. The component re-uses

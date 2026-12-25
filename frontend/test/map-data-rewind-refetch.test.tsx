@@ -38,7 +38,10 @@ function snapshotAts(): number[] {
 function useBoth() {
   const playback = useMapPlaybackState(MAX_REWIND);
   const data = useMapDataQueries(playback);
-  return { playback, data };
+  // Read while rendering, like the page: TanStack Query only re-renders for
+  // the fields that were read.
+  const failed = data.snapshot.isError;
+  return { playback, data, failed };
 }
 
 beforeEach(() => {
@@ -153,5 +156,151 @@ describe('useMapDataQueries — Live polling', () => {
     expect(snapshotAts().length).toBe(initial + 1);
     await advanceSeconds(10);
     expect(snapshotAts().length).toBe(initial + 2);
+  });
+});
+
+// A2612-61: every tick of HIST playback (and of rewind above 1x) has its own
+// query key. The map went blank until each answer arrived, and an open aircraft
+// panel closed.
+describe('useMapDataQueries: playback with a slow server', () => {
+  const plane = { flight_id: 7, icao_hex: '3c1234' };
+
+  function slowServer(ms: number) {
+    let running = 0;
+    const stats = { most: 0 };
+    apiJsonMock.mockImplementation(async (path: string) => {
+      if (!path.startsWith('map/snapshot')) return {};
+      stats.most = Math.max(stats.most, ++running);
+      await new Promise((done) => setTimeout(done, ms));
+      running--;
+      return { at: 0, is_live: false, receiver_lat: null, receiver_lon: null, aircraft: [plane] };
+    });
+    return stats;
+  }
+
+  async function startHist(speed: 1 | 2 | 5 | 10) {
+    vi.setSystemTime(new Date('2026-06-05T12:00:00Z'));
+    const hook = renderHook(() => useBoth(), { wrapper: makeWrapper() });
+    act(() => hook.result.current.playback.handleModeChange('hist'));
+    act(() => hook.result.current.playback.setSpeed(speed));
+    await advanceSeconds(5);
+    expect(hook.result.current.data.aircraft).toHaveLength(1);
+    return hook;
+  }
+
+  it('keeps the aircraft on the map while playing and after a pause', async () => {
+    slowServer(700);
+    const { result } = await startHist(5);
+    act(() => result.current.playback.setPlaying(true));
+    for (let i = 0; i < 40; i++) {
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(100);
+      });
+      expect(result.current.data.aircraft).toHaveLength(1);
+    }
+    await advanceSeconds(1); // a new fetch has just started
+    act(() => result.current.playback.setPlaying(false));
+    expect(result.current.data.snapshot.isFetching).toBe(true);
+    expect(result.current.data.aircraft).toHaveLength(1);
+  });
+
+  it('waits for the running fetch and still plays at the chosen speed', async () => {
+    const server = slowServer(2_500);
+    const { result } = await startHist(10);
+    const start = result.current.playback.histAt!;
+    const before = snapshotAts().length;
+    server.most = 0; // Live and the first HIST request overlap
+    act(() => result.current.playback.setPlaying(true));
+    await advanceSeconds(30);
+    expect(server.most).toBe(1); // never two at once
+    const ats = snapshotAts().slice(before);
+    expect(ats.length).toBeGreaterThanOrEqual(9);
+    expect(ats.length).toBeLessThanOrEqual(11);
+    expect(ats.at(-1)! - start).toBeGreaterThanOrEqual(270); // 30 s at 10x
+    expect(ats.at(-1)! - start).toBeLessThanOrEqual(300);
+  });
+
+  it('rewind keeps its speed as well', async () => {
+    slowServer(2_500);
+    const { result } = await startRewind(10);
+    await advanceSeconds(5);
+    act(() => result.current.playback.setPlaying(true));
+    await advanceSeconds(30);
+    // 9 s per second of extra progress; the last steps may still be pending.
+    expect(result.current.playback.rewindOffsetSec).toBeLessThanOrEqual(600 - 243);
+    expect(result.current.playback.rewindOffsetSec).toBeGreaterThanOrEqual(600 - 270);
+  });
+
+  it('a manual jump still clears the map until the new moment has loaded', async () => {
+    slowServer(700);
+    const { result } = await startHist(1);
+    act(() => result.current.playback.setPlaying(true));
+    await advanceSeconds(3);
+    act(() => result.current.playback.onSeek(1800));
+    expect(result.current.data.aircraft).toHaveLength(0);
+    await advanceSeconds(1);
+    expect(result.current.data.aircraft).toHaveLength(1);
+  });
+
+  it('playing before a jump has loaded does not bring the old aircraft back', async () => {
+    slowServer(2_800);
+    const { result } = await startHist(5);
+    act(() => result.current.playback.onSeek(1800));
+    act(() => result.current.playback.setPlaying(true));
+    for (let i = 0; i < 2; i++) {
+      expect(result.current.data.aircraft).toHaveLength(0);
+      await advanceSeconds(1);
+    }
+    await advanceSeconds(2);
+    expect(result.current.data.aircraft).toHaveLength(1);
+  });
+
+  it('"Now" does not show the past under LIVE', async () => {
+    slowServer(700);
+    // HIST from the start, so that there is no earlier live picture to show.
+    vi.setSystemTime(new Date('2026-06-05T12:00:00Z'));
+    const { result } = renderHook(() => useBoth(), { wrapper: makeWrapper() });
+    act(() => result.current.playback.handleModeChange('hist'));
+    await advanceSeconds(2);
+    expect(result.current.data.aircraft).toHaveLength(1);
+    act(() => result.current.playback.onJumpNow());
+    expect(result.current.data.aircraft).toHaveLength(0);
+  });
+
+  it('a request left behind by a jump does not hold playback up', async () => {
+    slowServer(100);
+    const { result } = await startHist(10);
+    const answer = apiJsonMock.getMockImplementation()!;
+    let signal: AbortSignal | undefined;
+    apiJsonMock.mockImplementationOnce((_path: string, init?: RequestInit) => {
+      signal = init?.signal ?? undefined;
+      return new Promise(() => {}); // never answers
+    });
+    act(() => result.current.playback.onSeek(1800));
+    await advanceSeconds(1);
+    apiJsonMock.mockImplementation(answer);
+    act(() => result.current.playback.onSeek(600));
+    await advanceSeconds(1);
+    expect(signal?.aborted).toBe(true);
+    const start = result.current.playback.histAt!;
+    act(() => result.current.playback.setPlaying(true));
+    await advanceSeconds(10);
+    expect(result.current.playback.histAt! - start).toBeGreaterThanOrEqual(90);
+  });
+
+  it('a failed step keeps the aircraft and reports the error', async () => {
+    slowServer(100);
+    const { result } = await startHist(5);
+    act(() => result.current.playback.setPlaying(true));
+    await advanceSeconds(2);
+    apiJsonMock.mockImplementation(() => Promise.reject(new Error('HTTP 504')));
+    await advanceSeconds(1);
+    await act(() => vi.advanceTimersByTimeAsync(50));
+    expect(result.current.failed).toBe(true);
+    expect(result.current.data.aircraft).toHaveLength(1);
+    expect(result.current.data.snapshotData).toBeTruthy();
+    // ... but a jump away from it starts empty.
+    act(() => result.current.playback.onSeek(1800));
+    expect(result.current.data.aircraft).toHaveLength(0);
   });
 });

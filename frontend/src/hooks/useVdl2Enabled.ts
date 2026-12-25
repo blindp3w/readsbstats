@@ -43,22 +43,28 @@ export function useVdl2EnabledState(): boolean | null {
 //                      while the cross-DB ATTACH fails, e.g. read-only mount).
 //  - isError         — /api/health itself failed (status unknown), which is not
 //                      the same as health answering with available=false.
-export function useVdl2Health(): {
+// With `recheckMs` the hook asks again at that interval until VDL2 is available.
+export function useVdl2Health({ recheckMs }: { recheckMs?: number } = {}): {
   available: boolean;
   attachAvailable: boolean;
   isLoading: boolean;
   isError: boolean;
 } {
-  const { data, isLoading, isError } = useQuery({
+  const { data, isLoading, isError, errorUpdateCount } = useQuery({
     queryKey: ['health'],
     queryFn: () => apiJson<HealthResponse>('health'),
     staleTime: 30_000,
+    refetchInterval: (q) =>
+      recheckMs !== undefined && q.state.data?.vdl2?.available !== true ? recheckMs : false,
   });
+  // A repeat after a failure is a new first load to TanStack Query. Still report
+  // the failure meanwhile, or the page would blink on every check.
+  const failedBefore = !data && errorUpdateCount > 0;
   return {
     available: data?.vdl2?.available === true,
     attachAvailable: data?.vdl2?.attach_available === true,
-    isLoading,
-    isError,
+    isLoading: isLoading && !failedBefore,
+    isError: isError || failedBefore,
   };
 }
 

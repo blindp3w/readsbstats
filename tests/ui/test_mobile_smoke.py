@@ -189,6 +189,26 @@ def test_v2_history_filter_persists_in_url(request, v2_server):
         page.close()
 
 
+@pytest.mark.parametrize("device_name", ["iphone_15", "pixel_7"])
+def test_v2_history_filter_keeps_the_caret(request, v2_server, device_name):
+    """Typing in the middle of a filter stays there. The value goes through the
+    URL, and a deferred router update would move the caret to the end."""
+    ctx = request.getfixturevalue(f"ctx_{device_name}")
+    base_url, page = _new_page(ctx, v2_server)
+    try:
+        page.goto(f"{base_url}/history?callsign=abc", wait_until="load")
+        page.locator('[data-testid="history-advanced-trigger"]').click()
+        box = page.locator('[data-testid="history-filter-callsign"]')
+        expect(box).to_have_value("abc")
+        box.focus()
+        box.evaluate("el => el.setSelectionRange(1, 1)")
+        page.keyboard.type("XYZ", delay=30)
+        expect(box).to_have_value("aXYZbc")
+        assert box.evaluate("el => el.selectionStart") == 4
+    finally:
+        page.close()
+
+
 def test_v2_nav_live_badge_polls_api_live(request, v2_server):
     """Nav badge fetches /api/live on mount and renders the count."""
     ctx = request.getfixturevalue("ctx_iphone_15")

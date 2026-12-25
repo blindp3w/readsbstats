@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { CaretDownIcon, Cross2Icon, PlusIcon } from '@radix-ui/react-icons';
 import { useQuery } from '@tanstack/react-query';
 import { apiJson, apiUrl } from '@/lib/api';
+import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 import { useSearchParam, useSearchParamBatch } from '@/hooks/useSearchParam';
 import { useVdl2AttachAvailable, useVdl2EnabledState } from '@/hooks/useVdl2Enabled';
 import { cn } from '@/lib/cn';
@@ -22,6 +23,7 @@ import { Popover, PopoverTrigger, PopoverContent } from '@/components/ui/Popover
 import { FlightsTable, type Flight, type SortDir } from '@/components/FlightsTable';
 import { isSortKey, type SortKey } from '@/components/flightsSort';
 import { Pagination } from '@/components/Pagination';
+import { Results } from '@/components/Results';
 import { useFormat } from '@/hooks/useFormat';
 import { parseEpochWindow } from '@/lib/epochWindow';
 
@@ -33,6 +35,7 @@ interface FlightsResponse {
 }
 
 const PAGE_SIZE = 100;
+const TYPING_PAUSE_MS = 300;
 // Radix Select forbids "" as an Item value; use this sentinel for "no
 // filter" in the source/flags dropdowns and translate at the boundary.
 const ANY_VALUE = '__any__';
@@ -185,11 +188,21 @@ export default function HistoryPage() {
   queryParams.set('offset', String(offset));
   const qs = queryParams.toString();
 
+  // The URL follows every key, the request waits for a pause in typing. Until
+  // then the last settled query stays: one with the old text and the page number
+  // already reset would be a request that nobody asked for.
+  const typed = JSON.stringify([icao, callsign, registration, aircraftType, squawk]);
+  const settled = useDebouncedValue(typed, TYPING_PAUSE_MS) === typed;
+  const [settledQs, setSettledQs] = useState(qs);
+  if (settled && settledQs !== qs) setSettledQs(qs);
+  const queryQs = settled ? qs : settledQs;
+
   const q = useQuery<FlightsResponse>({
-    queryKey: ['flights', qs],
-    queryFn: () => apiJson<FlightsResponse>(`flights?${qs}`),
+    queryKey: ['flights', queryQs],
+    queryFn: ({ signal }) => apiJson<FlightsResponse>(`flights?${queryQs}`, { signal }),
     placeholderData: (prev) => prev,
   });
+  const updating = q.data !== undefined && (q.isPlaceholderData || !settled);
 
   // Multi-param updates go through the batch helper so they commit atomically.
   // (useSearchParam's per-param setter is stale-reads-prone when chained — see
@@ -360,9 +373,11 @@ export default function HistoryPage() {
       <header className="space-y-1">
         <h1 className="text-xl font-semibold">Flight History</h1>
         <p className="text-sm text-[var(--color-text-dim)]">
-          {q.data
-            ? `${q.data.total.toLocaleString()} flights match the current filters.`
-            : 'Search and filter recorded flights.'}
+          {updating
+            ? 'Updating…'
+            : q.data
+              ? `${q.data.total.toLocaleString()} flights match the current filters.`
+              : 'Search and filter recorded flights.'}
         </p>
       </header>
 
@@ -429,7 +444,11 @@ export default function HistoryPage() {
           </a>
         </div>
         <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-[var(--color-text-dim)]">
-          <span>{q.data ? q.data.total.toLocaleString() : '—'} flights match</span>
+          <span role="status">
+            {updating
+              ? 'Updating…'
+              : `${q.data ? q.data.total.toLocaleString() : '—'} flights match`}
+          </span>
           {anyActive && (
             <button
               type="button"
@@ -593,22 +612,24 @@ export default function HistoryPage() {
           <CardTitle>Results</CardTitle>
         </CardHeader>
         <CardContent>
-          <FlightsTable
-            flights={q.data?.flights}
-            isLoading={q.isLoading}
-            error={q.isError ? (q.error as Error) : null}
-            sortBy={sortBy}
-            sortDir={sortDir}
-            onSortChange={onSortChange}
-          />
-          {q.data && q.data.total > PAGE_SIZE && (
-            <Pagination
-              total={q.data.total}
-              limit={PAGE_SIZE}
-              offset={Number(offset)}
-              onOffsetChange={setOffset}
+          <Results updating={updating} data-testid="history-results">
+            <FlightsTable
+              flights={q.data?.flights}
+              isLoading={q.isLoading}
+              error={q.isError ? (q.error as Error) : null}
+              sortBy={sortBy}
+              sortDir={sortDir}
+              onSortChange={onSortChange}
             />
-          )}
+            {q.data && q.data.total > PAGE_SIZE && (
+              <Pagination
+                total={q.data.total}
+                limit={PAGE_SIZE}
+                offset={Number(offset)}
+                onOffsetChange={setOffset}
+              />
+            )}
+          </Results>
         </CardContent>
       </Card>
     </div>

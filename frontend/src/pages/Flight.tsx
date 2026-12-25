@@ -87,6 +87,8 @@ export default function FlightPage() {
     detailQ.data?.flight.last_seen ?? 0,
   ).fixes;
 
+  const trackFailed = mapPositionsQ.isError && !mapPositionsQ.data;
+
   if (!Number.isFinite(flightId)) {
     return (
       <div className="mx-auto max-w-3xl p-6">
@@ -126,6 +128,11 @@ export default function FlightPage() {
               <CardTitle>Route</CardTitle>
             </CardHeader>
             <CardContent>
+              {trackFailed && (
+                <Alert variant="error" className="mb-3">
+                  Failed to load the track: {errMsg(mapPositionsQ.error)}
+                </Alert>
+              )}
               <div className="h-[420px] w-full lg:h-[520px]" data-testid="flight-map">
                 <Suspense fallback={<Skeleton className="h-full w-full" />}>
                   <RouteMap
@@ -143,19 +150,35 @@ export default function FlightPage() {
               <CardTitle>Altitude + speed</CardTitle>
             </CardHeader>
             <CardContent>
-              <FlightProfileChart positions={mapPositionsQ.data?.positions ?? []} />
+              {trackFailed ? (
+                <p className="text-sm text-[var(--color-text-dim)]">
+                  The track could not be loaded (see Route).
+                </p>
+              ) : mapPositionsQ.isLoading ? (
+                <Skeleton className="h-56 w-full" />
+              ) : (
+                <FlightProfileChart positions={mapPositionsQ.data?.positions ?? []} />
+              )}
             </CardContent>
           </Card>
           <Card data-testid="flight-positions-card">
             <CardHeader>
-              <CardTitle>Position log ({positionPageQ.data?.total ?? 0})</CardTitle>
+              <CardTitle>
+                Position log{positionPageQ.data ? ` (${positionPageQ.data.total})` : ''}
+              </CardTitle>
             </CardHeader>
             <CardContent>
-              <PositionTable
-                positions={positionPageQ.data?.positions ?? []}
-                total={positionPageQ.data?.total ?? 0}
-                loading={positionPageQ.isLoading}
-              />
+              {positionPageQ.isError && !positionPageQ.data ? (
+                <Alert variant="error">
+                  Failed to load the positions: {errMsg(positionPageQ.error)}
+                </Alert>
+              ) : (
+                <PositionTable
+                  positions={positionPageQ.data?.positions ?? []}
+                  total={positionPageQ.data?.total ?? 0}
+                  loading={positionPageQ.isLoading}
+                />
+              )}
             </CardContent>
           </Card>
           <WindsAloftCard fixes={acarsFixes} />

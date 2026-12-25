@@ -6,7 +6,7 @@
  * notice shows when off, and the nav link follows the capability flag.
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { render, waitFor, fireEvent } from '@testing-library/react';
+import { render, waitFor, fireEvent, act } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import { TooltipProvider } from '@/components/ui/Tooltip';
@@ -289,6 +289,68 @@ describe('Vdl2 page pre-freeze fixes', () => {
       expect((await findByTestId('vdl2-stat-total')).textContent).toContain('1'),
     );
     expect(queryByTestId('vdl2-stats-error')).toBeNull();
+  });
+
+  it('looks again by itself until VDL2 is reachable', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      let answer: 'fail' | 'slow' | 'down' | 'up' = 'fail';
+      let release = () => {};
+      const seen: string[] = [];
+      globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status });
+        if (url.includes('/api/settings')) return json({ vdl2_enabled: true });
+        if (url.includes('/api/health')) {
+          seen.push(answer);
+          if (answer === 'slow')
+            return new Promise<Response>((resolve) => {
+              release = () => resolve(json({}, 500));
+            });
+          if (answer === 'fail') return json({}, 500);
+          return json({ vdl2: { available: answer === 'up' } });
+        }
+        if (url.includes('/api/vdl2/messages')) return json({ messages: [], next_before_id: null });
+        return json({ total: 1, last_hour: 1, aircraft: 1 });
+      }) as unknown as typeof fetch;
+      const { findByTestId, getByTestId } = renderPage();
+      await findByTestId('vdl2-status-error');
+
+      // While the second check runs, the page still says that the first failed.
+      answer = 'slow';
+      await act(() => vi.advanceTimersByTimeAsync(31_000));
+      expect(seen).toEqual(['fail', 'slow']);
+      expect(getByTestId('vdl2-status-error')).toBeTruthy();
+      await act(async () => release());
+
+      answer = 'down';
+      await act(() => vi.advanceTimersByTimeAsync(31_000));
+      expect(getByTestId('vdl2-unavailable')).toBeTruthy();
+      answer = 'up';
+      await act(() => vi.advanceTimersByTimeAsync(31_000));
+      await findByTestId('vdl2-empty');
+
+      // Reachable again: no more polling.
+      const n = seen.length;
+      await act(() => vi.advanceTimersByTimeAsync(120_000));
+      expect(seen).toHaveLength(n);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('does not keep asking while the feature is switched off', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      stubFetch({ vdl2_enabled: false });
+      const { findByTestId } = renderPage();
+      await findByTestId('vdl2-disabled');
+      const n = fetchUrls().filter((u) => u.includes('/api/health')).length;
+      await act(() => vi.advanceTimersByTimeAsync(120_000));
+      expect(fetchUrls().filter((u) => u.includes('/api/health'))).toHaveLength(n);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('says status could not be loaded (not "DB unreachable") when /api/health fails', async () => {

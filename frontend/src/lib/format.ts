@@ -19,6 +19,7 @@ const KTS_TO_MPH = 1.15078;
 const NM_TO_KM = 1.852;
 const NM_TO_MI = 1.15078;
 const FT_TO_M = 0.3048;
+const FT_PER_MIN_TO_M_PER_SEC = FT_TO_M / 60;
 
 /** Altitude in the user's unit (m for metric, ft otherwise), unrounded. null in, null out. */
 export function convAlt(ft: number | null | undefined, units: UnitSystem): number | null {
@@ -53,6 +54,19 @@ export function fmtDist(nm: number | null | undefined, units: UnitSystem, showUn
   if (units === 'metric') return (nm * NM_TO_KM).toFixed(1) + (showUnit ? ' km' : '');
   if (units === 'imperial') return (nm * NM_TO_MI).toFixed(1) + (showUnit ? ' mi' : '');
   return nm.toFixed(1) + (showUnit ? ' nm' : '');
+}
+
+/** Climb (+) or descent (-): m/s for metric, ft/min otherwise. */
+export function fmtVertRate(ftPerMin: number | null | undefined, units: UnitSystem): string {
+  if (ftPerMin == null) return '—';
+  const metric = units === 'metric';
+  const text = metric
+    ? (ftPerMin * FT_PER_MIN_TO_M_PER_SEC).toFixed(1)
+    : ftPerMin.toFixed(0);
+  // No sign on a value that rounds to zero ("-0.0").
+  const v = Number(text);
+  const signed = v > 0 ? `+${text}` : v === 0 ? text.replace('-', '') : text;
+  return `${signed} ${metric ? 'm/s' : 'ft/min'}`;
 }
 
 export function altLabel(units: UnitSystem): string {

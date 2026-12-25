@@ -4,7 +4,7 @@ import { apiJson } from '@/lib/api';
 import { clampHist } from '@/lib/mapTime';
 import { type MapWindow } from '@/components/map/MapCommandBar';
 import { type Mode } from '@/components/map/MapModeControl';
-import { PLAYBACK_TICK_MS } from '@/hooks/useMapPlaybackState';
+import { MAP_SNAPSHOT_KEY, PLAYBACK_TICK_MS } from '@/hooks/useMapPlaybackState';
 import { useVdl2Available } from '@/hooks/useVdl2Enabled';
 import type { Vdl2ActiveResponse, Vdl2PositionsResponse } from '@/lib/types';
 import { VDL2_MAP_WINDOW_MIN } from '@/lib/vdl2Points';
@@ -63,11 +63,14 @@ export interface MapDataPlayback {
   histAtRaw?: number | null;
   maxRewindSec?: number;
   playing: boolean;
+  jump?: number;
   speed: number;
 }
 
 export interface MapDataQueries {
+  // Request state only. What the map shows is `snapshotData`.
   snapshot: ReturnType<typeof useQuery<SnapshotResp>>;
+  snapshotData: SnapshotResp | undefined;
   heatmapQ: ReturnType<typeof useQuery<HeatmapResp>>;
   coverageQ: ReturnType<typeof useQuery<CoverageResp>>;
   vdl2ActiveQ: ReturnType<typeof useQuery<Vdl2ActiveResponse>>;
@@ -91,7 +94,7 @@ export interface MapDataQueries {
 // verbatim from pages/Map.tsx. Takes `playback` because the snapshot query
 // key + queryFn derive from mode/rewindOffsetSec/histAt.
 export function useMapDataQueries(playback: MapDataPlayback): MapDataQueries {
-  const { mode, rewindOffsetSec, histAt, playing, speed } = playback;
+  const { mode, rewindOffsetSec, histAt, playing, jump = 0, speed } = playback;
   const histAtKey = playback.histAtRaw !== undefined ? playback.histAtRaw : histAt;
   const maxRewindSec = playback.maxRewindSec;
 
@@ -120,9 +123,9 @@ export function useMapDataQueries(playback: MapDataPlayback): MapDataQueries {
   const snapshot = useQuery<SnapshotResp>({
     // HIST keys on the raw time: the exposed histAt is re-clamped on every
     // nowSec tick at the oldest edge, which would refetch (and blank the map,
-    // no placeholderData outside Live) every 10 s while parked (A2612-09).
-    queryKey: ['map-snapshot', mode, mode === 'rewind' ? rewindOffsetSec : null, histAtKey ?? null],
-    queryFn: () => {
+    // see snapshotData) every 10 s while parked (A2612-09).
+    queryKey: [MAP_SNAPSHOT_KEY, mode, mode === 'rewind' ? rewindOffsetSec : null, histAtKey ?? null],
+    queryFn: ({ signal }) => {
       const qs = new URLSearchParams({ trail: '20' });
       let at: number | null = null;
       if (mode === 'hist') {
@@ -135,7 +138,7 @@ export function useMapDataQueries(playback: MapDataPlayback): MapDataQueries {
       }
       else if (mode === 'rewind') at = Math.floor(Date.now() / 1000) - rewindOffsetSec;
       if (at != null) qs.set('at', String(at));
-      return apiJson<SnapshotResp>(`map/snapshot?${qs.toString()}`);
+      return apiJson<SnapshotResp>(`map/snapshot?${qs.toString()}`, { signal });
     },
     // Rewind at 1x keeps a constant offset (viewed time = now - offset), so
     // the key never changes and nothing would refetch: poll at the playback
@@ -148,16 +151,21 @@ export function useMapDataQueries(playback: MapDataPlayback): MapDataQueries {
           ? PLAYBACK_TICK_MS
           : false,
     refetchIntervalInBackground: false,
-    // Only fall back to stale data in Live mode (smooth 10s polling). In
-    // Rewind / HIST modes the queryKey changes on every scrub, and
-    // placeholderData would hold the previous timestamp's aircraft on
-    // screen while the new one loads — long enough for the user to see
-    // markers from BOTH snapshots overlap briefly, which reads as the
-    // same physical aircraft appearing at two different positions.
-    placeholderData: mode === 'live' ? (prev) => prev : undefined,
     staleTime: 5_000,
     enabled: snapshotEnabled,
   });
+
+  // During playback every tick has its own query key. The last snapshot stays
+  // until the next one arrives, and when a step fails; otherwise the map would
+  // blink and an open aircraft panel would close (A2612-61). After a jump by hand
+  // the previous moment is cleared at once: markers from two moments would look
+  // like one aircraft in two places. Not placeholderData: that shows nothing for
+  // a failed request, and does not know which jump the old data belongs to.
+  const [held, setHeld] = useState<{ jump: number; data: SnapshotResp } | null>(null);
+  if (snapshot.data && (held?.data !== snapshot.data || held.jump !== jump)) {
+    setHeld({ jump, data: snapshot.data });
+  }
+  const snapshotData = snapshot.data ?? (held?.jump === jump ? held.data : undefined);
 
   // Overlay data — only fetched when toggled on. Window changes invalidate
   // the queryKey; switching off unmounts the query.
@@ -207,10 +215,11 @@ export function useMapDataQueries(playback: MapDataPlayback): MapDataQueries {
     if (!vdl2Available && showVdl2) setShowVdl2(false);
   }
 
-  const aircraft = snapshot.data?.aircraft ?? [];
+  const aircraft = snapshotData?.aircraft ?? [];
 
   return {
     snapshot,
+    snapshotData,
     heatmapQ,
     coverageQ,
     vdl2ActiveQ,

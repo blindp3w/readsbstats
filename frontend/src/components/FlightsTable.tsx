@@ -170,15 +170,21 @@ export function FlightsTable({
                   c.hideOnMobile && 'hidden md:table-cell',
                   sortKey && 'cursor-pointer select-none',
                 )}
+                aria-sort={
+                  sortKey === null
+                    ? undefined
+                    : !isSortedHere
+                      ? 'none'
+                      : sortDir === 'asc'
+                        ? 'ascending'
+                        : 'descending'
+                }
               >
                 {sortKey ? (
                   <button
                     type="button"
                     onClick={() => toggleSort(sortKey)}
                     className="flex items-center gap-1 font-medium uppercase tracking-wide hover:text-[var(--color-accent)]"
-                    aria-sort={
-                      isSortedHere ? (sortDir === 'asc' ? 'ascending' : 'descending') : 'none'
-                    }
                     data-testid={`flights-sort-${sortKey}`}
                   >
                     {label}

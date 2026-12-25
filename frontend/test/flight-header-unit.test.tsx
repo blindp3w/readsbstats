@@ -104,6 +104,6 @@ describe('FlightHeader (direct render)', () => {
     expect(container.querySelector('[data-testid="flight-metric-alt"]')).toBeTruthy();
     // At-max sublabel is derived from POSITIONS (single pass, client-side).
     const altCell = container.querySelector('[data-testid="flight-metric-alt"]');
-    expect(altCell?.textContent).toContain('vert -2400 ft/min');
+    expect(altCell?.textContent).toContain('vert -12.2 m/s');
   });
 });

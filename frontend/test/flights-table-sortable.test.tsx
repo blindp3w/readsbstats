@@ -53,7 +53,7 @@ describe('FlightsTable sortableKeys (A2612-07)', () => {
   });
 
   it('columns outside sortableKeys render as plain headers', () => {
-    const { queryByTestId, getByText, getByTestId } = renderTable({
+    const { queryByTestId, getByText } = renderTable({
       sortableKeys: ['first_seen', 'primary_source'],
     });
     expect(queryByTestId('flights-sort-first_seen')).not.toBeNull();
@@ -66,7 +66,14 @@ describe('FlightsTable sortableKeys (A2612-07)', () => {
     expect(th.querySelector('button')).toBeNull();
     expect(th.getAttribute('aria-sort')).toBeNull();
     expect(th.className).not.toContain('cursor-pointer');
-    expect(getByTestId('flights-sort-first_seen').getAttribute('aria-sort')).toBe('descending');
+  });
+
+  it('aria-sort is on the header cell, where screen readers look for it', () => {
+    const { getByTestId, container } = renderTable();
+    const cell = (k: string) => getByTestId(`flights-sort-${k}`).closest('th')!;
+    expect(cell('first_seen').getAttribute('aria-sort')).toBe('descending');
+    expect(cell('callsign').getAttribute('aria-sort')).toBe('none');
+    expect(container.querySelector('button[aria-sort]')).toBeNull();
   });
 });
 
