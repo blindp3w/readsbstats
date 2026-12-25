@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { MixerHorizontalIcon, CheckIcon } from '@radix-ui/react-icons';
 import { apiJson } from '@/lib/api';
-import { errMsg } from '@/lib/errMsg';
+import { heavyQueryRetry } from '@/lib/heavyQuery';
 import { useSearchParam, useSearchParamBatch } from '@/hooks/useSearchParam';
 import { safeUrl } from '@/lib/safeUrl';
 import { Card, CardContent } from '@/components/ui/Card';
@@ -10,6 +10,7 @@ import { Skeleton } from '@/components/ui/Skeleton';
 import { Alert } from '@/components/ui/Alert';
 import { FlagBadge } from '@/components/FlagBadge';
 import { primaryFlagLabel } from '@/lib/flags';
+import { HeavyQueryNotice } from '@/components/HeavyQueryNotice';
 import { Pagination } from '@/components/Pagination';
 import { ToggleGroupRoot, ToggleGroupItem } from '@/components/ui/ToggleGroup';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/Popover';
@@ -75,6 +76,7 @@ export default function GalleryPage() {
     queryKey: ['aircraft-flagged', qs.toString()],
     queryFn: () => apiJson<FlaggedResponse>(`aircraft/flagged?${qs.toString()}`),
     placeholderData: (prev) => prev,
+    ...heavyQueryRetry,
   });
 
   const currentSortLabel =
@@ -127,7 +129,7 @@ export default function GalleryPage() {
         />
       </div>
 
-      {q.isError && <Alert variant="error">Failed to load: {errMsg(q.error)}</Alert>}
+      <HeavyQueryNotice q={q} />
 
       {q.isLoading && (
         <div

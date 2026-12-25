@@ -163,7 +163,7 @@ def api_aircraft_flagged(
     cached = cache._get_cache(cache_key)
     if cached is not None:
         return cached
-    with cache._flagged_compute_lock:
+    with _deps.heavy_request(cache._flagged_compute_lock):
         cached = cache._get_cache(cache_key)
         if cached is not None:
             return cached
@@ -178,77 +178,61 @@ def _compute_flagged(flag_branch: str, order_col: str, order_dir: str,
     ``order_dir`` are already resolved against their allowlists by the caller."""
     conn = _deps.db()
 
-    flag_expr = _deps._FLAGS_EXPR_F
     _MIL, _INT, _ANON = config.FLAG_MILITARY, config.FLAG_INTERESTING, config.FLAG_ANONYMOUS
     if flag_branch == "military":
-        flag_filter = f"({flag_expr} & {_MIL}) = {_MIL}"
+        flag_filter = f"flags & {_MIL}"
     elif flag_branch == "interesting":
-        flag_filter = f"({flag_expr} & {_INT}) = {_INT} AND ({flag_expr} & {_MIL}) = 0"
+        flag_filter = f"flags & {_INT} AND NOT flags & {_MIL}"
     elif flag_branch == "anonymous":
         # Same precedence rule as the history filter — surface anon-only here.
-        flag_filter = f"({flag_expr} & {_ANON}) = {_ANON} AND ({flag_expr} & {_MIL | _INT}) = 0"
+        flag_filter = f"flags & {_ANON} AND NOT flags & {_MIL | _INT}"
     else:
         # Default "all" tab: military | interesting | anonymous
-        flag_filter = (
-            f"({flag_expr} & {config.FLAG_MILITARY | config.FLAG_INTERESTING | config.FLAG_ANONYMOUS}) != 0"
-        )
+        flag_filter = f"flags & {_MIL | _INT | _ANON}"
 
-    base_joins = """
-        FROM flights f
-        LEFT JOIN aircraft_db     adb ON adb.icao_hex = f.icao_hex
-        LEFT JOIN adsbx_overrides axo ON axo.icao_hex = f.icao_hex
+    # A2612-57: the flags depend only on the aircraft, and their SQL is slow (an
+    # ICAO-range CASE of several KB), so it runs once per aircraft, not once per
+    # flight. MATERIALIZED keeps SQLite from folding `seen` into `hit`; CROSS
+    # JOIN makes it read only the hits' flights, through idx_flights_icao_first.
+    hit_ctes = f"""
+        seen AS MATERIALIZED (SELECT DISTINCT icao_hex FROM flights),
+        flagged AS MATERIALIZED (
+            SELECT f.icao_hex, {_deps._FLAGS_EXPR_F} AS flags
+            FROM seen f {_deps._ENRICH_JOIN}
+        ),
+        hit AS MATERIALIZED (SELECT icao_hex, flags FROM flagged WHERE {flag_filter})
     """
 
-    # BE-15 (Audit 2026-05-31): `base` picks one deterministic representative
-    # flight per ICAO (latest by last_seen, id as tiebreak) via a window
-    # function; `agg` carries the COUNT/MIN/MAX aggregates.
-    #
-    # Audit 17: the index-unfriendly flag predicate used to be evaluated THREE
-    # times (a COUNT query plus the `base` and `agg` CTEs each re-running it).
-    # A single `filtered` CTE applies it ONCE; base + agg both read it, and
-    # `COUNT(*) OVER ()` carries the pre-LIMIT total in the same statement. The
-    # only path that still needs a separate count is a beyond-end page (no rows
-    # → no window value), which is rare and cheap.
+    # BE-15 (Audit 2026-05-31): `latest` picks one deterministic representative
+    # flight per ICAO (latest by last_seen, id as tiebreak) and carries the
+    # aircraft's COUNT/MIN/MAX. `COUNT(*) OVER ()` gives the pre-LIMIT total.
     rows = conn.execute(
         f"""
-        WITH filtered AS (
+        WITH {hit_ctes},
+        latest AS (
+            SELECT * FROM (
+                SELECT
+                    h.flags, f.icao_hex, f.registration, f.aircraft_type,
+                    ROW_NUMBER() OVER (PARTITION BY f.icao_hex
+                                       ORDER BY f.last_seen DESC, f.id DESC) AS rn,
+                    COUNT(*)          OVER per_aircraft AS flight_count,
+                    MIN(f.first_seen) OVER per_aircraft AS first_seen,
+                    MAX(f.last_seen)  OVER per_aircraft AS last_seen
+                FROM hit h CROSS JOIN flights f ON f.icao_hex = h.icao_hex
+                WINDOW per_aircraft AS (PARTITION BY f.icao_hex)
+            ) WHERE rn = 1
+        ),
+        card AS (
             SELECT
                 f.icao_hex,
-                f.id,
-                f.first_seen,
-                f.last_seen,
-                COALESCE(f.registration, adb.registration, axo.registration)  AS registration,
-                COALESCE(f.aircraft_type, adb.type_code, axo.type_code)       AS aircraft_type,
-                {_deps._ENRICH_DESC}                                          AS type_desc,
-                {flag_expr}                                                   AS flags
-            {base_joins}
-            WHERE {flag_filter}
-        ),
-        base AS (
-            SELECT
-                icao_hex, registration, aircraft_type, type_desc, flags,
-                ROW_NUMBER() OVER (
-                    PARTITION BY icao_hex ORDER BY last_seen DESC, id DESC
-                ) AS rn
-            FROM filtered
-        ),
-        agg AS (
-            SELECT icao_hex,
-                   COUNT(*)          AS flight_count,
-                   MIN(first_seen)   AS first_seen,
-                   MAX(last_seen)    AS last_seen
-            FROM filtered
-            GROUP BY icao_hex
+                {_deps._ENRICH_REG}  AS registration,
+                {_deps._ENRICH_TYPE} AS aircraft_type,
+                {_deps._ENRICH_DESC} AS type_desc,
+                f.flags, f.flight_count, f.first_seen, f.last_seen
+            FROM latest f {_deps._ENRICH_JOIN}
         )
         SELECT
-            b.icao_hex,
-            b.registration,
-            b.aircraft_type,
-            b.type_desc,
-            b.flags,
-            a.flight_count,
-            a.first_seen,
-            a.last_seen,
+            c.*,
             COUNT(*) OVER ()                                                AS total_count,
             COALESCE(p.thumbnail_url, tp.thumbnail_url)                     AS thumbnail_url,
             COALESCE(p.large_url,     tp.large_url)                         AS large_url,
@@ -256,14 +240,12 @@ def _compute_flagged(flag_branch: str, order_col: str, order_dir: str,
             COALESCE(p.photographer,  tp.photographer)                      AS photographer,
             CASE WHEN p.thumbnail_url IS NULL AND tp.thumbnail_url IS NOT NULL
                  THEN 1 ELSE 0 END                                          AS is_type_photo
-        FROM base b
-        JOIN agg a ON a.icao_hex = b.icao_hex
-        LEFT JOIN photos p      ON p.icao_hex  = b.icao_hex
+        FROM card c
+        LEFT JOIN photos p      ON p.icao_hex  = c.icao_hex
         -- Type-photo fallback for the type the card shows (A2611-R15; same
         -- type as the aircraft page's photo), not the aircraft_db type.
-        LEFT JOIN type_photos tp ON tp.type_code = b.aircraft_type
-        WHERE b.rn = 1
-        ORDER BY {order_col} {order_dir}
+        LEFT JOIN type_photos tp ON tp.type_code = c.aircraft_type
+        ORDER BY {order_col} {order_dir}, c.icao_hex
         LIMIT ? OFFSET ?
         """,
         (limit, offset),
@@ -277,7 +259,7 @@ def _compute_flagged(flag_branch: str, order_col: str, order_dir: str,
         # Beyond-end page: the window total is unavailable (no rows). Fall back
         # to a single cheap count so pagination still reports the real total.
         total = conn.execute(
-            f"SELECT COUNT(DISTINCT f.icao_hex) AS cnt {base_joins} WHERE {flag_filter}"
+            f"WITH {hit_ctes} SELECT COUNT(*) AS cnt FROM hit"
         ).fetchone()["cnt"]
 
     aircraft = []

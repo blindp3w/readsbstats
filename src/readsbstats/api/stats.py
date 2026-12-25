@@ -26,17 +26,9 @@ def api_stats(
     cached = cache._get_cache(cache_key)
     if cached is not None:
         return cached
-    # PERF-1: serialize the COLD compute under the same _stats_compute_lock the
-    # all-time path uses — both filtered and all-time. A custom window is still a
-    # ~15-query GROUP-BY pass, so N concurrent viewers of one window (or a burst
-    # on "All time", or an overlap with the hourly prewarmer) would otherwise each
-    # run it in full. The double-checked cache read inside the lock means warm-
-    # cache hits never reach this lock (returned above), so it only serializes
-    # cold computes — fine on a home LAN, and reusing the one lock keeps the path
-    # simple (no per-key lock dict). Filtered and all-time share the lock, so a
-    # cold "All time" briefly blocks a cold custom-window compute and vice versa;
-    # acceptable given both are cache-fronted and rare.
-    with cache._stats_compute_lock:
+    # PERF-1: one cold compute at a time, filtered or all-time (each is ~15
+    # queries), shared with the hourly prewarm. Warm hits returned above.
+    with _deps.heavy_request(cache._stats_compute_lock):
         # Re-read: another thread may have filled this exact key while we waited.
         cached = cache._get_cache(cache_key)
         if cached is not None:
@@ -114,22 +106,33 @@ class _StatsCtx(NamedTuple):
 # _compute_*_sync helpers.
 # ---------------------------------------------------------------------------
 
+# A2612-57: flags and country depend only on the aircraft, but their SQL (an
+# ICAO-range CASE of several KB) is slow, so it must not run once per flight.
+# These sections count flights per aircraft first. MATERIALIZED keeps SQLite
+# from folding the counting step back into the outer query.
+
 def _stats_flags(conn, ctx: _StatsCtx) -> dict:
-    """Military / interesting / anonymous flight counts (one JOIN pass,
-    OR-merging tar1090-db + ADSBx flags)."""
+    """Military / interesting / anonymous flight counts (OR-merging
+    tar1090-db + ADSBx flags)."""
     mil, intr, anon = config.FLAG_MILITARY, config.FLAG_INTERESTING, config.FLAG_ANONYMOUS
     row = conn.execute(
         f"""
+        WITH per_aircraft AS MATERIALIZED (
+            SELECT icao_hex, COUNT(*) AS flights
+            FROM flights {ctx.fw}
+            GROUP BY icao_hex
+        ),
+        flagged AS MATERIALIZED (
+            SELECT f.flights, {_deps._FLAGS_EXPR_F} AS flags
+            FROM per_aircraft f {_deps._ENRICH_JOIN}
+        )
         SELECT
-            SUM(CASE WHEN ({_deps._FLAGS_EXPR_F} & {mil}) = {mil} THEN 1 ELSE 0 END) AS military,
-            SUM(CASE WHEN ({_deps._FLAGS_EXPR_F} & {intr}) = {intr}
-                      AND ({_deps._FLAGS_EXPR_F} & {mil}) = 0 THEN 1 ELSE 0 END) AS interesting,
-            SUM(CASE WHEN ({_deps._FLAGS_EXPR_F} & {anon}) = {anon}
-                      AND ({_deps._FLAGS_EXPR_F} & {mil | intr})  = 0 THEN 1 ELSE 0 END) AS anonymous
-        FROM flights f
-        LEFT JOIN aircraft_db     adb ON adb.icao_hex = f.icao_hex
-        LEFT JOIN adsbx_overrides axo ON axo.icao_hex = f.icao_hex
-        {ctx.fjw}
+            SUM(CASE WHEN flags & {mil} THEN flights END)               AS military,
+            SUM(CASE WHEN flags & {intr} AND NOT flags & {mil}
+                     THEN flights END)                                  AS interesting,
+            SUM(CASE WHEN flags & {anon} AND NOT flags & {mil | intr}
+                     THEN flights END)                                  AS anonymous
+        FROM flagged
         """,
         ctx.fp,
     ).fetchone()
@@ -152,7 +155,7 @@ def _stats_top_airlines(conn, ctx: _StatsCtx) -> list[dict]:
         LEFT JOIN airlines al ON al.icao_code = substr(f.callsign,1,3)
         WHERE f.callsign IS NOT NULL AND length(f.callsign) >= 3 {ctx.fjwa}
         GROUP BY airline
-        ORDER BY flights DESC
+        ORDER BY flights DESC, airline
         LIMIT 20
         """,
         ctx.fp,
@@ -171,18 +174,21 @@ def _stats_top_aircraft_types(conn, ctx: _StatsCtx) -> list[dict]:
     # COALESCEd desc would flip to the override's casing); '' if none pairs.
     rows = conn.execute(
         f"""
+        WITH per_aircraft AS MATERIALIZED (
+            SELECT icao_hex, aircraft_type, COUNT(*) AS flights
+            FROM flights {ctx.fw}
+            GROUP BY icao_hex, aircraft_type
+        )
         SELECT
             {_deps._ENRICH_TYPE}  AS type,
             COALESCE(MAX({_deps._ENRICH_DESC_ADB}),
                      MAX({_deps._ENRICH_DESC_AXO}), '')  AS type_desc,
-            COUNT(*)              AS flights,
+            SUM(f.flights)        AS flights,
             COUNT(DISTINCT f.icao_hex) AS unique_aircraft
-        FROM flights f
-        LEFT JOIN aircraft_db     adb ON adb.icao_hex = f.icao_hex
-        LEFT JOIN adsbx_overrides axo ON axo.icao_hex = f.icao_hex
-        WHERE {_deps._ENRICH_TYPE} IS NOT NULL {ctx.fjwa}
+        FROM per_aircraft f {_deps._ENRICH_JOIN}
+        WHERE {_deps._ENRICH_TYPE} IS NOT NULL
         GROUP BY type
-        ORDER BY flights DESC
+        ORDER BY flights DESC, type
         LIMIT 20
         """,
         ctx.fp,
@@ -204,7 +210,7 @@ def _stats_top_routes(conn, ctx: _StatsCtx) -> list[dict]:
         LEFT JOIN airports ap_d ON ap_d.icao_code = cr.dest_icao
         WHERE cr.origin_icao IS NOT NULL AND cr.dest_icao IS NOT NULL {ctx.fjwa}
         GROUP BY cr.origin_icao, cr.dest_icao
-        ORDER BY flights DESC
+        ORDER BY flights DESC, cr.origin_icao, cr.dest_icao
         LIMIT 20
         """,
         ctx.fp,
@@ -232,7 +238,7 @@ def _stats_top_airports(conn, ctx: _StatsCtx) -> list[dict]:
             GROUP BY ap_d.icao_code
         )
         GROUP BY icao_code
-        ORDER BY appearances DESC
+        ORDER BY appearances DESC, icao_code
         LIMIT 20
         """,
         ctx.fp + ctx.fp,
@@ -319,7 +325,7 @@ def _stats_new_aircraft(conn, ctx: _StatsCtx) -> dict:
             FROM flights f
             GROUP BY f.icao_hex
             {new_having}
-            ORDER BY MIN(f.first_seen) DESC
+            ORDER BY MIN(f.first_seen) DESC, f.icao_hex
             LIMIT 10
         ) sub
         -- BE-15 (Audit 2026-05-31): two flights for one ICAO can share the
@@ -335,7 +341,7 @@ def _stats_new_aircraft(conn, ctx: _StatsCtx) -> dict:
         )
         LEFT JOIN aircraft_db     adb ON adb.icao_hex = sub.icao_hex
         LEFT JOIN adsbx_overrides axo ON axo.icao_hex = sub.icao_hex
-        ORDER BY sub.first_seen_ever DESC
+        ORDER BY sub.first_seen_ever DESC, sub.icao_hex
         """,
         new_params,
     ).fetchall()
@@ -344,22 +350,28 @@ def _stats_new_aircraft(conn, ctx: _StatsCtx) -> dict:
 
 
 def _stats_frequent_aircraft(conn, ctx: _StatsCtx) -> list[dict]:
+    # registration / aircraft_type next to the single MAX() come from the row
+    # that holds the maximum, i.e. the aircraft's latest flight.
     rows = conn.execute(
         f"""
+        WITH top AS MATERIALIZED (
+            SELECT icao_hex, registration, aircraft_type,
+                   COUNT(*)       AS flights,
+                   MAX(last_seen) AS last_seen
+            FROM flights {ctx.fw}
+            GROUP BY icao_hex
+            ORDER BY flights DESC, icao_hex
+            LIMIT 15
+        )
         SELECT f.icao_hex,
-               {_deps._ENRICH_REG}                                           AS registration,
-               {_deps._ENRICH_TYPE}                                          AS aircraft_type,
-               {_deps._ENRICH_DESC}                                          AS type_desc,
-               {_deps._FLAGS_EXPR_F}                                        AS flags,
-               COUNT(*)                                    AS flights,
-               MAX(f.last_seen)                            AS last_seen
-        FROM flights f
-        LEFT JOIN aircraft_db     adb ON adb.icao_hex = f.icao_hex
-        LEFT JOIN adsbx_overrides axo ON axo.icao_hex = f.icao_hex
-        {ctx.fjw}
-        GROUP BY f.icao_hex
-        ORDER BY flights DESC
-        LIMIT 15
+               {_deps._ENRICH_REG}   AS registration,
+               {_deps._ENRICH_TYPE}  AS aircraft_type,
+               {_deps._ENRICH_DESC}  AS type_desc,
+               {_deps._FLAGS_EXPR_F} AS flags,
+               f.flights,
+               f.last_seen
+        FROM top f {_deps._ENRICH_JOIN}
+        ORDER BY f.flights DESC, f.icao_hex
         """,
         ctx.fp,
     ).fetchall()
@@ -370,12 +382,17 @@ def _stats_top_countries(conn, ctx: _StatsCtx) -> list[dict]:
     # Aggregated entirely in SQL via the pre-built CASE expression.
     return [dict(r) for r in conn.execute(
         f"""
+        WITH per_aircraft AS MATERIALIZED (
+            SELECT icao_hex, COUNT(*) AS n
+            FROM flights {ctx.fw}
+            GROUP BY icao_hex
+        )
         SELECT {icao_ranges.COUNTRY_SQL_CASE} AS country,
-               COUNT(*)                        AS flights,
-               COUNT(DISTINCT icao_hex)        AS unique_aircraft
-        FROM flights {ctx.fw}
+               SUM(n)                          AS flights,
+               COUNT(*)                        AS unique_aircraft
+        FROM per_aircraft
         GROUP BY country
-        ORDER BY flights DESC
+        ORDER BY flights DESC, country
         LIMIT 15
         """,
         ctx.fp,
@@ -405,7 +422,7 @@ def _stats_furthest(conn, ctx: _StatsCtx) -> dict | None:
         SELECT {_deps._FLIGHT_COLS}
         FROM flights f {_deps._FLIGHT_JOIN}
         WHERE f.max_distance_nm IS NOT NULL {ctx.fjwa}
-        ORDER BY f.max_distance_nm DESC
+        ORDER BY f.max_distance_nm DESC, f.id
         LIMIT 1
         """,
         ctx.fp,
@@ -493,11 +510,13 @@ def _compute_stats_sync(from_ts: int | None, to_ts: int | None) -> dict:
                 SUM(CASE WHEN first_seen >= ? AND first_seen < ? THEN 1 ELSE 0 END) AS flights_prev_24h,
                 SUM(CASE WHEN first_seen >= ? AND first_seen < ? THEN 1 ELSE 0 END) AS flights_prev_7d
             FROM flights
+            WHERE first_seen >= ?
             """,
-            (cutoff_24h, cutoff_7d, cutoff_prev_24h, cutoff_24h, cutoff_prev_7d, cutoff_7d),
+            (cutoff_24h, cutoff_7d, cutoff_prev_24h, cutoff_24h, cutoff_prev_7d, cutoff_7d,
+             cutoff_prev_7d),
         ).fetchone()
-        flights_24h      = live["flights_24h"]
-        flights_7d       = live["flights_7d"]
+        flights_24h      = live["flights_24h"]      or 0
+        flights_7d       = live["flights_7d"]       or 0
         flights_prev_24h = live["flights_prev_24h"] or 0
         flights_prev_7d  = live["flights_prev_7d"]  or 0
 
@@ -547,32 +566,30 @@ def _compute_stats_sync(from_ts: int | None, to_ts: int | None) -> dict:
 
     # Lifetime block — receiver-wide totals NOT scoped to the selected window
     # (the "About this receiver" footer reads these so they stay stable across
-    # range changes). When unfiltered the main `agg` is already all-time, so we
-    # reuse it; when filtered, a small extra aggregation runs.
-    if not filtered:
-        lifetime_total_flights    = agg["total_flights"]
-        # COALESCE NULL → 0: SUM() returns NULL on an empty `flights` table; the
-        # StatsResponse TS interface declares this as `number` (not nullable).
-        lifetime_total_positions  = agg["total_positions"] or 0
-        lifetime_unique_aircraft  = agg["unique_aircraft"]
-        lifetime_unique_airlines  = agg["unique_airlines"]
-        lifetime_oldest_flight    = agg["oldest_flight"]
-        lifetime_adsb_pct         = adsb_pct
-        lifetime_mlat_pct         = mlat_pct
+    # range changes). All-time: the main `agg`. A range: the cached all-time
+    # payload (A2612-78; up to 4 h old, two cache TTLs), else an extra aggregation.
+    cached_all = cache._get_cache("stats") if filtered else None
+    if cached_all is not None:
+        lifetime = {**cached_all["lifetime"], "db_size_bytes": db_size}
     else:
-        # Reuse the shared aggregate columns (the lifetime block reads only the
-        # first 7; the extra alt/squawk CASE sums are cheap and ignored) so the
-        # column expressions live in exactly one place.
-        life = conn.execute(f"SELECT {_STATS_AGG_COLS} FROM flights").fetchone()
-        lifetime_total_flights    = life["total_flights"]
-        # See note in the unfiltered branch — SUM() can return NULL.
-        lifetime_total_positions  = life["total_positions"] or 0
-        lifetime_unique_aircraft  = life["unique_aircraft"]
-        lifetime_unique_airlines  = life["unique_airlines"]
-        lifetime_oldest_flight    = life["oldest_flight"]
-        lifetime_adsb_pct         = life["adsb_pct"] or 0
-        lifetime_mlat_pct         = life["mlat_pct"] or 0
-    lifetime_other_pct = max(0.0, round(100.0 - lifetime_adsb_pct - lifetime_mlat_pct, 1))
+        life = agg if not filtered else conn.execute(
+            f"SELECT {_STATS_AGG_COLS} FROM flights").fetchone()
+        life_adsb, life_mlat = life["adsb_pct"] or 0, life["mlat_pct"] or 0
+        lifetime = {
+            "total_flights":    life["total_flights"],
+            # SUM() returns NULL on an empty `flights` table; the StatsResponse
+            # TS interface declares this as `number` (not nullable).
+            "total_positions":  life["total_positions"] or 0,
+            "unique_aircraft":  life["unique_aircraft"],
+            "unique_airlines":  life["unique_airlines"],
+            "oldest_flight":    life["oldest_flight"],
+            "db_size_bytes":    db_size,
+            "source_breakdown": {
+                "adsb":  life_adsb,
+                "mlat":  life_mlat,
+                "other": max(0.0, round(100.0 - life_adsb - life_mlat, 1)),
+            },
+        }
 
     # --- Independent tail sections (each its own helper) ---
     ctx = _StatsCtx(
@@ -621,19 +638,7 @@ def _compute_stats_sync(from_ts: int | None, to_ts: int | None) -> dict:
             "flights_7d_prev":  flights_prev_7d,
         },
         "previous_window": previous_window,
-        "lifetime": {
-            "total_flights":    lifetime_total_flights,
-            "total_positions":  lifetime_total_positions,
-            "unique_aircraft":  lifetime_unique_aircraft,
-            "unique_airlines":  lifetime_unique_airlines,
-            "oldest_flight":    lifetime_oldest_flight,
-            "db_size_bytes":    db_size,
-            "source_breakdown": {
-                "adsb":  lifetime_adsb_pct,
-                "mlat":  lifetime_mlat_pct,
-                "other": lifetime_other_pct,
-            },
-        },
+        "lifetime": lifetime,
         "heatmap": _stats_heatmap(conn, ctx),
         "top_countries": _stats_top_countries(conn, ctx),
         "frequent_aircraft": _stats_frequent_aircraft(conn, ctx),

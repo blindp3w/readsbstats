@@ -1,6 +1,7 @@
 """Tests for the VDL2 SQLite store: schema, FTS5, retention."""
 from __future__ import annotations
 
+import threading
 import time
 
 import pytest
@@ -262,7 +263,7 @@ class TestNoFtsFallback:
             def close(self):
                 raise sqlite3.ProgrammingError("already closed")
 
-        vdl2_db._web_conns.append(BoomConn())
+        vdl2_db._web_conns.append((threading.current_thread(), BoomConn()))
         vdl2_db.close_all_web_conns()      # must not raise
         assert vdl2_db._web_conns == []
 
