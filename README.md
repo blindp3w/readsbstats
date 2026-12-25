@@ -197,6 +197,7 @@ readsbstats/
 │   ├── icao_ranges.py          # 24-bit Mode-S → country, anonymous-aircraft SQL
 │   ├── metrics_collector.py    # Receiver metrics from readsb stats.json (opt-in)
 │   ├── notifier.py             # Telegram notifications
+│   ├── outage_log.py           # Logs a lasting failure once, not on every retry
 │   ├── rollups.py              # Daily heatmap/coverage rollups (collector-maintained)
 │   ├── posenc.py               # Scaled-integer codecs for positions columns (schema v6)
 │   ├── downsample.py           # LTTB downsampling for chart endpoints
@@ -257,7 +258,7 @@ Full guides live in [`docs/`](docs/), grouped by reference / how-to / explanatio
 
 | Guide | Contents |
 |---|---|
-| [Configuration](docs/configuration.md) | All 93 `RSBS_*` env vars, logging, airspace config |
+| [Configuration](docs/configuration.md) | All 94 `RSBS_*` env vars, logging, airspace config |
 | [API Reference](docs/api.md) | All API endpoints, SPA routes, database schema |
 | [Integrations](docs/integrations.md) | Telegram setup, bot commands, ghost/GS filtering |
 | [MCP server](docs/mcp.md) | Optional LLM access: enabling, client tokens, client setup, tool list |

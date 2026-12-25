@@ -30,7 +30,21 @@ partial file that looks like a backup. A leftover `.tmp` is removed by the next 
 After a restart the web server's cache prewarmer rebuilds the map caches, so the
 first heatmap/coverage request can take a while to render — that is not an error.
 
-Open flights continue across a restart. On a clean stop (deploy, `update.sh`, the weekly updater, reboot) the collector leaves in-view flights in `active_flights`, and the next start continues each one under the same flight id instead of splitting it in two. Watchlist and emergency-squawk alerts are not sent again for a continued flight. A flight whose aircraft was last seen more than `RSBS_FLIGHT_GAP` (default 1800 s) before the restart is closed by the first poll after the start, as after a crash. The deploy that upgrades to v2.35.0 still splits flights once, because the older version closes them on shutdown. Rationale: [ADR-0024](decisions/0024-open-flights-survive-restart.md).
+Open flights continue across a restart. On a clean stop (deploy, `update.sh`, the weekly updater, reboot) the collector leaves in-view flights in `active_flights`, and the next start continues each one under the same flight id instead of splitting it in two. Watchlist and emergency-squawk alerts are not sent again for a continued flight; a watchlist entry that only matches later, for example because the callsign arrives after the restart, still alerts. A flight whose aircraft was last seen more than `RSBS_FLIGHT_GAP` (default 1800 s) before the restart is closed by the first poll after the start, as after a crash. The deploy that upgrades to v2.35.0 still splits flights once, because the older version closes them on shutdown. Rationale: [ADR-0024](decisions/0024-open-flights-survive-restart.md).
+
+## Service alerts
+
+With Telegram configured, the collector also reports on itself:
+
+| Message | When |
+|---|---|
+| 🛑 readsbstats is not recording | Every update has failed for 5 minutes (locked, broken or full database). A ✅ message follows when recording resumes |
+| ⚠️ Low disk space | The data disk has less than `RSBS_DISK_FREE_ALERT_GB` (default 3) free. Repeated once a day while it lasts |
+| 🛑 readsbstats collector halted | The integrity check at startup failed, see [Database integrity & startup recovery](#database-integrity--startup-recovery) |
+
+A message that Telegram does not accept because of a network failure, a rate limit or a server error is sent again for about 4 hours, with growing waits. A late aircraft alert starts with the time it was due. The retries are kept in memory: restarting the collector during an outage loses them, except for the daily summary, which goes out after a restart on the same day.
+
+If readsb stops or `aircraft.json` freezes, the journal says so once, then every 10 minutes, and again when it is over. Open flights still end after `RSBS_FLIGHT_GAP`.
 
 ## Data directory
 

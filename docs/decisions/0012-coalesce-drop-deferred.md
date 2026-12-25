@@ -1,6 +1,6 @@
 # Defer COALESCE drop in flight filter SQL
 
-- Status: ACCEPTED
+- Status: ACCEPTED. The follow-up drop will not be done (amended 2026-12-25)
 - Date: 2026-05-26
 
 ## Context
@@ -46,7 +46,21 @@ filtered searches against not-yet-backfilled rows would return empty.
 The COALESCE provides a real-time fallback that the backfill has
 yet to make redundant.
 
-## Follow-up gate (not yet taken)
+## Amendment 2026-12-25: the COALESCE stays
+
+The follow-up below will not be done, for two reasons:
+
+- Its gate cannot be met. The remaining matches are aircraft whose
+  `aircraft_db` row has no registration, so there is nothing to backfill.
+- The flight row is now the first choice on purpose: what the aircraft
+  transmitted wins over the databases, for the type as well as the
+  registration. The COALESCE states that order of precedence, and some
+  flights have a registration although `aircraft_db` does not know the
+  aircraft.
+
+The rest of this record is kept as history.
+
+## Follow-up gate (not taken)
 
 The COALESCE wrappers are still in place — `_build_flight_filter()` now
 lives in `src/readsbstats/api/_deps.py` after the router split — and
