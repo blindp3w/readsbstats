@@ -40,7 +40,10 @@ documentation. Nothing to do when upgrading.
 
 ### Internal
 
-- Unused code removed, and the purge scripts share their common steps.
+- Unused code removed, and the purge scripts share their common steps. The web
+  server no longer serves `/stats/static/`, which nothing used.
+- The chart endpoint returns the two end points for `target=2` (before: every
+  point), and the airline import logs how many airlines it stored.
 - CI checks Python with Ruff (rules `F` and `B`) and the frontend's formatting
   with Prettier. TypeScript runs in `strict` mode.
 - The frontend was formatted once. To skip that commit in `git blame`:

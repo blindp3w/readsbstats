@@ -355,7 +355,7 @@ _include_optional_routers(app)
 
 # ---------------------------------------------------------------------------
 # SPA root catch-all — MUST be registered last so it doesn't shadow literal
-# /api/* routes, the compat redirects, or /static. FastAPI's router tries
+# /api/* routes or the compat redirects. FastAPI's router tries
 # routes in registration order; this `path:path` parameter matches anything,
 # so it's the final fallback.
 # ---------------------------------------------------------------------------

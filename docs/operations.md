@@ -470,7 +470,7 @@ The check runs in a worker thread while systemd waits for the service to start. 
 
 **Fail-closed behaviour** is unchanged. If the check finds corruption, or if `quick_check` cannot run at all, the service notifies systemd and exits without writing: the collector sends a Telegram alert and exits with code `2`; VDL2 ingest exits with code `1`, and its unit's `OnFailure=` sends the generic failure alert. The sentinel is left in place, so the check repeats on every restart until an operator intervenes.
 
-**Start limits.** `Restart=on-failure` with `StartLimitBurst=5` / `StartLimitIntervalSec=120` bounds fast failures such as corruption (exit 2): after about 5 restarts systemd leaves the unit in `failed` state. `OnFailure=notify-telegram@…` fires on every failed run, so a crash loop sends about five messages and then stops. A slow check does not reach that limit. Before v2.32.0 the start timeout killed a slow check and the unit looped on it indefinitely.
+**Start limits.** `Restart=on-failure` with `StartLimitBurst=5` / `StartLimitIntervalSec=120` bounds fast failures: after about 5 restarts systemd leaves the unit in `failed` state. `OnFailure=notify-telegram@…` fires on every failed run, so a fast crash loop sends about five messages and then stops. If the check needs more than about 15 s before it finds corruption (exit 2), as on a large database, the limit is never reached: the check and the messages repeat until you stop the unit. Before v2.32.0 the start timeout killed a slow check and the unit looped on it indefinitely.
 
 ### Telling the cases apart
 
