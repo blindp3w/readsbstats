@@ -5,6 +5,25 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 2.35.28 — 2026-12-25
+
+Dependabot updates. No application code, schema or config changes. The shipped
+bundle changes (MapLibre, Radix UI, TanStack), so rebuild and deploy as usual.
+
+### Changed
+
+- **Frontend dependencies** (#163): MapLibre GL 6.22.0, patch updates of the Radix
+  UI components (dialog, dropdown menu, popover, select, toggle group, tooltip)
+  and TanStack Query/Virtual. Build and test tools: Vite 8.4.2, typescript-eslint
+  8.75.0, jsdom 31.2.0.
+- **Playwright 1.66.0** for the UI tests (#162).
+- **CI actions** (#161): `create-github-app-token` v3.5.0.
+
+### Internal
+
+- The made-up Telegram token in the UI tests no longer looks like a real one.
+  GitHub's secret scanning had reported it; no real token was ever committed.
+
 ## 2.35.27 — 2026-12-25
 
 Cleanup after the 2026-12-25 audit: small fixes, less dead code, corrected
