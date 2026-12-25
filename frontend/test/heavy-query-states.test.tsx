@@ -12,6 +12,10 @@ import GalleryPage from '@/pages/Gallery';
 
 type Answer = { status: number; body: unknown };
 const BUSY: Answer = { status: 503, body: { detail: 'Still computing, try again shortly' } };
+const TOO_SLOW: Answer = {
+  status: 504,
+  body: { detail: 'This view takes too long to compute' },
+};
 const BROKEN: Answer = { status: 500, body: { detail: 'boom' } };
 
 let answers: Record<string, Answer[]>; // the last one repeats
@@ -95,12 +99,15 @@ describe.each(PAGES)('$name: heavy query states', ({ page, path }) => {
     expect(screen.queryByTestId('load-failed')).toBeNull();
   });
 
-  it('other errors are retried once, not for minutes', async () => {
-    answers[path] = [BROKEN];
+  it.each([
+    [BROKEN, 'HTTP 500: boom'],
+    [TOO_SLOW, 'HTTP 504: This view takes too long to compute'],
+  ])('other errors are retried once, not for minutes: %#', async (answer, text) => {
+    answers[path] = [answer];
     show(page);
     await wait(30_000);
     expect(calls[path]).toBe(2);
-    expect(screen.getByTestId('load-failed')).toHaveTextContent('HTTP 500: boom');
+    expect(screen.getByTestId('load-failed')).toHaveTextContent(text);
   });
 });
 

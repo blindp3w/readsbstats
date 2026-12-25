@@ -1,11 +1,13 @@
 """A2612-58: heavy cold requests (Stats, Gallery) must not occupy every worker.
 
 One request computes, a few wait for a limited time, the rest get 503 with
-Retry-After. The hourly prewarm waits as long as it needs and has no limit.
+Retry-After. A compute that takes too long gets 504. The hourly prewarm waits as long as it needs and has no limit.
 """
 
+import re
 import threading
 import time
+from pathlib import Path
 
 import pytest
 from fastapi import HTTPException
@@ -117,7 +119,8 @@ def test_a_request_that_computes_too_long_is_stopped(
     monkeypatch.setattr(module, compute, lambda *_a: _endless(clean))
     with pytest.raises(HTTPException) as e:
         call(1)
-    assert e.value.status_code == 503 and e.value.headers["Retry-After"]
+    # Not 503: clients ask again for minutes then, and it would stop each time.
+    assert e.value.status_code == 504
     assert cache._cache == {}
     # The limit does not stay on the connection, which the thread reuses.
     time.sleep(0.1)
@@ -155,5 +158,7 @@ def test_other_database_errors_are_not_hidden(monkeypatch, clean):
 
 
 def test_the_answer_comes_before_nginx_gives_up():
-    # nginx: proxy_read_timeout 60s, after that the user gets a bare 504.
-    assert cache.ComputeGate.WAIT_SEC < _deps.HEAVY_REQUEST_SEC < 60
+    conf = (Path(__file__).parent.parent / "nginx-readsbstats.conf").read_text()
+    limits = [int(s) for s in re.findall(r"^\s*proxy_read_timeout\s+(\d+)s;", conf, re.M)]
+    assert limits
+    assert cache.ComputeGate.WAIT_SEC < _deps.HEAVY_REQUEST_SEC < min(limits)

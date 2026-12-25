@@ -145,12 +145,10 @@ HEAVY_REQUEST_SEC = 50
 
 @contextlib.contextmanager
 def heavy_request(gate: cache.ComputeGate) -> Iterator[None]:
-    """Run a heavy compute for a web request: queue at ``gate``, stop the SQL
-    after ``HEAVY_REQUEST_SEC`` and answer 503 + Retry-After in both cases.
-    The next try is faster: SQLite and the OS have read part of the data."""
+    """Run a heavy compute for a web request. No turn at ``gate``: 503 with
+    Retry-After, clients ask again. SQL still running after
+    ``HEAVY_REQUEST_SEC``: 504, because asking again would take as long."""
     deadline = time.monotonic() + HEAVY_REQUEST_SEC
-    busy = HTTPException(503, "Still computing, try again shortly",
-                         headers={"Retry-After": "5"})
     try:
         with gate.request():
             conn = db()
@@ -166,12 +164,13 @@ def heavy_request(gate: cache.ComputeGate) -> Iterator[None]:
                 yield
             except sqlite3.OperationalError:
                 if stopped:
-                    raise busy from None
+                    raise HTTPException(504, "This view takes too long to compute") from None
                 raise
             finally:
                 conn.set_progress_handler(None, 0)
     except cache.ComputeBusy:
-        raise busy from None
+        raise HTTPException(503, "Still computing, try again shortly",
+                            headers={"Retry-After": "5"}) from None
 
 
 # ---------------------------------------------------------------------------

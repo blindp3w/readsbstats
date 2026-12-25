@@ -567,7 +567,7 @@ def _compute_stats_sync(from_ts: int | None, to_ts: int | None) -> dict:
     # Lifetime block — receiver-wide totals NOT scoped to the selected window
     # (the "About this receiver" footer reads these so they stay stable across
     # range changes). All-time: the main `agg`. A range: the cached all-time
-    # payload (A2612-78, at most as old as its TTL), else an extra aggregation.
+    # payload (A2612-78; up to 4 h old, two cache TTLs), else an extra aggregation.
     cached_all = cache._get_cache("stats") if filtered else None
     if cached_all is not None:
         lifetime = {**cached_all["lifetime"], "db_size_bytes": db_size}

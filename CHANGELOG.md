@@ -27,8 +27,8 @@ change. The collector drops two unused indexes once in the background.
 
 - **Many slow requests could block the whole site.** Statistics and Gallery
   now compute one view at a time and let four requests wait. The others get
-  `503` with `Retry-After`, and so does a request that takes longer than 50
-  seconds.
+  `503` with `Retry-After`; a request that takes longer than 50 seconds gets
+  `504`.
 - **A failed Statistics load looked like zero flights.** The page now hides the
   numbers and offers "Try again". While the server is still computing,
   Statistics and Gallery say so and update by themselves.

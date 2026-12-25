@@ -1,6 +1,7 @@
 // Stats and Gallery: a cold answer can take a while on the Pi. The API then
-// answers 503 (someone else is computing, or the time limit was reached), and
-// the page keeps asking. See api/_deps.py heavy_request().
+// answers 503 while other views are computed, and the page keeps asking. 504
+// (this view takes too long) counts as a failure. See api/_deps.py
+// heavy_request().
 import { ApiError } from '@/lib/api';
 
 const BUSY_RETRIES = 12;
