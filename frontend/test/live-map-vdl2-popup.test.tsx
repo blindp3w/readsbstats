@@ -40,7 +40,7 @@ vi.mock('react-map-gl/maplibre', async () => {
       onClick?: (e: unknown) => void;
     }) => (
       <button
-        data-testid="aircraft-marker"
+        data-testid={onClick ? 'aircraft-marker' : 'receiver-marker'}
         onClick={() => onClick?.({ originalEvent: { stopPropagation: () => {} } })}
       >
         {children}

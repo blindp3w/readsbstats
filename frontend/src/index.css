@@ -111,6 +111,21 @@
 }
 
 @layer components {
+  /* Ring that spreads from the receiver on the live map: radius 12 to 36 px.
+     Only transform and opacity change, so nothing is repainted. */
+  .receiver-pulse {
+    width: 72px;
+    height: 72px;
+    border: 2px solid;
+    border-radius: 999px;
+    animation: receiver-pulse 1.8s linear infinite;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .receiver-pulse {
+      display: none;
+    }
+  }
+
   /* Map rewind slider — visible thumb + branded track. WebKit and Firefox
      use different pseudo-elements so both have to be styled. */
   .map-rewind-range {
@@ -169,6 +184,17 @@
     .map-rewind-range::-moz-range-track {
       height: 6px;
     }
+  }
+}
+
+@keyframes receiver-pulse {
+  from {
+    transform: scale(0.333);
+    opacity: 0.6;
+  }
+  to {
+    transform: scale(1);
+    opacity: 0;
   }
 }
 
