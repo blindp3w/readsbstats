@@ -489,42 +489,42 @@ def _row_to_result(row: sqlite3.Row | dict) -> dict:
 
 def _write_specific(conn: sqlite3.Connection, icao_hex: str,
                     result: dict | None, now: int) -> None:
-    if result:
-        conn.execute(
-            "INSERT OR REPLACE INTO photos "
-            "(icao_hex, thumbnail_url, large_url, link_url, photographer, fetched_at) "
-            "VALUES (?,?,?,?,?,?)",
-            (icao_hex, result["thumbnail_url"], result.get("large_url"),
-             result.get("link_url"), result.get("photographer"), now),
-        )
-    else:
-        conn.execute(
-            "INSERT OR REPLACE INTO photos "
-            "(icao_hex, thumbnail_url, large_url, link_url, photographer, fetched_at) "
-            "VALUES (?,NULL,NULL,NULL,NULL,?)",
-            (icao_hex, now),
-        )
-    conn.commit()
+    with conn:      # rolls back on failure: never leave the transaction open
+        if result:
+            conn.execute(
+                "INSERT OR REPLACE INTO photos "
+                "(icao_hex, thumbnail_url, large_url, link_url, photographer, fetched_at) "
+                "VALUES (?,?,?,?,?,?)",
+                (icao_hex, result["thumbnail_url"], result.get("large_url"),
+                 result.get("link_url"), result.get("photographer"), now),
+            )
+        else:
+            conn.execute(
+                "INSERT OR REPLACE INTO photos "
+                "(icao_hex, thumbnail_url, large_url, link_url, photographer, fetched_at) "
+                "VALUES (?,NULL,NULL,NULL,NULL,?)",
+                (icao_hex, now),
+            )
 
 
 def _write_type(conn: sqlite3.Connection, type_code: str,
                 result: dict | None, now: int) -> None:
-    if result:
-        conn.execute(
-            "INSERT OR REPLACE INTO type_photos "
-            "(type_code, thumbnail_url, large_url, link_url, photographer, fetched_at) "
-            "VALUES (?,?,?,?,?,?)",
-            (type_code, result["thumbnail_url"], result.get("large_url"),
-             result.get("link_url"), result.get("photographer"), now),
-        )
-    else:
-        conn.execute(
-            "INSERT OR REPLACE INTO type_photos "
-            "(type_code, thumbnail_url, large_url, link_url, photographer, fetched_at) "
-            "VALUES (?,NULL,NULL,NULL,NULL,?)",
-            (type_code, now),
-        )
-    conn.commit()
+    with conn:      # rolls back on failure: never leave the transaction open
+        if result:
+            conn.execute(
+                "INSERT OR REPLACE INTO type_photos "
+                "(type_code, thumbnail_url, large_url, link_url, photographer, fetched_at) "
+                "VALUES (?,?,?,?,?,?)",
+                (type_code, result["thumbnail_url"], result.get("large_url"),
+                 result.get("link_url"), result.get("photographer"), now),
+            )
+        else:
+            conn.execute(
+                "INSERT OR REPLACE INTO type_photos "
+                "(type_code, thumbnail_url, large_url, link_url, photographer, fetched_at) "
+                "VALUES (?,NULL,NULL,NULL,NULL,?)",
+                (type_code, now),
+            )
     # A2611-R13: a written row (positive or confirmed-negative) answers step 2
     # from now on, so the error gate has done its job.
     _type_retry_clear(type_code)
@@ -567,7 +567,7 @@ def resolve_photo(
 
     Transaction contract (Audit 17): this function OWNS its writes and commits
     them internally (``_write_specific`` / ``_write_type`` each call
-    ``conn.commit()``). Do NOT compose it inside an outer ``with conn:``
+    ``with conn:``). Do NOT compose it inside an outer ``with conn:``
     transaction — its internal commit would prematurely end that transaction
     and partially persist the caller's work. Current callers pass a connection
     they don't wrap; keep it that way.

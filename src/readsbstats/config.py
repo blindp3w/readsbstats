@@ -481,6 +481,10 @@ MCP_PHOTO_PER_HOUR  = _int("RSBS_MCP_PHOTO_PER_HOUR",  "20")   # photo fetches p
 MCP_CONCURRENCY     = _int("RSBS_MCP_CONCURRENCY",     "2")    # concurrent API calls, all clients
 MCP_WATCHLIST_MAX   = _int("RSBS_MCP_WATCHLIST_MAX",   "100")  # watchlist size cap for MCP additions
 
+# Telegram and journal warning when the data disk has less free space than this
+# (GB); 0 turns it off.
+DISK_FREE_ALERT_GB = _float("RSBS_DISK_FREE_ALERT_GB", "3")
+
 # ---------------------------------------------------------------------------
 # Range validation — clamp values that would cause busy loops, data loss,
 # or broken filtering.  Warn to stderr and fall back to defaults.
@@ -492,6 +496,7 @@ FLIGHT_GAP_SEC       = _min_or_default_int("RSBS_FLIGHT_GAP",     FLIGHT_GAP_SEC
 PURGE_INTERVAL_SEC   = _min_or_default_int("RSBS_PURGE_INTERVAL", PURGE_INTERVAL_SEC,   1, 3600)
 ROUTE_ENRICH_INTERVAL = _min_or_default_int("RSBS_ROUTE_INTERVAL", ROUTE_ENRICH_INTERVAL, 1, 60)
 ADSBX_POLL_INTERVAL  = _min_or_default_int("RSBS_ADSBX_INTERVAL", ADSBX_POLL_INTERVAL,  1, 60)
+DISK_FREE_ALERT_GB   = _min_or_default_float("RSBS_DISK_FREE_ALERT_GB", DISK_FREE_ALERT_GB, 0.0, 3.0)
 METRICS_INTERVAL     = _min_or_default_int("RSBS_METRICS_INTERVAL", METRICS_INTERVAL, 10, 60)
 HEALTH_HEARTBEAT_CRIT_S = _min_or_default_int("RSBS_HEALTH_HEARTBEAT_CRIT_S", HEALTH_HEARTBEAT_CRIT_S, 30, 300)
 HEALTH_HEARTBEAT_WARN_S = _min_or_default_int("RSBS_HEALTH_HEARTBEAT_WARN_S", HEALTH_HEARTBEAT_WARN_S, 30, 120)

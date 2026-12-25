@@ -198,12 +198,13 @@ def _resolve_and_cache_photo_miss(icao_hex: str) -> dict | None:
                 "photographer":  pr.photographer,
                 "fetched_at":    now,
             }
-            conn.execute(
-                "INSERT OR REPLACE INTO photos "
-                "(icao_hex, thumbnail_url, large_url, link_url, photographer, fetched_at) "
-                "VALUES (?,?,?,?,?,?)",
-                (icao_hex, pr.thumbnail_url, pr.large_url, pr.link_url, pr.photographer, now),
-            )
+            with conn:
+                conn.execute(
+                    "INSERT OR REPLACE INTO photos "
+                    "(icao_hex, thumbnail_url, large_url, link_url, photographer, fetched_at) "
+                    "VALUES (?,?,?,?,?,?)",
+                    (icao_hex, pr.thumbnail_url, pr.large_url, pr.link_url, pr.photographer, now),
+                )
         elif status == "error":
             # PY-5: every source raised. DO NOT poison the cache with a
             # negative row — the next fetch may well succeed. Serve a stale
@@ -243,13 +244,13 @@ def _resolve_and_cache_photo_miss(icao_hex: str) -> dict | None:
                 _photo_retry_set(icao_hex)
             else:
                 _photo_retry_clear(icao_hex)
-                conn.execute(
-                    "INSERT OR REPLACE INTO photos "
-                    "(icao_hex, thumbnail_url, large_url, link_url, photographer, fetched_at) "
-                    "VALUES (?,NULL,NULL,NULL,NULL,?)",
-                    (icao_hex, now),
-                )
-        conn.commit()
+                with conn:
+                    conn.execute(
+                        "INSERT OR REPLACE INTO photos "
+                        "(icao_hex, thumbnail_url, large_url, link_url, photographer, fetched_at) "
+                        "VALUES (?,NULL,NULL,NULL,NULL,?)",
+                        (icao_hex, now),
+                    )
         return result
 
 

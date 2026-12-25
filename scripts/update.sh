@@ -56,14 +56,9 @@ check_frontend_dist "$SRC_DIR" || exit 1
 
 # ---- Backup database before any changes --------------------------------------
 if [[ -f "$DB_FILE" ]]; then
-  BACKUP="$DB_FILE.backup.$(date +%Y%m%d_%H%M%S)"
-  echo "==> Backing up database → $BACKUP"
-  # VACUUM INTO yields a transactionally-consistent snapshot of a live WAL
-  # DB. A plain cp races the writer and produces a truncated/corrupt copy
-  # (observed on the 2026-06-10 dump). -cmd ".timeout 30000" lets the CLI
-  # wait up to 30 s for any in-flight write transaction to finish (the default
-  # busy_timeout is 0, which would fail immediately if the collector is writing).
-  sqlite3 -cmd ".timeout 30000" "$DB_FILE" "VACUUM INTO '$BACKUP'"
+  # Checks the free space, writes under a temporary name and renames the file
+  # when it is complete (backup_database in _deploy_lib.sh).
+  backup_database "$DB_FILE" || exit 1
   # Keep only the RSBS_KEEP_BACKUPS (default 3) newest backups.
   KEEP_BACKUPS="$(keep_backups_value)"
   prune_backups "$DB_FILE" "$KEEP_BACKUPS"

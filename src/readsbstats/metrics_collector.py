@@ -182,8 +182,8 @@ def _insert_row(conn: sqlite3.Connection, ts: int, row: dict) -> bool:
     report it as a fresh insert.
     """
     values = tuple(row.get(c) for c in _COLS)
-    cur = conn.execute(_INSERT_SQL, (ts, *values))
-    conn.commit()
+    with conn:
+        cur = conn.execute(_INSERT_SQL, (ts, *values))
     return cur.rowcount > 0
 
 

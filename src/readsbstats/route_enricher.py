@@ -150,6 +150,10 @@ def _apply_to_flights(conn: sqlite3.Connection, callsign: str, route: dict | Non
     (see `_parse_response`'s `not origin and not dest` guard). Writing the
     missing side as NULL was the same data-loss bug; the COALESCE keeps
     any previously-resolved column when the incoming side is NULL.
+
+    Only gaps are filled (A2612-50): a flight whose stored origin or
+    destination differs from this route flew an earlier one, and a changed
+    route must not rewrite history.
     """
     if route is None:
         return
@@ -157,12 +161,77 @@ def _apply_to_flights(conn: sqlite3.Connection, callsign: str, route: dict | Non
     dest   = route.get("dest_icao")
     conn.execute(
         "UPDATE flights SET "
-        "    origin_icao = COALESCE(?, origin_icao), "
-        "    dest_icao   = COALESCE(?, dest_icao) "
-        "WHERE callsign = ?",
-        (origin, dest, callsign),
+        "    origin_icao = COALESCE(origin_icao, ?), "
+        "    dest_icao   = COALESCE(dest_icao, ?) "
+        "WHERE callsign = ? "
+        "  AND (origin_icao IS NULL OR dest_icao IS NULL) "
+        # NULL on either side = nothing to contradict
+        "  AND COALESCE(origin_icao = ?, 1) AND COALESCE(dest_icao = ?, 1)",
+        (origin, dest, callsign, origin, dest),
     )
     # Audit 2026-05-26: commit lives in `_enrich_batch` — see _store_route.
+
+
+# ---------------------------------------------------------------------------
+# Routes already in the cache (A2612-50)
+# ---------------------------------------------------------------------------
+# `_enrich_batch` looks at a callsign only when its cache entry is missing or
+# expired, so flights that end while the route is cached get it from here.
+
+_COPY_CACHED_ROUTE_SQL = """
+    UPDATE flights SET (origin_icao, dest_icao) = (
+        SELECT cr.origin_icao, cr.dest_icao FROM callsign_routes cr
+        WHERE cr.callsign = flights.callsign
+    )
+    WHERE id BETWEEN ? AND ?
+      AND origin_icao IS NULL AND dest_icao IS NULL
+      AND EXISTS (
+          SELECT 1 FROM callsign_routes cr
+          WHERE cr.callsign = flights.callsign AND cr.fetched_at > ?
+            AND (cr.origin_icao IS NOT NULL OR cr.dest_icao IS NOT NULL)
+      )
+"""
+_BACKFILL_META_KEY = "cached_routes_backfilled"
+_BACKFILL_ID_STEP = 5000
+
+
+def copy_cached_route(conn: sqlite3.Connection, first_id: int,
+                      last_id: int | None = None) -> int:
+    """Give flights without a route the cached one of their callsign, for the
+    ids ``first_id``..``last_id`` (default: one flight). Expired and negative
+    entries are ignored; the enricher handles those. The caller commits."""
+    cutoff = int(time.time()) - config.ROUTE_CACHE_DAYS * 86400
+    return conn.execute(
+        _COPY_CACHED_ROUTE_SQL,
+        (first_id, first_id if last_id is None else last_id, cutoff),
+    ).rowcount
+
+
+def backfill_cached_routes(path: str) -> None:
+    """One-time repair of flights that closed without the route their callsign
+    had in the cache. Runs in the background migrations thread, in id ranges so
+    that the poll loop gets the write lock in between."""
+    conn: sqlite3.Connection | None = None
+    try:
+        conn = database.connect(path)
+        if conn.execute("SELECT 1 FROM meta WHERE key = ?",
+                        (_BACKFILL_META_KEY,)).fetchone():
+            return
+        max_id = conn.execute("SELECT MAX(id) FROM flights").fetchone()[0] or 0
+        filled = 0
+        for first in range(1, max_id + 1, _BACKFILL_ID_STEP):
+            with conn:
+                filled += copy_cached_route(conn, first, first + _BACKFILL_ID_STEP - 1)
+            time.sleep(0.1)
+        with conn:
+            conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, '1')",
+                         (_BACKFILL_META_KEY,))
+        log.info("Added the cached route to %d flight(s)", filled)
+    except Exception:
+        log.exception("Backfill of cached routes failed; it runs again on the next start")
+    finally:
+        if conn is not None:
+            conn.close()
 
 
 # ---------------------------------------------------------------------------

@@ -169,6 +169,83 @@ keep_backups_value() {
   fi
 }
 
+# Free space the backup must leave behind, in kB (1 GB): the live database, its
+# WAL and the code sync still need room on the same disk afterwards.
+BACKUP_MARGIN_KB="${BACKUP_MARGIN_KB:-1048576}"
+BACKUP_TMP=""
+
+# _drop_partial_backup — EXIT trap of backup_database: remove the unfinished
+# file, whatever ended the script.
+_drop_partial_backup() {
+  if [[ -n "$BACKUP_TMP" ]]; then rm -f -- "$BACKUP_TMP" "$BACKUP_TMP-journal"; fi
+  BACKUP_TMP=""
+}
+
+# _clear_stale_partials DB_FILE — remove DB_FILE.backup.YYYYmmdd_HHMMSS.tmp
+# (and its -journal) left by a run that could not clean up (power loss, kill -9).
+_clear_stale_partials() {
+  local f suffix
+  for f in "$1".backup.*; do
+    [[ -f "$f" ]] || continue
+    suffix="${f##*.backup.}"
+    [[ "$suffix" =~ ^[0-9]{8}_[0-9]{6}\.tmp(-journal)?$ ]] || continue
+    echo "==> Removing unfinished backup $f"
+    rm -f -- "$f"
+  done
+}
+
+# _file_kb FILE — size in kB rounded up; 0 when it does not exist.
+_file_kb() {
+  local bytes
+  [[ -f "$1" ]] || { echo 0; return 0; }
+  bytes="$(wc -c < "$1")" || return 1
+  echo $(( (bytes + 1023) / 1024 ))
+}
+
+# backup_database DB_FILE — snapshot DB_FILE to DB_FILE.backup.YYYYmmdd_HHMMSS.
+# Refuses when the disk cannot hold the database, its WAL and BACKUP_MARGIN_KB.
+# The copy is written as <name>.tmp and renamed only once complete, so a file
+# with a final name (the only kind prune_backups counts) is always a whole
+# backup. Returns 1 with the reason on stderr; call as `… || exit 1`.
+backup_database() {
+  local db="${1-}" final db_kb wal_kb need_kb free_kb
+  _clear_stale_partials "$db" || return 1
+
+  db_kb="$(_file_kb "$db")" || return 1
+  wal_kb="$(_file_kb "$db-wal")" || return 1
+  need_kb=$(( db_kb + wal_kb + BACKUP_MARGIN_KB ))
+  free_kb="$(df -Pk "$(dirname "$db")" 2>/dev/null | awk 'NR == 2 { print $4 }')" || free_kb=""
+  if [[ ! "$free_kb" =~ ^[0-9]+$ ]]; then
+    echo "ERROR: cannot read the free space of $(dirname "$db"); no backup made" >&2
+    return 1
+  fi
+  if (( free_kb < need_kb )); then
+    echo "ERROR: not enough free space for a database backup in $(dirname "$db"):" >&2
+    echo "       $(( free_kb / 1024 )) MB free, $(( need_kb / 1024 )) MB needed." >&2
+    echo "       Nothing was changed. Free some space (e.g. an old $(basename "$db").backup.*) and re-run." >&2
+    return 1
+  fi
+
+  final="$db.backup.$(date +%Y%m%d_%H%M%S)"
+  echo "==> Backing up database → $final"
+  BACKUP_TMP="$final.tmp"
+  trap _drop_partial_backup EXIT
+  # VACUUM INTO yields a transactionally-consistent snapshot of a live WAL
+  # DB. A plain cp races the writer and produces a truncated/corrupt copy
+  # (observed on the 2026-06-10 dump). -cmd ".timeout 30000" lets the CLI
+  # wait up to 30 s for any in-flight write transaction to finish (the default
+  # busy_timeout is 0, which would fail immediately if the collector is writing).
+  # sync before the rename: a power cut must not leave a final name on
+  # data that never reached the disk.
+  if ! sqlite3 -cmd ".timeout 30000" "$db" "VACUUM INTO '$BACKUP_TMP'" \
+      || ! sync "$BACKUP_TMP" || ! mv -- "$BACKUP_TMP" "$final"; then
+    echo "ERROR: database backup failed; nothing was changed" >&2
+    return 1
+  fi
+  BACKUP_TMP=""
+  return 0
+}
+
 # prune_backups DB_FILE KEEP — delete all but the KEEP newest
 # DB_FILE.backup.YYYYmmdd_HHMMSS files. "Newest" is by name: the timestamp
 # suffix sorts lexicographically = chronologically, and (unlike mtime) that

@@ -15,7 +15,7 @@ A `systemctl edit <unit>` drop-in with `Environment="NAME=value"` lines is an al
 
 ## Environment variables
 
-All 93 `RSBS_*` vars, grouped by section, all read in `config.py`. Numeric
+All 94 `RSBS_*` vars, grouped by section, all read in `config.py`. Numeric
 values that fall below the documented minimum log a stderr warning and fall
 back to the listed default (see `_min_or_default_int`/`_float`).
 Boolean vars accept `1`/`0`, `true`/`false`, `yes`/`no`, `on`/`off`
@@ -222,6 +222,7 @@ Thresholds for the nine receiver-health checks. All effective values are also re
 | `RSBS_TELEGRAM_CHAT_ID` | _(empty)_ | Telegram chat/user ID |
 | `RSBS_SUMMARY_TIME` | `21:00` | Local time (HH:MM) for daily summary; `""` or `"off"` to disable |
 | `RSBS_TELEGRAM_UNITS` | `metric` | Units in notification messages: `metric`, `imperial`, or `aeronautical` |
+| `RSBS_DISK_FREE_ALERT_GB` | `3` | Warn when the disk holding `history.db` has less free space than this (GB): one message, repeated once a day while it lasts, and a journal line. `0` turns it off. See [Operations → Service alerts](operations.md#service-alerts) |
 | `RSBS_TELEGRAM_PHOTOS` | `1` | Send aircraft photo with alerts (`false`/`0` to disable) |
 | `RSBS_TELEGRAM_ANONYMOUS_ALERT` | `1` | Fire alerts for anonymous (non-ICAO hex) aircraft (`false`/`0` to mute) |
 | `RSBS_TELEGRAM_BASE_URL` | `http://homepi.local/stats` | Base URL for profile links in Telegram messages — **set to your Pi's URL** (trailing slash stripped) |
@@ -281,9 +282,11 @@ The route enricher runs inside the collector, so these lines appear in `journalc
 
 A `WARNING` appears whenever adsbdb.com is unreachable; it resolves automatically once connectivity is restored. On first start with a populated database the enricher works through all historical callsigns before settling into incremental mode.
 
+A callsign is looked up once per `RSBS_ROUTE_CACHE_DAYS`. Flights that end while its route is cached get the origin and destination when they close. A route that changes later applies to new flights only; flights that already have one keep it.
+
 ## Airspace overlay
 
-The bundled `static/airspace/poland.geojson` contains Warsaw-area zones. **For navigation use only** — replace with your own airspace data if your receiver is not in Poland.
+The bundled `static/airspace/poland.geojson` contains Warsaw-area zones. **Not for navigation use**: replace it with your own airspace data if your receiver is not in Poland.
 
 To use custom airspace data, download a GeoJSON from [openaip.net](https://www.openaip.net/) and point to it:
 
