@@ -189,9 +189,8 @@ CREATE TABLE IF NOT EXISTS flights (
     dest_icao       TEXT            -- destination airport ICAO (from adsbdb.com)
 );
 
-CREATE INDEX IF NOT EXISTS idx_flights_icao         ON flights(icao_hex);
 CREATE INDEX IF NOT EXISTS idx_flights_first        ON flights(first_seen DESC);
-CREATE INDEX IF NOT EXISTS idx_flights_callsign     ON flights(callsign);
+-- icao_hex / callsign lookups: idx_flights_icao_first + idx_flights_callsign_first in _migrate().
 -- Audit-13 A13-063: was `idx_flights_reg` historically; renamed to
 -- `idx_flights_registration` so fresh installs match the name used by
 -- `_migrate()` and the docstring at `_backfill_flights_enrichment`.
@@ -652,6 +651,10 @@ def _build_positions_indexes(path: str = config.DB_PATH) -> None:
         conn.execute("DROP INDEX IF EXISTS idx_positions_flight")
         conn.execute("DROP INDEX IF EXISTS idx_positions_ts_coords")
         conn.execute("DROP INDEX IF EXISTS idx_positions_flight_id_desc")
+        # A2612-60: left-prefix duplicates of idx_flights_icao_first /
+        # idx_flights_callsign_first, which _migrate() has created by now.
+        conn.execute("DROP INDEX IF EXISTS idx_flights_icao")
+        conn.execute("DROP INDEX IF EXISTS idx_flights_callsign")
         # Query-planner statistics. A full ANALYZE is NOT cheap here even with
         # analysis_limit: it still walks the 18M-row positions indexes (5 s on
         # an SSD, ~60 s on the Pi's USB disk) while holding the write lock, so

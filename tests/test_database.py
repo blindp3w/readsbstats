@@ -405,6 +405,34 @@ class TestMigrate:
         assert "idx_positions_flight_id_desc" not in indexes
         conn.close()
 
+    def test_duplicate_flights_indexes_are_gone(self, tmp_path):
+        """A2612-60: idx_flights_icao / idx_flights_callsign only repeat the
+        start of the (…, first_seen) composites.  An existing database loses
+        them in the background step, and the next startup must not bring them
+        back (the DDL runs on every start)."""
+        def indexes():
+            conn = database.connect(db_path)
+            try:
+                return {r[1] for r in conn.execute("PRAGMA index_list(flights)")}
+            finally:
+                conn.close()
+
+        db_path = str(tmp_path / "legacy.db")
+        database.init_db(db_path)
+        redundant = {"idx_flights_icao", "idx_flights_callsign"}
+        assert not redundant & indexes()          # fresh install
+        conn = database.connect(db_path)
+        conn.execute("CREATE INDEX idx_flights_icao ON flights(icao_hex)")
+        conn.execute("CREATE INDEX idx_flights_callsign ON flights(callsign)")
+        conn.commit()
+        conn.close()
+
+        database._build_positions_indexes(db_path)
+        assert not redundant & indexes()
+        database.init_db(db_path)
+        assert not redundant & indexes()
+        assert {"idx_flights_icao_first", "idx_flights_callsign_first"} <= indexes()
+
     def test_build_positions_indexes_runs_analyze(self, tmp_path):
         path = str(tmp_path / "a.db")
         conn = database.connect(path)
